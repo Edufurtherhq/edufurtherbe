@@ -358,7 +358,7 @@ jobs:
         # Pinned to a commit, not the movable v1 tag: this step holds the key.
         # Verified 2026-10-09 that v1 and v1.13 both resolve to this commit.
         # Kept for reactivation (owner, 2026-10-12); runs only when named.
-        uses: openai/codex-action@bdf19a4a223ec2549a3e2274a0cf61556bc07675 # v1.13
+        uses: openai/codex-action@306c6a196a99dcc6582530c396a19d2672d5e9ec # v1.14
         with:
           openai-api-key: ${{ secrets.OPENAI_API_KEY }}
           prompt-file: code-review/prompt.md
