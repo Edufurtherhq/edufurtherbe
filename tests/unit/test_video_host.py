@@ -32,6 +32,7 @@ from app.infra.clients.video_host import (
     API_BASE,
     DEFAULT_PLAYBACK_LIFETIME,
     FUTURE_SKEW_SECONDS,
+    MAX_PLAYBACK_LIFETIME,
     PLAYBACK_AUDIENCE,
     SIGNATURE_TOLERANCE_SECONDS,
     DirectUpload,
@@ -464,6 +465,21 @@ def test_a_token_with_no_lifetime_is_refused() -> None:
         host.playback_token("playback-1", lifetime=dt.timedelta(0))
 
 
+def test_a_token_may_last_the_maximum_and_no_longer() -> None:
+    """A token outliving its video's removal keeps playing it, so the lifetime
+    is capped: exactly the maximum is allowed, one second more is not."""
+    host, _ = mux()
+    token = host.playback_token("playback-1", lifetime=MAX_PLAYBACK_LIFETIME)
+    claims = jwt.decode(
+        token, PUBLIC_PEM, algorithms=["RS256"], audience="v", options={"verify_exp": False}
+    )
+    assert claims["exp"] == int(NOW + MAX_PLAYBACK_LIFETIME.total_seconds())
+    assert dt.timedelta(hours=24) == MAX_PLAYBACK_LIFETIME
+
+    with pytest.raises(ValueError, match="lifetime"):
+        host.playback_token("playback-1", lifetime=MAX_PLAYBACK_LIFETIME + dt.timedelta(seconds=1))
+
+
 def test_a_signing_key_that_is_not_muxs_form_fails_without_echoing_it() -> None:
     for bad in ("not-base64-key-material", base64.b64encode(b"not a pem").decode()):
         with pytest.raises(ConfigurationError) as raised:
@@ -541,3 +557,21 @@ def test_a_signing_key_not_in_muxs_form_refuses_to_start(key: str) -> None:
     with pytest.raises(ValidationError, match="base64-encoded PEM") as raised:
         settings(**(MUX_SETTINGS | {"mux_signing_private_key": key}))
     assert "PRIVATE KEY" not in str(raised.value)
+
+
+def test_a_malformed_key_in_muxs_form_is_not_echoed_when_refused() -> None:
+    """Mux's base64 form, decoding to key material with its PEM header cut off:
+    neither the base64 nor any decoded line of it may reach the error, which
+    lands in the start-up log."""
+    body = PRIVATE_PEM.decode().splitlines()[1:-1]
+    encoded = base64.b64encode("\n".join(body).encode()).decode()
+
+    with pytest.raises(ValidationError, match="base64-encoded PEM") as raised:
+        settings(**(MUX_SETTINGS | {"mux_signing_private_key": encoded}))
+
+    # Pydantic shortens a long input in the middle, so look for any piece of
+    # it, not the whole: the start or the end alone is still the key.
+    message = str(raised.value)
+    pieces = [encoded[i : i + 16] for i in range(0, len(encoded) - 16, 8)]
+    assert not [piece for piece in pieces if piece in message]
+    assert not [line for line in body if line[:16] in message]

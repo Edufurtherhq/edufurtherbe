@@ -57,6 +57,7 @@ __all__ = [
     "API_BASE",
     "DEFAULT_PLAYBACK_LIFETIME",
     "FUTURE_SKEW_SECONDS",
+    "MAX_PLAYBACK_LIFETIME",
     "PLAYBACK_AUDIENCE",
     "SIGNATURE_HEADER",
     "SIGNATURE_TOLERANCE_SECONDS",
@@ -90,6 +91,10 @@ _HEX_DIGEST = re.compile(r"[0-9a-f]{64}")
 #: The token's audience for playing a video (Mux: ``v``; ``t`` is a thumbnail).
 PLAYBACK_AUDIENCE = "v"
 DEFAULT_PLAYBACK_LIFETIME = dt.timedelta(hours=1)
+#: The longest a playback token may live. Deleting an asset on request must
+#: actually stop playback: a token outlives nothing it was signed for by more
+#: than this, so a removal is final within a day at worst.
+MAX_PLAYBACK_LIFETIME = dt.timedelta(hours=24)
 
 #: The asset settings every upload is created with: signed playback only,
 #: Mux's basic quality, and no larger than 1080p.
@@ -396,10 +401,13 @@ class MuxVideoHost:
 
         ``kid`` goes in the header, as Mux's Python example puts it, and in the
         claims, as its claims table lists it. The lifetime should outlast the
-        video, or playback stops partway.
+        video, or playback stops partway, and may not pass
+        `MAX_PLAYBACK_LIFETIME`, so a removal stops playback within it.
         """
         if lifetime <= dt.timedelta(0):
             raise ValueError("a playback token needs a positive lifetime")
+        if lifetime > MAX_PLAYBACK_LIFETIME:
+            raise ValueError("a playback token's lifetime may not exceed MAX_PLAYBACK_LIFETIME")
         claims = {
             "sub": video_playback_id,
             "aud": PLAYBACK_AUDIENCE,
