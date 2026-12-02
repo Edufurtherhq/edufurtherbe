@@ -1,0 +1,436 @@
+"""Seeding the thank-you invites and pushing them to Emailit (decision 372).
+
+The database is shared with other suites, so each test asserts about the people
+it made rather than about every pair the store returns.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import datetime as dt
+import hashlib
+import logging
+from typing import Any
+from uuid import UUID, uuid4
+
+import pytest
+from scripts.seed_thank_you_invites import run
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
+from tests.emailit_fakes import FakeAudiences
+from tests.integration.factories import add_session
+
+from app.domain.thank_you_videos import PairStats, choose_invites
+from app.infra.clients.emailit_audiences import AudienceOutcome
+from app.infra.db.demo_seed import DEMO_DOMAIN
+from app.infra.db.thank_you_invites import (
+    InviteCandidates,
+    SeedCampaign,
+    create_and_push_invites,
+    invite_candidates,
+    invited_mentees,
+)
+from conftest import add_user
+
+pytestmark = [pytest.mark.db, pytest.mark.asyncio]
+
+NOW = dt.datetime.now(dt.UTC)
+SINCE = NOW - dt.timedelta(days=200)
+ORIGIN = "https://app.example.test"
+EXPIRES = dt.datetime(2027, 2, 1, tzinfo=dt.UTC)
+
+
+def campaign(name: str | None = None) -> SeedCampaign:
+    return SeedCampaign(
+        name=name or f"ty-test-{uuid4()}",
+        audience_id="aud_1",
+        expires_at=EXPIRES,
+        app_base_url=ORIGIN,
+    )
+
+
+def factory(engine: AsyncEngine) -> async_sessionmaker[Any]:
+    return async_sessionmaker(engine, expire_on_commit=False)
+
+
+async def person(
+    engine: AsyncEngine, role: str, *, first: str | None = "Ada", email: str | None = None
+) -> UUID:
+    async with engine.begin() as conn:
+        return await add_user(
+            conn,
+            email or f"ty-{role}-{uuid4()}@example.test",
+            first_name=first,
+            last_name="Obi",
+            primary_role=role,
+        )
+
+
+async def session_at(
+    engine: AsyncEngine,
+    mentor: UUID,
+    mentee: UUID,
+    starts_at: dt.datetime,
+    *,
+    status: str = "completed",
+) -> None:
+    await add_session(engine, mentor, mentee=mentee, starts_at=starts_at, status=status)
+
+
+async def candidates(engine: AsyncEngine, since: dt.datetime = SINCE) -> InviteCandidates:
+    async with factory(engine)() as session:
+        return await invite_candidates(session, since=since, now=NOW)
+
+
+def pair_of(found: InviteCandidates, mentor: UUID, mentee: UUID) -> PairStats | None:
+    return next(
+        (p for p in found.pairs if p.mentor_id == mentor and p.mentee_id == mentee),
+        None,
+    )
+
+
+async def sql(engine: AsyncEngine, statement: str, **params: Any) -> None:
+    async with engine.begin() as conn:
+        await conn.execute(text(statement), params)
+
+
+async def invites_of(engine: AsyncEngine, mentee: UUID) -> list[dict[str, Any]]:
+    async with engine.connect() as conn:
+        rows = await conn.execute(
+            text(
+                "SELECT campaign, mentor_id, token_hash, expires_at, status "
+                "FROM thank_you_video_invites WHERE mentee_id = :m"
+            ),
+            {"m": mentee},
+        )
+        return [dict(r) for r in rows.mappings()]
+
+
+# --------------------------------------------------------------------------
+# The store
+# --------------------------------------------------------------------------
+
+
+async def test_a_pairs_stats_are_read(db_engine: AsyncEngine) -> None:
+    mentor, mentee = await person(db_engine, "mentor"), await person(db_engine, "mentee")
+    last = NOW - dt.timedelta(days=3)
+    await session_at(db_engine, mentor, mentee, last)
+    await session_at(db_engine, mentor, mentee, NOW - dt.timedelta(days=30))
+    await session_at(db_engine, mentor, mentee, NOW - dt.timedelta(days=400))
+    await sql(
+        db_engine,
+        "INSERT INTO reviews (reviewed_by, reviewed_for, communication_rating, "
+        "knowledge_rating, practicality_rating, support_rating, valuable_rating, "
+        "nps_recommend_score, public_review) VALUES (:by, :for_, 3, 3, 3, 3, 3, 9, 'Kind.')",
+        by=mentee,
+        for_=mentor,
+    )
+
+    found = await candidates(db_engine)
+
+    pair = pair_of(found, mentor, mentee)
+    assert pair == PairStats(
+        mentor_id=mentor,
+        mentee_id=mentee,
+        sessions_in_window=2,
+        sessions_all_time=3,
+        reviewed=True,
+        last_session_at=last,
+    )
+    assert found.people[mentee].email.startswith("ty-mentee-")
+    assert found.people[mentee].first_name == "Ada"
+    assert found.people[mentee].last_name == "Obi"
+    assert found.people[mentor].first_name == "Ada"
+
+
+async def test_a_withdrawn_review_does_not_count(db_engine: AsyncEngine) -> None:
+    mentor, mentee = await person(db_engine, "mentor"), await person(db_engine, "mentee")
+    await session_at(db_engine, mentor, mentee, NOW - dt.timedelta(days=3))
+    await sql(
+        db_engine,
+        "INSERT INTO reviews (reviewed_by, reviewed_for, communication_rating, "
+        "knowledge_rating, practicality_rating, support_rating, valuable_rating, "
+        "nps_recommend_score, public_review, deleted_at) "
+        "VALUES (:by, :for_, 3, 3, 3, 3, 3, 9, 'Kind.', now())",
+        by=mentee,
+        for_=mentor,
+    )
+
+    pair = pair_of(await candidates(db_engine), mentor, mentee)
+
+    assert pair is not None
+    assert pair.reviewed is False
+
+
+async def test_only_completed_sessions_that_have_started_count(db_engine: AsyncEngine) -> None:
+    mentor, mentee = await person(db_engine, "mentor"), await person(db_engine, "mentee")
+    await session_at(db_engine, mentor, mentee, NOW - dt.timedelta(days=5))
+    await session_at(db_engine, mentor, mentee, NOW - dt.timedelta(days=6), status="cancelled")
+    await session_at(db_engine, mentor, mentee, NOW - dt.timedelta(days=7), status="no_show")
+    await session_at(db_engine, mentor, mentee, NOW + dt.timedelta(days=2))
+
+    pair = pair_of(await candidates(db_engine), mentor, mentee)
+
+    assert pair is not None
+    assert (pair.sessions_in_window, pair.sessions_all_time) == (1, 1)
+
+
+async def test_a_pair_with_no_completed_session_is_absent(db_engine: AsyncEngine) -> None:
+    mentor, mentee = await person(db_engine, "mentor"), await person(db_engine, "mentee")
+    await session_at(db_engine, mentor, mentee, NOW - dt.timedelta(days=5), status="cancelled")
+
+    assert pair_of(await candidates(db_engine), mentor, mentee) is None
+
+
+async def test_the_window_starts_at_its_first_instant(db_engine: AsyncEngine) -> None:
+    mentor, mentee = await person(db_engine, "mentor"), await person(db_engine, "mentee")
+    await session_at(db_engine, mentor, mentee, SINCE)
+    await session_at(db_engine, mentor, mentee, SINCE - dt.timedelta(seconds=1))
+
+    pair = pair_of(await candidates(db_engine), mentor, mentee)
+
+    assert pair is not None
+    assert (pair.sessions_in_window, pair.sessions_all_time) == (1, 2)
+
+
+@pytest.mark.parametrize("who", ["mentor", "mentee"])
+async def test_a_deleted_person_is_left_out(db_engine: AsyncEngine, who: str) -> None:
+    mentor, mentee = await person(db_engine, "mentor"), await person(db_engine, "mentee")
+    await session_at(db_engine, mentor, mentee, NOW - dt.timedelta(days=5))
+    gone = mentor if who == "mentor" else mentee
+    await sql(db_engine, "UPDATE users SET deleted_at = now() WHERE id = :u", u=gone)
+
+    found = await candidates(db_engine)
+
+    assert pair_of(found, mentor, mentee) is None
+    assert gone not in found.people
+
+
+@pytest.mark.parametrize("who", ["mentor", "mentee"])
+async def test_an_internal_account_is_left_out(db_engine: AsyncEngine, who: str) -> None:
+    internal = f"ty-{who}-{uuid4()}@{DEMO_DOMAIN}"
+    mentor = await person(db_engine, "mentor", email=internal if who == "mentor" else None)
+    mentee = await person(db_engine, "mentee", email=internal if who == "mentee" else None)
+    await session_at(db_engine, mentor, mentee, NOW - dt.timedelta(days=5))
+
+    assert pair_of(await candidates(db_engine), mentor, mentee) is None
+
+
+# --------------------------------------------------------------------------
+# The writer
+# --------------------------------------------------------------------------
+
+
+async def a_chosen_pair(
+    engine: AsyncEngine, *, mentor_first: str | None = "Grace"
+) -> tuple[list[PairStats], InviteCandidates, UUID, UUID]:
+    mentor = await person(engine, "mentor", first=mentor_first)
+    mentee = await person(engine, "mentee", first="Tobi")
+    await sql(engine, "UPDATE users SET slug = :s WHERE id = :u", s=f"grace-{mentor.hex}", u=mentor)
+    await session_at(engine, mentor, mentee, NOW - dt.timedelta(days=5))
+    found = await candidates(engine)
+    pair = pair_of(found, mentor, mentee)
+    assert pair is not None
+    return [pair], found, mentor, mentee
+
+
+async def seed(
+    engine: AsyncEngine, chosen: list[PairStats], found: InviteCandidates, **kw: Any
+) -> Any:
+    audiences = kw.pop("audiences")
+    return await create_and_push_invites(
+        factory(engine), chosen, found.people, audiences=audiences, **kw
+    )
+
+
+async def test_an_invite_is_created_and_pushed(db_engine: AsyncEngine) -> None:
+    chosen, found, mentor, mentee = await a_chosen_pair(db_engine)
+    audiences, run_of = FakeAudiences(), campaign()
+
+    report = await seed(db_engine, chosen, found, audiences=audiences, campaign=run_of)
+
+    assert dataclasses.asdict(report) == {
+        "created": 1,
+        "already_invited": 0,
+        "unsubscribed": 0,
+        "failed": 0,
+        "no_mentor_name": 0,
+    }
+    [invite] = await invites_of(db_engine, mentee)
+    assert invite["campaign"] == run_of.name
+    assert invite["mentor_id"] == mentor
+    assert invite["status"] == "invited"
+    assert invite["expires_at"] == EXPIRES
+    [contact] = audiences.contacts
+    email = found.people[mentee].email
+    assert contact.email == email
+    assert (contact.first_name, contact.last_name) == ("Tobi", "Obi")
+    link = contact.custom_fields["upload_link"]
+    assert link.startswith(f"{ORIGIN}/thank-you/")
+    token = link.removeprefix(f"{ORIGIN}/thank-you/")
+    # Stored only as its 32-byte SHA-256: the token itself is nowhere in the row.
+    assert bytes(invite["token_hash"]) == hashlib.sha256(token.encode()).digest()
+    assert len(invite["token_hash"]) == 32
+    assert token.encode() not in bytes(invite["token_hash"])
+    assert contact.custom_fields["mentor_first_name"] == "Grace"
+    assert contact.custom_fields["campaign"] == run_of.name
+    assert audiences.added == [(email, "aud_1")]
+    assert audiences.tags == [(email, (f"ty-mentor-grace-{mentor.hex}", f"ty-{run_of.name}"))]
+
+
+async def test_a_rerun_creates_and_pushes_nothing_new(db_engine: AsyncEngine) -> None:
+    chosen, found, _, mentee = await a_chosen_pair(db_engine)
+    run_of = campaign()
+    await seed(db_engine, chosen, found, audiences=FakeAudiences(), campaign=run_of)
+    [before] = await invites_of(db_engine, mentee)
+    again = FakeAudiences()
+
+    report = await seed(db_engine, chosen, found, audiences=again, campaign=run_of)
+
+    assert (report.created, report.already_invited) == (0, 1)
+    assert again.contacts == again.added == again.tags == []
+    assert await invites_of(db_engine, mentee) == [before]
+
+
+async def test_another_campaign_invites_again(db_engine: AsyncEngine) -> None:
+    chosen, found, _, mentee = await a_chosen_pair(db_engine)
+    await seed(db_engine, chosen, found, audiences=FakeAudiences(), campaign=campaign())
+
+    report = await seed(db_engine, chosen, found, audiences=FakeAudiences(), campaign=campaign())
+
+    assert report.created == 1
+    assert len(await invites_of(db_engine, mentee)) == 2
+
+
+async def test_a_failed_push_leaves_no_invite_and_a_rerun_mints_one_link(
+    db_engine: AsyncEngine,
+) -> None:
+    """The invite is committed only once Emailit holds its link, so a failed
+    push leaves nothing behind and the re-run creates it with one token."""
+    chosen, found, _, mentee = await a_chosen_pair(db_engine)
+    run_of = campaign()
+
+    report = await seed(
+        db_engine, chosen, found, audiences=FakeAudiences(fail_all=True), campaign=run_of
+    )
+
+    assert (report.created, report.failed) == (0, 1)
+    assert await invites_of(db_engine, mentee) == []
+
+    retry = FakeAudiences()
+    report = await seed(db_engine, chosen, found, audiences=retry, campaign=run_of)
+
+    assert (report.created, report.failed) == (1, 0)
+    [invite] = await invites_of(db_engine, mentee)
+    token = retry.contacts[0].custom_fields["upload_link"].rsplit("/", 1)[1]
+    assert bytes(invite["token_hash"]) == hashlib.sha256(token.encode()).digest()
+
+
+async def test_one_failure_does_not_stop_the_rest(db_engine: AsyncEngine) -> None:
+    first, found_first, _, failing = await a_chosen_pair(db_engine)
+    second, found_second, _, passing = await a_chosen_pair(db_engine)
+    people = {**found_first.people, **found_second.people}
+    audiences = FakeAudiences(fail_for=[people[failing].email])
+
+    report = await create_and_push_invites(
+        factory(db_engine), first + second, people, audiences=audiences, campaign=campaign()
+    )
+
+    assert (report.created, report.failed) == (1, 1)
+    assert await invites_of(db_engine, failing) == []
+    assert len(await invites_of(db_engine, passing)) == 1
+
+
+async def test_an_opted_out_mentee_keeps_the_invite_and_is_reported(
+    db_engine: AsyncEngine,
+) -> None:
+    chosen, found, _, mentee = await a_chosen_pair(db_engine)
+    audiences = FakeAudiences(outcome=AudienceOutcome.SKIPPED_UNSUBSCRIBED)
+
+    report = await seed(db_engine, chosen, found, audiences=audiences, campaign=campaign())
+
+    assert (report.created, report.unsubscribed) == (1, 1)
+    assert len(await invites_of(db_engine, mentee)) == 1
+    assert audiences.tags == []
+
+
+async def test_without_emailit_configured_nothing_is_kept(db_engine: AsyncEngine) -> None:
+    chosen, found, _, mentee = await a_chosen_pair(db_engine)
+    audiences = FakeAudiences(outcome=AudienceOutcome.NOT_CONFIGURED)
+
+    report = await seed(db_engine, chosen, found, audiences=audiences, campaign=campaign())
+
+    assert (report.created, report.failed) == (0, 1)
+    assert await invites_of(db_engine, mentee) == []
+
+
+async def test_a_mentor_without_a_first_name_is_held_back(db_engine: AsyncEngine) -> None:
+    chosen, found, _, mentee = await a_chosen_pair(db_engine, mentor_first=None)
+    audiences = FakeAudiences()
+
+    report = await seed(db_engine, chosen, found, audiences=audiences, campaign=campaign())
+
+    assert (report.created, report.no_mentor_name) == (0, 1)
+    assert await invites_of(db_engine, mentee) == []
+    assert audiences.contacts == []
+
+
+async def test_the_token_is_never_logged(
+    db_engine: AsyncEngine, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    chosen, found, _, _ = await a_chosen_pair(db_engine)
+    failing, run_of = FakeAudiences(fail_all=True), campaign()
+    await seed(db_engine, chosen, found, audiences=failing, campaign=run_of)
+    audiences = FakeAudiences()
+
+    await seed(db_engine, chosen, found, audiences=audiences, campaign=run_of)
+
+    token = audiences.contacts[0].custom_fields["upload_link"].rsplit("/", 1)[1]
+    assert caplog.records, "nothing was logged, so the check would be vacuous"
+    assert token not in caplog.text
+    assert found.people[chosen[0].mentee_id].email not in caplog.text
+
+
+async def test_invited_mentees_lists_the_campaigns(db_engine: AsyncEngine) -> None:
+    chosen, found, _, mentee = await a_chosen_pair(db_engine)
+    run_of = campaign()
+    await seed(db_engine, chosen, found, audiences=FakeAudiences(), campaign=run_of)
+
+    async with factory(db_engine)() as session:
+        assert mentee in await invited_mentees(session, run_of.name)
+        assert mentee not in await invited_mentees(session, campaign().name)
+
+
+# --------------------------------------------------------------------------
+# The script
+# --------------------------------------------------------------------------
+
+
+async def test_the_dry_run_prints_counts_and_no_mentee(
+    db_engine: AsyncEngine, capsys: pytest.CaptureFixture[str]
+) -> None:
+    chosen, found, _, mentee = await a_chosen_pair(db_engine)
+    assert choose_invites(chosen) == chosen
+    audiences = FakeAudiences()
+
+    code = await run(
+        engine=db_engine,
+        audiences=audiences,
+        apply=False,
+        campaign=campaign(),
+        window_months=18,
+        top=5,
+        now=NOW,
+    )
+
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "pairs found" in out
+    assert "mentees assigned" in out
+    assert "Grace" in out
+    assert "dry run" in out
+    assert found.people[mentee].email not in out
+    assert "Tobi" not in out
+    assert audiences.contacts == []
+    assert await invites_of(db_engine, mentee) == []

@@ -16,8 +16,7 @@ something this adapter has to do rather than something it gets for free:
 Emailit stores email in lower case and accepts it, URL-encoded, wherever an id
 goes, so the address is the handle and no Emailit id is kept.
 
-`delete_contact` is here for account purge, beside `LoopsContacts.delete`. It is
-not wired in yet: the PR that first calls this adapter wires it, so a purged
+`delete_contact` is account purge's, beside `LoopsContacts.delete`, so a purged
 account leaves nothing at Emailit either.
 """
 

@@ -7,7 +7,8 @@ job removes what the person put on the platform and anonymises the account row.
 WHAT GOES AND WHAT STAYS
 ========================
 **Goes**: the PRD's list (profile, goals, education, languages, avatar files,
-the Supabase account), the contact a migrated account has at Loops, the person
+the Supabase account), the contact a migrated account has at Loops and the one
+at Emailit (marketing, decision 372), the person
 and their events in product analytics (PRD 30), and the rest
 that is only theirs and that nothing kept points at: sign-in identities, calendar
 tokens, social links, awards, onboarding, interest, writing-assist counts,
@@ -50,6 +51,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.core.errors import ConflictError, UpstreamError
 from app.domain.ports import AnalyticsSink
 from app.infra.auth.admin import AdminApiError
+from app.infra.clients.emailit_audiences import AudiencesPort
 from app.infra.clients.loops_contacts import ContactsError
 from app.infra.db.invite_links import forget_invite_link
 from app.infra.db.models.availability import (
@@ -259,9 +261,9 @@ async def _lock_due(
     return None if row is None else (row.auth_id, row.email)
 
 
-async def _loops_contact(session: AsyncSession, user_id: UUID, email: str) -> str | None:
-    """The address to delete at Loops, unless a live account now holds it too:
-    the contact would then be theirs as much as this one's."""
+async def _contact_address(session: AsyncSession, user_id: UUID, email: str) -> str | None:
+    """The address to delete at Loops and Emailit, unless a live account now
+    holds it too: the contact would then be theirs as much as this one's."""
     shared = await session.execute(
         select(User.id).where(User.email == email, User.id != user_id, LIVE).limit(1)
     )
@@ -273,6 +275,7 @@ async def purge_due_accounts(
     *,
     admin: AuthAccounts,
     contacts: Contacts | None,
+    audiences: AudiencesPort,
     storage: Images,
     now: dt.datetime,
     analytics: AnalyticsSink | None = None,
@@ -280,10 +283,10 @@ async def purge_due_accounts(
 ) -> dict[str, int]:
     """Purge every due account, one transaction each. The daily job.
 
-    **The providers first, then ours.** The Loops contact is found by the real
-    address and the Supabase sign-in by `auth_id`, both of which our purge
-    clears, so if either provider refuses, our row is left as it was and the
-    next run tries again. Already gone counts as removed at both, so a run that
+    **The providers first, then ours.** The Loops and Emailit contacts are found
+    by the real address and the Supabase sign-in by `auth_id`, all of which our
+    purge clears, so if any provider refuses, our row is left as it was and the
+    next run tries again. Already gone counts as removed at each, so a run that
     died between a provider and our commit simply finishes next time. The
     analytics person (by `users.id`, which stays) is erased the same way, so a
     refusal there defers the account like the others: an erase repeated for a
@@ -296,6 +299,7 @@ async def purge_due_accounts(
     Images go after the commit: dropped first, a failed commit would leave a
     profile pointing at nothing. `drop_url` never raises. ``contacts`` is
     ``None`` where Loops is not configured, and the contact is then kept;
+    ``audiences`` is `NullAudiences` where Emailit is not, which deletes nothing;
     ``analytics`` is ``None`` while analytics is off, and nothing is erased;
     on without the erase's settings, every account is deferred until they are set.
     """
@@ -322,10 +326,11 @@ async def purge_due_accounts(
                 if held is None:
                     continue
                 auth_id, email = held
-                if contacts is not None:
-                    address = await _loops_contact(session, user_id, email)
-                    if address is not None:
+                address = await _contact_address(session, user_id, email)
+                if address is not None:
+                    if contacts is not None:
                         await asyncio.to_thread(contacts.delete, address)
+                    await asyncio.to_thread(audiences.delete_contact, address)
                 if analytics is not None:
                     await asyncio.to_thread(analytics.delete_person, user_id)
                 if auth_id is not None:
