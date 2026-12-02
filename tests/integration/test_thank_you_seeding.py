@@ -6,6 +6,8 @@ it made rather than about every pair the store returns.
 
 from __future__ import annotations
 
+import argparse
+import asyncio
 import dataclasses
 import datetime as dt
 import hashlib
@@ -14,22 +16,28 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
+from pydantic import SecretStr
+from scripts import seed_thank_you_invites as script
 from scripts.seed_thank_you_invites import run
 from sqlalchemy import text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 from tests.emailit_fakes import FakeAudiences
 from tests.integration.factories import add_session
 
+from app.core.config import Settings
 from app.domain.thank_you_videos import PairStats, choose_invites
-from app.infra.clients.emailit_audiences import AudienceOutcome
+from app.infra.clients.emailit_audiences import AudienceOutcome, OptOutRestoreFailedError
+from app.infra.db import thank_you_invites
 from app.infra.db.demo_seed import DEMO_DOMAIN
 from app.infra.db.thank_you_invites import (
     InviteCandidates,
     SeedCampaign,
+    campaign_invites,
     create_and_push_invites,
     invite_candidates,
-    invited_mentees,
 )
+from app.infra.etl.cli import EXIT_REFUSED
 from conftest import add_user
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
@@ -98,7 +106,7 @@ async def invites_of(engine: AsyncEngine, mentee: UUID) -> list[dict[str, Any]]:
     async with engine.connect() as conn:
         rows = await conn.execute(
             text(
-                "SELECT campaign, mentor_id, token_hash, expires_at, status "
+                "SELECT id, campaign, mentor_id, token_hash, expires_at, status "
                 "FROM thank_you_video_invites WHERE mentee_id = :m"
             ),
             {"m": mentee},
@@ -255,6 +263,8 @@ async def test_an_invite_is_created_and_pushed(db_engine: AsyncEngine) -> None:
         "unsubscribed": 0,
         "failed": 0,
         "no_mentor_name": 0,
+        "manual_restore": [],
+        "manual_cleanup": [],
     }
     [invite] = await invites_of(db_engine, mentee)
     assert invite["campaign"] == run_of.name
@@ -275,7 +285,32 @@ async def test_an_invite_is_created_and_pushed(db_engine: AsyncEngine) -> None:
     assert contact.custom_fields["mentor_first_name"] == "Grace"
     assert contact.custom_fields["campaign"] == run_of.name
     assert audiences.added == [(email, "aud_1")]
-    assert audiences.tags == [(email, (f"ty-mentor-grace-{mentor.hex}", f"ty-{run_of.name}"))]
+    assert audiences.tags == [
+        (email, (f"ty-mentor-grace-{mentor.hex}", f"ty-{run_of.name}")),
+        (email, (f"ty-send-{run_of.name}",)),
+    ]
+    # The automation's trigger is the very last call.
+    assert audiences.calls == ["upsert_contact", "add_to_audience", "add_tags", "add_tags"]
+
+
+async def test_the_invite_is_committed_before_anything_reaches_emailit(
+    db_engine: AsyncEngine,
+) -> None:
+    """Nothing is sent for an invite the database does not yet hold."""
+    chosen, found, _, mentee = await a_chosen_pair(db_engine)
+    loop = asyncio.get_running_loop()
+    seen: list[int] = []
+
+    class Watching(FakeAudiences):
+        def upsert_contact(self, contact: Any) -> None:
+            # Called in a worker thread: read the table on the test's loop.
+            rows = asyncio.run_coroutine_threadsafe(invites_of(db_engine, mentee), loop)
+            seen.append(len(rows.result()))
+            super().upsert_contact(contact)
+
+    await seed(db_engine, chosen, found, audiences=Watching(), campaign=campaign())
+
+    assert seen == [1]
 
 
 async def test_a_rerun_creates_and_pushes_nothing_new(db_engine: AsyncEngine) -> None:
@@ -302,28 +337,75 @@ async def test_another_campaign_invites_again(db_engine: AsyncEngine) -> None:
     assert len(await invites_of(db_engine, mentee)) == 2
 
 
-async def test_a_failed_push_leaves_no_invite_and_a_rerun_mints_one_link(
-    db_engine: AsyncEngine,
+@pytest.mark.parametrize("step", [1, 2, 3, 4], ids=["upsert", "audience", "tags", "send-tag"])
+async def test_a_failure_at_any_step_leaves_no_invite_and_a_rerun_mints_a_fresh_link(
+    db_engine: AsyncEngine, step: int
 ) -> None:
-    """The invite is committed only once Emailit holds its link, so a failed
-    push leaves nothing behind and the re-run creates it with one token."""
+    """The invite is committed first and deleted again if any Emailit step
+    fails, so the re-run creates it with a new token and overwrites the link."""
     chosen, found, _, mentee = await a_chosen_pair(db_engine)
     run_of = campaign()
+    failing = FakeAudiences(fail_at_call=step)
 
-    report = await seed(
-        db_engine, chosen, found, audiences=FakeAudiences(fail_all=True), campaign=run_of
-    )
+    report = await seed(db_engine, chosen, found, audiences=failing, campaign=run_of)
 
-    assert (report.created, report.failed) == (0, 1)
+    assert (report.created, report.failed, report.manual_cleanup) == (0, 1, [])
     assert await invites_of(db_engine, mentee) == []
+    assert len(failing.calls) == step
+    assert all(not tag.startswith("ty-send-") for _, tags in failing.tags for tag in tags)
 
     retry = FakeAudiences()
     report = await seed(db_engine, chosen, found, audiences=retry, campaign=run_of)
 
     assert (report.created, report.failed) == (1, 0)
     [invite] = await invites_of(db_engine, mentee)
-    token = retry.contacts[0].custom_fields["upload_link"].rsplit("/", 1)[1]
+    link = retry.contacts[0].custom_fields["upload_link"]
+    token = link.rsplit("/", 1)[1]
     assert bytes(invite["token_hash"]) == hashlib.sha256(token.encode()).digest()
+    assert all(c.custom_fields["upload_link"] != link for c in failing.contacts)
+    assert retry.tags[-1][1] == (f"ty-send-{run_of.name}",)
+
+
+async def test_an_invite_that_cannot_be_deleted_is_reported_for_cleanup(
+    db_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    chosen, found, _, mentee = await a_chosen_pair(db_engine)
+
+    async def refused(*_: Any) -> None:
+        raise OperationalError("DELETE", {}, Exception("connection lost"))
+
+    monkeypatch.setattr(thank_you_invites, "_forget_invite", refused)
+
+    report = await seed(
+        db_engine, chosen, found, audiences=FakeAudiences(fail_at_call=2), campaign=campaign()
+    )
+
+    [invite] = await invites_of(db_engine, mentee)
+    assert report.failed == 1
+    assert report.manual_cleanup == [invite["id"]]
+
+
+async def test_an_opt_out_emailit_undid_is_reported_and_never_pushed_again(
+    db_engine: AsyncEngine,
+) -> None:
+    """A person must restore it by hand; the invite stays, so no re-run pushes
+    the mentee again."""
+    chosen, found, _, mentee = await a_chosen_pair(db_engine)
+    run_of = campaign()
+    audiences = FakeAudiences(fail_at_call=2, error=OptOutRestoreFailedError("by hand"))
+
+    report = await seed(db_engine, chosen, found, audiences=audiences, campaign=run_of)
+
+    assert report.manual_restore == [mentee]
+    assert (report.created, report.failed) == (0, 0)
+    assert len(await invites_of(db_engine, mentee)) == 1
+    assert audiences.tags == []
+
+    again = FakeAudiences()
+    report = await seed(db_engine, chosen, found, audiences=again, campaign=run_of)
+
+    assert report.already_invited == 1
+    assert again.calls == []
 
 
 async def test_one_failure_does_not_stop_the_rest(db_engine: AsyncEngine) -> None:
@@ -351,6 +433,7 @@ async def test_an_opted_out_mentee_keeps_the_invite_and_is_reported(
 
     assert (report.created, report.unsubscribed) == (1, 1)
     assert len(await invites_of(db_engine, mentee)) == 1
+    # No tags, so the automation never starts for them.
     assert audiences.tags == []
 
 
@@ -392,14 +475,16 @@ async def test_the_token_is_never_logged(
     assert found.people[chosen[0].mentee_id].email not in caplog.text
 
 
-async def test_invited_mentees_lists_the_campaigns(db_engine: AsyncEngine) -> None:
-    chosen, found, _, mentee = await a_chosen_pair(db_engine)
+async def test_campaign_invites_maps_each_mentee_to_their_mentor(
+    db_engine: AsyncEngine,
+) -> None:
+    chosen, found, mentor, mentee = await a_chosen_pair(db_engine)
     run_of = campaign()
     await seed(db_engine, chosen, found, audiences=FakeAudiences(), campaign=run_of)
 
     async with factory(db_engine)() as session:
-        assert mentee in await invited_mentees(session, run_of.name)
-        assert mentee not in await invited_mentees(session, campaign().name)
+        assert await campaign_invites(session, run_of.name) == {mentee: mentor}
+        assert mentee not in await campaign_invites(session, campaign().name)
 
 
 # --------------------------------------------------------------------------
@@ -434,3 +519,124 @@ async def test_the_dry_run_prints_counts_and_no_mentee(
     assert "Tobi" not in out
     assert audiences.contacts == []
     assert await invites_of(db_engine, mentee) == []
+
+
+def args(**kw: Any) -> argparse.Namespace:
+    defaults = {
+        "apply": True,
+        "audience_id": "aud_1",
+        "campaign": f"ty-test-{uuid4()}",
+        "expires": dt.date(2027, 1, 31),
+        "window_months": 18,
+        "top": 5,
+    }
+    return argparse.Namespace(**{**defaults, **kw})
+
+
+def settings_with(*, key: str | None = "k", origin: str | None = ORIGIN) -> Settings:
+    base = Settings(_env_file=None)  # type: ignore[call-arg]
+    return base.model_copy(
+        update={"emailit_api_key": SecretStr(key) if key else None, "app_base_url": origin}
+    )
+
+
+@pytest.mark.parametrize(
+    ("given", "settings"),
+    [({"audience_id": None}, {}), ({}, {"key": None}), ({}, {"origin": None})],
+    ids=["no-audience", "no-emailit", "no-origin"],
+)
+async def test_apply_is_refused_without_what_it_needs(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    given: dict[str, Any],
+    settings: dict[str, Any],
+) -> None:
+    monkeypatch.setattr(script, "get_settings", lambda: settings_with(**settings))
+
+    def no_database(*_: Any) -> None:
+        raise AssertionError("a refused run must not reach the database")
+
+    monkeypatch.setattr(script, "create_database_engine", no_database)
+
+    assert await script._main(args(**given)) == EXIT_REFUSED
+    assert "--apply needs" in capsys.readouterr().out
+
+
+async def test_apply_prints_no_address_and_no_token(
+    db_engine: AsyncEngine, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _, found, _, mentee = await a_chosen_pair(db_engine)
+    audiences = FakeAudiences()
+
+    await run(
+        engine=db_engine,
+        audiences=audiences,
+        apply=True,
+        campaign=campaign(),
+        window_months=18,
+        top=5,
+        now=NOW,
+    )
+
+    out = capsys.readouterr().out
+    assert "created" in out
+    assert len(await invites_of(db_engine, mentee)) == 1
+    assert audiences.contacts, "nothing was pushed, so the check would be vacuous"
+    for contact in audiences.contacts:
+        assert contact.email not in out
+        assert contact.custom_fields["upload_link"].rsplit("/", 1)[1] not in out
+    assert found.people[mentee].email not in out
+
+
+async def test_apply_names_a_restore_by_mentee_id_only(
+    db_engine: AsyncEngine, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _, found, _, mentee = await a_chosen_pair(db_engine)
+    email = found.people[mentee].email
+    audiences = FakeAudiences(fail_for=[email], error=OptOutRestoreFailedError("by hand"))
+
+    await run(
+        engine=db_engine,
+        audiences=audiences,
+        apply=True,
+        campaign=campaign(),
+        window_months=18,
+        top=5,
+        now=NOW,
+    )
+
+    out = capsys.readouterr().out
+    restore = "restore the opt-out by hand in Emailit; do not re-run for this person"
+    assert f"{mentee}: {restore}" in out
+    assert email not in out
+
+
+async def test_a_second_run_never_gives_a_mentor_more_than_top(
+    db_engine: AsyncEngine, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The first run fills the mentor's one slot; a mentee who now outranks the
+    first is not invited, and the first stays with this mentor."""
+    _, _, mentor, first = await a_chosen_pair(db_engine)
+    run_of = campaign()
+
+    async def apply() -> None:
+        await run(
+            engine=db_engine,
+            audiences=FakeAudiences(),
+            apply=True,
+            campaign=run_of,
+            window_months=18,
+            top=1,
+            now=NOW,
+        )
+
+    await apply()
+    second = await person(db_engine, "mentee")
+    for days in (2, 3, 4):
+        await session_at(db_engine, mentor, second, NOW - dt.timedelta(days=days))
+
+    await apply()
+
+    capsys.readouterr()
+    assert [i["mentor_id"] for i in await invites_of(db_engine, first)] == [mentor]
+    assert await invites_of(db_engine, second) == []

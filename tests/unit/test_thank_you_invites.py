@@ -17,6 +17,7 @@ from app.domain.thank_you_videos import (
     keep_top,
     mentor_tag,
     new_invite_token,
+    send_tag,
     token_digest,
     upload_link,
     window_start,
@@ -50,6 +51,14 @@ def pair(
 
 def chosen(pairs: list[PairStats], top: int = 5) -> set[tuple[int, int]]:
     return {(p.mentor_id.int, p.mentee_id.int) for p in choose_invites(pairs, top=top)}
+
+
+def chosen_with(
+    pairs: list[PairStats], invited: dict[UUID, UUID], top: int
+) -> set[tuple[int, int]]:
+    return {
+        (p.mentor_id.int, p.mentee_id.int) for p in choose_invites(pairs, top=top, invited=invited)
+    }
 
 
 class TestAssignment:
@@ -152,6 +161,23 @@ class TestTopPerMentor:
         assert len(assigned) == 4
         assert keep_top(assigned, top=2) == choose_invites(pairs, top=2)
 
+    def test_mentees_already_invited_take_their_mentors_slots(self) -> None:
+        """Across runs a mentor never holds more than ``top`` invites."""
+        pairs = [pair(1, 100 + n, window=1 + n) for n in range(4)]
+        invited = {uid(900): uid(1), uid(901): uid(1)}
+        assert chosen_with(pairs, invited, top=3) == {(1, 103)}
+        assert chosen_with(pairs, {uid(900 + n): uid(1) for n in range(3)}, top=3) == set()
+
+    def test_an_invited_mentee_stays_with_the_mentor_they_were_invited_for(self) -> None:
+        """Mentor 2 now outranks mentor 1 for mentee 100, who was invited to
+        thank mentor 1: no second invite, and mentor 2's slot stays free."""
+        pairs = [pair(1, 100, window=1), pair(2, 100, window=9), pair(2, 101, window=1)]
+        assert chosen_with(pairs, {uid(100): uid(1)}, top=1) == {(2, 101)}
+
+    def test_another_mentors_invites_take_none_of_these_slots(self) -> None:
+        pairs = [pair(1, 100), pair(1, 101)]
+        assert chosen_with(pairs, {uid(900): uid(2)}, top=2) == {(1, 100), (1, 101)}
+
     def test_top_is_at_least_one(self) -> None:
         with pytest.raises(ValueError, match="at least one"):
             choose_invites([pair(1, 100)], top=0)
@@ -210,3 +236,7 @@ class TestTags:
 
     def test_the_campaign_tag(self) -> None:
         assert campaign_tag("thank-you-2026") == "ty-thank-you-2026"
+
+    def test_the_send_tag_is_its_own(self) -> None:
+        assert send_tag("thank-you-2026") == "ty-send-thank-you-2026"
+        assert send_tag("thank-you-2026") != campaign_tag("thank-you-2026")

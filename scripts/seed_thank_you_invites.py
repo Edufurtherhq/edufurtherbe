@@ -9,7 +9,8 @@ failed push behave. **Safe to re-run**: a mentee already invited in the
 campaign is skipped, and one whose push failed has no invite and is tried
 again. The dry run prints counts and mentors' first names only, never a mentee.
 
-Exit 2 when an invite failed or a mentor has no first name: a person looks.
+Exit 2 when an invite failed, a mentor has no first name, or an opt-out or an
+invite needs a person (the ids are printed): a person looks.
 """
 
 from __future__ import annotations
@@ -28,21 +29,23 @@ from app.domain.thank_you_videos import (
     DEFAULT_TOP,
     DEFAULT_WINDOW_MONTHS,
     assign_mentors,
+    choose_invites,
     end_of_day,
-    keep_top,
     window_start,
 )
 from app.infra.clients.emailit_audiences import AudiencesPort, NullAudiences, audiences_for
 from app.infra.db.engine import create_database_engine, create_session_factory
 from app.infra.db.thank_you_invites import (
     SeedCampaign,
+    campaign_invites,
     create_and_push_invites,
     invite_candidates,
-    invited_mentees,
 )
 from app.infra.etl.cli import EXIT_OK, EXIT_REFUSED, EXIT_UNRESOLVED, configure_streams
 
 NO_NAME = "(no first name: held back)"
+RESTORE_BY_HAND = "restore the opt-out by hand in Emailit; do not re-run for this person"
+DELETE_BY_HAND = "delete this thank_you_video_invites row by hand; its link was never sent"
 
 
 async def run(
@@ -58,13 +61,11 @@ async def run(
     factory = create_session_factory(engine)
     async with factory() as session:
         found = await invite_candidates(session, since=window_start(now, window_months), now=now)
-        already = await invited_mentees(session, campaign.name)
-    assigned = assign_mentors(found.pairs)
-    chosen = keep_top(assigned, top=top)
-    new = [pair for pair in chosen if pair.mentee_id not in already]
+        invited = await campaign_invites(session, campaign.name)
+    new = choose_invites(found.pairs, top=top, invited=invited)
     print(f"pairs found          {len(found.pairs)}")
-    print(f"mentees assigned     {len(assigned)}")
-    print(f"invites chosen       {len(chosen)} (already invited: {len(chosen) - len(new)})")
+    print(f"mentees assigned     {len(assign_mentors(found.pairs))}")
+    print(f"already invited      {len(invited)} (in this campaign, any run)")
     print(f"invites to create    {len(new)}")
     per_mentor = Counter(pair.mentor_id for pair in new)
     for mentor_id, n in sorted(per_mentor.items(), key=lambda item: (-item[1], str(item[0]))):
@@ -74,14 +75,23 @@ async def run(
         print("dry run: nothing written or sent")
         return EXIT_OK
     report = await create_and_push_invites(
-        factory, chosen, found.people, campaign=campaign, audiences=audiences
+        factory, new, found.people, campaign=campaign, audiences=audiences
     )
     print(f"created              {report.created}")
     print(f"already invited      {report.already_invited}")
     print(f"opted out (kept)     {report.unsubscribed}")
     print(f"failed (re-run)      {report.failed}")
     print(f"mentor has no name   {report.no_mentor_name}")
-    return EXIT_UNRESOLVED if report.failed or report.no_mentor_name else EXIT_OK
+    print(f"opt-out to restore   {len(report.manual_restore)}")
+    for mentee_id in report.manual_restore:
+        print(f"   {mentee_id}: {RESTORE_BY_HAND}")
+    print(f"invite to delete     {len(report.manual_cleanup)}")
+    for invite_id in report.manual_cleanup:
+        print(f"   {invite_id}: {DELETE_BY_HAND}")
+    needs_a_person = (
+        report.failed or report.no_mentor_name or report.manual_restore or report.manual_cleanup
+    )
+    return EXIT_UNRESOLVED if needs_a_person else EXIT_OK
 
 
 async def _main(args: argparse.Namespace) -> int:

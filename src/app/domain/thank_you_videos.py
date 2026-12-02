@@ -14,7 +14,8 @@ two mentors: most completed sessions in the window, then most all time, then
 the mentor they reviewed, then the most recent session (the mentor's id
 settles a tie past all four, so a re-run assigns the same way). Each mentor
 then keeps their top ``top`` assigned mentees: most sessions in the window,
-then the most recent session.
+then the most recent session. Invites from an earlier run of the campaign
+hold their mentor's slots and keep their mentee with that mentor.
 """
 
 from __future__ import annotations
@@ -23,8 +24,8 @@ import calendar
 import datetime as dt
 import hashlib
 import secrets
-from collections import defaultdict
-from collections.abc import Iterable
+from collections import Counter, defaultdict
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from urllib.parse import quote
 from uuid import UUID
@@ -47,6 +48,7 @@ __all__ = [
     "keep_top",
     "mentor_tag",
     "new_invite_token",
+    "send_tag",
     "token_digest",
     "upload_link",
     "window_start",
@@ -119,24 +121,45 @@ def assign_mentors(pairs: Iterable[PairStats]) -> list[PairStats]:
     return [min(candidates, key=_assignment_rank) for candidates in by_mentee.values()]
 
 
-def keep_top(assigned: Iterable[PairStats], *, top: int = DEFAULT_TOP) -> list[PairStats]:
-    """At most ``top`` of each mentor's assigned mentees, ordered by mentor,
-    then by rank within the mentor."""
+def keep_top(
+    assigned: Iterable[PairStats],
+    *,
+    top: int = DEFAULT_TOP,
+    taken: Mapping[UUID, int] | None = None,
+) -> list[PairStats]:
+    """At most ``top`` of each mentor's assigned mentees, less the ``taken``
+    slots they already hold; ordered by mentor, then by rank within the mentor."""
     if top < 1:
         raise ValueError("each mentor keeps at least one mentee")
+    held = taken or {}
     by_mentor: dict[UUID, list[PairStats]] = defaultdict(list)
     for pair in assigned:
         by_mentor[pair.mentor_id].append(pair)
     return [
         pair
         for mentor_id in sorted(by_mentor, key=str)
-        for pair in sorted(by_mentor[mentor_id], key=_mentor_rank)[:top]
+        for pair in sorted(by_mentor[mentor_id], key=_mentor_rank)[
+            : max(0, top - held.get(mentor_id, 0))
+        ]
     ]
 
 
-def choose_invites(pairs: Iterable[PairStats], *, top: int = DEFAULT_TOP) -> list[PairStats]:
-    """The pairs to invite: `assign_mentors`, then `keep_top`."""
-    return keep_top(assign_mentors(pairs), top=top)
+def choose_invites(
+    pairs: Iterable[PairStats],
+    *,
+    top: int = DEFAULT_TOP,
+    invited: Mapping[UUID, UUID] | None = None,
+) -> list[PairStats]:
+    """The new invites to create: `assign_mentors`, then `keep_top`.
+
+    ``invited`` is the campaign's invites so far, mentee to mentor. **A mentee
+    in it stays with the mentor they were invited for** and is never chosen
+    again, and each of those invites holds one of its mentor's ``top`` slots,
+    so across runs no mentor has more than ``top`` invites in a campaign.
+    """
+    already = invited or {}
+    fresh = [pair for pair in assign_mentors(pairs) if pair.mentee_id not in already]
+    return keep_top(fresh, top=top, taken=Counter(already.values()))
 
 
 def token_digest(token: str) -> bytes:
@@ -171,3 +194,10 @@ def mentor_tag(slug: str | None, mentor_id: UUID) -> str:
 def campaign_tag(campaign: str) -> str:
     """The campaign's marketing tag."""
     return f"ty-{campaign}"
+
+
+def send_tag(campaign: str) -> str:
+    """**The Emailit automation's trigger**: added last, only once the invite is
+    committed and the contact holds its link, so nobody is emailed a dead link.
+    The automation starts on this tag, never on the audience add."""
+    return f"ty-send-{campaign}"

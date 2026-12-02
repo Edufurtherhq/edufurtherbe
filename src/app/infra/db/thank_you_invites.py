@@ -9,21 +9,34 @@ the people are `analytics_scope.sendable`: not deleted and not internal, the
 rule for anything about a person that leaves for a vendor. A review counts when
 `review_stats.published` would count it: of the mentor, not withdrawn.
 
-ONE LINK, PUSHED OR NOT THERE
+NOBODY IS EMAILED A DEAD LINK
 =============================
+**The Emailit automation must start on the trigger tag `send_tag(campaign)`
+(``ty-send-<campaign>``), never on the audience add.** Each invite, in order:
+
+1. insert it and **commit**: the link it will carry now opens;
+2. upsert the contact with its ``upload_link``;
+3. add the contact to the campaign's audience;
+4. add the mentor's and the campaign's tags;
+5. **last**, the trigger tag, which starts the email.
+
 The raw token exists only in memory, between its minting and Emailit's
-``upload_link``. So an invite is **committed only after Emailit holds its
-link**: insert, push, commit, one transaction per invite. A push that fails
-rolls its invite back, and the next run mints that mentee's one link afresh;
-nothing in the table is ever an invite whose link nobody received, and no
-column is needed to find one. The insert is ``ON CONFLICT DO NOTHING`` on the
-campaign's one-per-mentee constraint, so a mentee already invited is skipped
-and never pushed again, and a second run racing this one waits on the row and
-then skips it. If our commit fails after a push, Emailit holds a dead link
-until the re-run's upsert replaces it.
+``upload_link``. If any of 2-5 fails, the invite is **deleted again** in its
+own transaction and counted failed, so the re-run mints a fresh link and its
+upsert overwrites the old ``upload_link``; the trigger was never sent, so
+nobody was emailed. If that delete fails too, the invite id is reported for
+deleting by hand (`SeedReport.manual_cleanup`): left alone, every re-run
+would skip it as already invited.
+
+The insert is ``ON CONFLICT DO NOTHING`` on the campaign's one-per-mentee
+constraint, so a mentee already invited is skipped and never pushed again.
 
 A mentee who opted out of marketing keeps the invite (it is theirs if they
-come back) and is reported; their contact is not tagged.
+come back) and is reported; their contact is not tagged, so the automation
+never starts for them. If Emailit resubscribed them and putting the opt-out
+back failed (`OptOutRestoreFailedError`), the invite is **kept** so no re-run
+pushes them again, and their id is reported for restoring the opt-out by hand
+(`SeedReport.manual_restore`).
 """
 
 from __future__ import annotations
@@ -32,10 +45,10 @@ import asyncio
 import datetime as dt
 import logging
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from uuid import UUID
 
-from sqlalchemy import exists, func, select
+from sqlalchemy import delete, exists, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -48,9 +61,15 @@ from app.domain.thank_you_videos import (
     campaign_tag,
     mentor_tag,
     new_invite_token,
+    send_tag,
     upload_link,
 )
-from app.infra.clients.emailit_audiences import AudienceContact, AudienceOutcome, AudiencesPort
+from app.infra.clients.emailit_audiences import (
+    AudienceContact,
+    AudienceOutcome,
+    AudiencesPort,
+    OptOutRestoreFailedError,
+)
 from app.infra.db.analytics_scope import sendable
 from app.infra.db.models.reviews import Review
 from app.infra.db.models.sessions import Session
@@ -64,9 +83,9 @@ __all__ = [
     "Person",
     "SeedCampaign",
     "SeedReport",
+    "campaign_invites",
     "create_and_push_invites",
     "invite_candidates",
-    "invited_mentees",
 ]
 
 logger = logging.getLogger(__name__)
@@ -111,10 +130,16 @@ class SeedReport:
     already_invited: int = 0
     #: Created, and Emailit skipped the audience add because they opted out.
     unsubscribed: int = 0
-    #: Emailit or our commit refused; nothing kept, and a re-run tries again.
+    #: Our insert or an Emailit step refused; nothing kept, a re-run tries again.
     failed: int = 0
     #: The mentor has no first name for the email to say; not invited.
     no_mentor_name: int = 0
+    #: Mentees Emailit resubscribed and whose opt-out could not be put back:
+    #: restore it by hand. Their invite is kept, so no re-run pushes them again.
+    manual_restore: list[UUID] = field(default_factory=list)
+    #: Invites a failed push could not delete: delete them by hand, or every
+    #: re-run skips their mentee as already invited.
+    manual_cleanup: list[UUID] = field(default_factory=list)
 
 
 async def invite_candidates(
@@ -167,23 +192,67 @@ async def invite_candidates(
     return InviteCandidates(pairs=pairs, people=people)
 
 
-async def invited_mentees(session: AsyncSession, campaign: str) -> set[UUID]:
-    """The mentees the campaign already invited."""
-    found = await session.scalars(
-        select(ThankYouVideoInvite.mentee_id).where(ThankYouVideoInvite.campaign == campaign)
+async def campaign_invites(session: AsyncSession, campaign: str) -> dict[UUID, UUID]:
+    """The campaign's invites so far, mentee to the mentor they thank."""
+    rows = await session.execute(
+        select(ThankYouVideoInvite.mentee_id, ThankYouVideoInvite.mentor_id).where(
+            ThankYouVideoInvite.campaign == campaign
+        )
     )
-    return set(found.all())
+    return {row.mentee_id: row.mentor_id for row in rows}
 
 
 def _push(
-    audiences: AudiencesPort, contact: AudienceContact, audience_id: str, tags: Sequence[str]
+    audiences: AudiencesPort,
+    contact: AudienceContact,
+    audience_id: str,
+    tags: Sequence[str],
+    trigger: str,
 ) -> AudienceOutcome:
-    """The contact with its link, the audience, then the tags for one who is in."""
+    """Steps 2-5 of the module docstring. Raises on any refusal."""
     audiences.upsert_contact(contact)
     outcome = audiences.add_to_audience(contact.email, audience_id)
-    if outcome in (AudienceOutcome.ADDED, AudienceOutcome.ALREADY_SUBSCRIBED):
-        audiences.add_tags(contact.email, tags)
+    if outcome is AudienceOutcome.NOT_CONFIGURED:
+        raise UpstreamError("emailit is not configured")
+    if outcome is AudienceOutcome.SKIPPED_UNSUBSCRIBED:
+        return outcome
+    audiences.add_tags(contact.email, tags)
+    audiences.add_tags(contact.email, [trigger])
     return outcome
+
+
+async def _insert_invite(
+    factory: async_sessionmaker[AsyncSession],
+    pair: PairStats,
+    digest: bytes,
+    campaign: SeedCampaign,
+) -> UUID | None:
+    """Step 1: the invite, committed; ``None`` when the mentee already has one."""
+    async with factory() as session:
+        invite_id = await session.scalar(
+            insert(ThankYouVideoInvite)
+            .values(
+                campaign=campaign.name,
+                mentee_id=pair.mentee_id,
+                mentor_id=pair.mentor_id,
+                token_hash=digest,
+                expires_at=campaign.expires_at,
+                status=ThankYouInviteStatus.INVITED,
+            )
+            .on_conflict_do_nothing(constraint=ONE_PER_MENTEE)
+            .returning(ThankYouVideoInvite.id)
+        )
+        await session.commit()
+    return invite_id
+
+
+async def _forget_invite(factory: async_sessionmaker[AsyncSession], invite_id: UUID) -> None:
+    """Undo step 1 after a failed push, in its own transaction."""
+    async with factory() as session:
+        await session.execute(
+            delete(ThankYouVideoInvite).where(ThankYouVideoInvite.id == invite_id)
+        )
+        await session.commit()
 
 
 async def create_and_push_invites(
@@ -194,9 +263,10 @@ async def create_and_push_invites(
     campaign: SeedCampaign,
     audiences: AudiencesPort,
 ) -> SeedReport:
-    """Write and push each chosen invite, one transaction each (see the module
-    docstring). Never logs the token or an address."""
+    """Write and push each chosen invite in the module docstring's order.
+    Never logs the token or an address."""
     report = SeedReport()
+    trigger = send_tag(campaign.name)
     for pair in chosen:
         mentor, mentee = people[pair.mentor_id], people[pair.mentee_id]
         mentor_name = (mentor.first_name or "").strip()
@@ -216,39 +286,37 @@ async def create_and_push_invites(
         )
         tags = (mentor_tag(mentor.slug, pair.mentor_id), campaign_tag(campaign.name))
         try:
-            async with factory() as session:
-                inserted = await session.scalar(
-                    insert(ThankYouVideoInvite)
-                    .values(
-                        campaign=campaign.name,
-                        mentee_id=pair.mentee_id,
-                        mentor_id=pair.mentor_id,
-                        token_hash=digest,
-                        expires_at=campaign.expires_at,
-                        status=ThankYouInviteStatus.INVITED,
-                    )
-                    .on_conflict_do_nothing(constraint=ONE_PER_MENTEE)
-                    .returning(ThankYouVideoInvite.id)
-                )
-                if inserted is None:
-                    report.already_invited += 1
-                    continue
-                outcome = await asyncio.to_thread(
-                    _push, audiences, contact, campaign.audience_id, tags
-                )
-                if outcome is AudienceOutcome.NOT_CONFIGURED:
-                    raise UpstreamError("emailit is not configured")
-                await session.commit()
-        except (UpstreamError, SQLAlchemyError) as exc:
+            invite_id = await _insert_invite(factory, pair, digest, campaign)
+        except SQLAlchemyError as exc:
             logger.warning(
-                "thank-you invite for mentee %s not created: %s",
-                pair.mentee_id,
-                type(exc).__name__,
+                "thank-you invite for mentee %s not created: %s", pair.mentee_id, type(exc).__name__
             )
             report.failed += 1
+            continue
+        if invite_id is None:
+            report.already_invited += 1
+            continue
+        try:
+            outcome = await asyncio.to_thread(
+                _push, audiences, contact, campaign.audience_id, tags, trigger
+            )
+        except OptOutRestoreFailedError:
+            logger.error("thank-you invite %s: emailit opt-out needs restoring by hand", invite_id)
+            report.manual_restore.append(pair.mentee_id)
+            continue
+        except UpstreamError as exc:
+            logger.warning("thank-you invite %s not pushed: %s", invite_id, type(exc).__name__)
+            report.failed += 1
+            try:
+                await _forget_invite(factory, invite_id)
+            except SQLAlchemyError as forget:
+                logger.error(
+                    "thank-you invite %s left behind: %s", invite_id, type(forget).__name__
+                )
+                report.manual_cleanup.append(invite_id)
             continue
         report.created += 1
         if outcome is AudienceOutcome.SKIPPED_UNSUBSCRIBED:
             report.unsubscribed += 1
-        logger.info("thank-you invite created for mentee %s", pair.mentee_id)
+        logger.info("thank-you invite %s created and pushed", invite_id)
     return report
