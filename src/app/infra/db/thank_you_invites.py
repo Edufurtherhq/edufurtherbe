@@ -21,12 +21,18 @@ NOBODY IS EMAILED A DEAD LINK
 5. **last**, the trigger tag, which starts the email.
 
 The raw token exists only in memory, between its minting and Emailit's
-``upload_link``. If any of 2-5 fails, the invite is **deleted again** in its
+``upload_link``. If any of 2-4 fails, the invite is **deleted again** in its
 own transaction and counted failed, so the re-run mints a fresh link and its
 upsert overwrites the old ``upload_link``; the trigger was never sent, so
 nobody was emailed. If that delete fails too, the invite id is reported for
 deleting by hand (`SeedReport.manual_cleanup`): left alone, every re-run
 would skip it as already invited.
+
+**A failed trigger (step 5) is not knowable**: Emailit may have applied the
+tag and started the email before the error reached us. So that invite is
+**kept**, its link keeps working, a re-run skips it as already invited (never
+a second email), and its id is reported for checking in Emailit by hand
+(`SeedReport.trigger_unknown`).
 
 The insert is ``ON CONFLICT DO NOTHING`` on the campaign's one-per-mentee
 constraint, so a mentee already invited is skipped and never pushed again.
@@ -140,6 +146,14 @@ class SeedReport:
     #: Invites a failed push could not delete: delete them by hand, or every
     #: re-run skips their mentee as already invited.
     manual_cleanup: list[UUID] = field(default_factory=list)
+    #: Invites whose trigger tag failed, so the email may or may not have
+    #: started: kept, and checked in Emailit by hand.
+    trigger_unknown: list[UUID] = field(default_factory=list)
+
+
+class TriggerUnknownError(Exception):
+    """The trigger tag failed: whether Emailit applied it is unknown. Not an
+    `UpstreamError`, so it can never reach the compensating delete."""
 
 
 async def invite_candidates(
@@ -217,7 +231,10 @@ def _push(
     if outcome is AudienceOutcome.SKIPPED_UNSUBSCRIBED:
         return outcome
     audiences.add_tags(contact.email, tags)
-    audiences.add_tags(contact.email, [trigger])
+    try:
+        audiences.add_tags(contact.email, [trigger])
+    except UpstreamError as exc:
+        raise TriggerUnknownError(type(exc).__name__) from exc
     return outcome
 
 
@@ -300,6 +317,10 @@ async def create_and_push_invites(
             outcome = await asyncio.to_thread(
                 _push, audiences, contact, campaign.audience_id, tags, trigger
             )
+        except TriggerUnknownError as exc:
+            logger.error("thank-you invite %s: trigger tag outcome unknown: %s", invite_id, exc)
+            report.trigger_unknown.append(invite_id)
+            continue
         except OptOutRestoreFailedError:
             logger.error("thank-you invite %s: emailit opt-out needs restoring by hand", invite_id)
             report.manual_restore.append(pair.mentee_id)

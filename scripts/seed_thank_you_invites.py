@@ -45,6 +45,10 @@ from app.infra.etl.cli import EXIT_OK, EXIT_REFUSED, EXIT_UNRESOLVED, configure_
 
 NO_NAME = "(no first name: held back)"
 RESTORE_BY_HAND = "restore the opt-out by hand in Emailit; do not re-run for this person"
+CHECK_TRIGGER = (
+    "check in Emailit whether the ty-send tag was applied; if not, add it by hand; "
+    "do not re-run for this person"
+)
 DELETE_BY_HAND = "delete this thank_you_video_invites row by hand; its link was never sent"
 
 
@@ -88,8 +92,15 @@ async def run(
     print(f"invite to delete     {len(report.manual_cleanup)}")
     for invite_id in report.manual_cleanup:
         print(f"   {invite_id}: {DELETE_BY_HAND}")
+    print(f"trigger to check     {len(report.trigger_unknown)}")
+    for invite_id in report.trigger_unknown:
+        print(f"   {invite_id}: {CHECK_TRIGGER}")
     needs_a_person = (
-        report.failed or report.no_mentor_name or report.manual_restore or report.manual_cleanup
+        report.failed
+        or report.no_mentor_name
+        or report.manual_restore
+        or report.manual_cleanup
+        or report.trigger_unknown
     )
     return EXIT_UNRESOLVED if needs_a_person else EXIT_OK
 

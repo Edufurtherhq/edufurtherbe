@@ -27,7 +27,11 @@ from tests.integration.factories import add_session
 
 from app.core.config import Settings
 from app.domain.thank_you_videos import PairStats, choose_invites
-from app.infra.clients.emailit_audiences import AudienceOutcome, OptOutRestoreFailedError
+from app.infra.clients.emailit_audiences import (
+    AudienceOutcome,
+    EmailitError,
+    OptOutRestoreFailedError,
+)
 from app.infra.db import thank_you_invites
 from app.infra.db.demo_seed import DEMO_DOMAIN
 from app.infra.db.thank_you_invites import (
@@ -265,6 +269,7 @@ async def test_an_invite_is_created_and_pushed(db_engine: AsyncEngine) -> None:
         "no_mentor_name": 0,
         "manual_restore": [],
         "manual_cleanup": [],
+        "trigger_unknown": [],
     }
     [invite] = await invites_of(db_engine, mentee)
     assert invite["campaign"] == run_of.name
@@ -337,12 +342,13 @@ async def test_another_campaign_invites_again(db_engine: AsyncEngine) -> None:
     assert len(await invites_of(db_engine, mentee)) == 2
 
 
-@pytest.mark.parametrize("step", [1, 2, 3, 4], ids=["upsert", "audience", "tags", "send-tag"])
-async def test_a_failure_at_any_step_leaves_no_invite_and_a_rerun_mints_a_fresh_link(
+@pytest.mark.parametrize("step", [1, 2, 3], ids=["upsert", "audience", "tags"])
+async def test_a_failure_before_the_trigger_leaves_no_invite_and_a_rerun_mints_a_fresh_link(
     db_engine: AsyncEngine, step: int
 ) -> None:
-    """The invite is committed first and deleted again if any Emailit step
-    fails, so the re-run creates it with a new token and overwrites the link."""
+    """The invite is committed first and deleted again if an Emailit step
+    before the trigger fails, so the re-run creates it with a new token and
+    overwrites the link."""
     chosen, found, _, mentee = await a_chosen_pair(db_engine)
     run_of = campaign()
     failing = FakeAudiences(fail_at_call=step)
@@ -350,6 +356,7 @@ async def test_a_failure_at_any_step_leaves_no_invite_and_a_rerun_mints_a_fresh_
     report = await seed(db_engine, chosen, found, audiences=failing, campaign=run_of)
 
     assert (report.created, report.failed, report.manual_cleanup) == (0, 1, [])
+    assert report.trigger_unknown == []
     assert await invites_of(db_engine, mentee) == []
     assert len(failing.calls) == step
     assert all(not tag.startswith("ty-send-") for _, tags in failing.tags for tag in tags)
@@ -364,6 +371,65 @@ async def test_a_failure_at_any_step_leaves_no_invite_and_a_rerun_mints_a_fresh_
     assert bytes(invite["token_hash"]) == hashlib.sha256(token.encode()).digest()
     assert all(c.custom_fields["upload_link"] != link for c in failing.contacts)
     assert retry.tags[-1][1] == (f"ty-send-{run_of.name}",)
+
+
+async def test_a_failed_trigger_keeps_the_invite_and_is_never_pushed_again(
+    db_engine: AsyncEngine,
+) -> None:
+    """Emailit may have applied the trigger tag and started the email, so the
+    link must keep working: the invite stays, is reported, and a re-run skips it."""
+    chosen, found, _, mentee = await a_chosen_pair(db_engine)
+    run_of = campaign()
+    failing = FakeAudiences(fail_at_call=4)
+
+    report = await seed(db_engine, chosen, found, audiences=failing, campaign=run_of)
+
+    [invite] = await invites_of(db_engine, mentee)
+    assert report.trigger_unknown == [invite["id"]]
+    assert (report.created, report.failed, report.manual_cleanup) == (0, 0, [])
+    token = failing.contacts[0].custom_fields["upload_link"].rsplit("/", 1)[1]
+    assert bytes(invite["token_hash"]) == hashlib.sha256(token.encode()).digest()
+
+    again = FakeAudiences()
+    report = await seed(db_engine, chosen, found, audiences=again, campaign=run_of)
+
+    assert report.already_invited == 1
+    assert again.calls == []
+    assert await invites_of(db_engine, mentee) == [invite]
+
+
+async def test_apply_names_an_unknown_trigger_by_invite_id_only(
+    db_engine: AsyncEngine,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _, found, _, mentee = await a_chosen_pair(db_engine)
+    email = found.people[mentee].email
+
+    class TriggerFails(FakeAudiences):
+        def add_tags(self, address: str, tags: Any) -> None:
+            if address == email and any(t.startswith("ty-send-") for t in tags):
+                raise EmailitError("emailit POST failed with 500")
+            super().add_tags(address, tags)
+
+    code = await run(
+        engine=db_engine,
+        audiences=TriggerFails(),
+        apply=True,
+        campaign=campaign(),
+        window_months=18,
+        top=5,
+        now=NOW,
+    )
+
+    out = capsys.readouterr().out
+    [invite] = await invites_of(db_engine, mentee)
+    check = (
+        "check in Emailit whether the ty-send tag was applied; if not, add it by hand; "
+        "do not re-run for this person"
+    )
+    assert f"{invite['id']}: {check}" in out
+    assert email not in out
+    assert code == 2
 
 
 async def test_an_invite_that_cannot_be_deleted_is_reported_for_cleanup(
