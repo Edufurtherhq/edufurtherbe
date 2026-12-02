@@ -38,7 +38,12 @@ def backoff_for(response: httpx.Response, attempt: int) -> float:
     except ValueError:
         # Absent, or an HTTP-date rather than seconds. Either way, fall back
         # rather than fail — the point is to wait, not to parse.
-        return min(BACKOFF_SECONDS * 2.0 ** (attempt - 1), MAX_BACKOFF_SECONDS)
+        return doubling_backoff(attempt)
+
+
+def doubling_backoff(attempt: int) -> float:
+    """The pause before try ``attempt + 1`` when the server named none."""
+    return min(BACKOFF_SECONDS * 2.0 ** (attempt - 1), MAX_BACKOFF_SECONDS)
 
 
 def send_with_backoff(
