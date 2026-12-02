@@ -550,8 +550,12 @@ def test_half_a_configuration_refuses_to_start(missing: str) -> None:
         settings(**partial)
 
 
+# Fixed ids: the PEM is generated per process, so as an id it would differ
+# between xdist workers and stop the run ("Different tests were collected").
 @pytest.mark.parametrize(
-    "key", [PRIVATE_PEM.decode(), "not base64!", base64.b64encode(b"no pem").decode()]
+    "key",
+    [PRIVATE_PEM.decode(), "not base64!", base64.b64encode(b"no pem").decode()],
+    ids=["raw-pem", "not-base64", "base64-without-pem"],
 )
 def test_a_signing_key_not_in_muxs_form_refuses_to_start(key: str) -> None:
     with pytest.raises(ValidationError, match="base64-encoded PEM") as raised:
