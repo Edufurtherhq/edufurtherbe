@@ -15,13 +15,18 @@ something this adapter has to do rather than something it gets for free:
 
 Emailit stores email in lower case and accepts it, URL-encoded, wherever an id
 goes, so the address is the handle and no Emailit id is kept.
+
+`delete_contact` is here for account purge, beside `LoopsContacts.delete`. It is
+not wired in yet: the PR that first calls this adapter wires it, so a purged
+account leaves nothing at Emailit either.
 """
 
 from __future__ import annotations
 
 import enum
 import logging
-from collections.abc import Mapping, Sequence
+import time
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 from urllib.parse import quote
@@ -30,7 +35,9 @@ import httpx
 
 from app.core.config import EMAILIT_API, Settings
 from app.core.errors import UpstreamError
+from app.domain.emails import normalise_email
 from app.infra.http.client import shared
+from app.infra.http.retry import backoff_for, doubling_backoff
 
 __all__ = [
     "AudienceContact",
@@ -39,6 +46,7 @@ __all__ = [
     "EmailitAudiences",
     "EmailitError",
     "NullAudiences",
+    "OptOutRestoreFailedError",
     "audiences_for",
 ]
 
@@ -46,10 +54,19 @@ logger = logging.getLogger(__name__)
 
 TIMEOUT = httpx.Timeout(15.0)
 
+#: Tries at putting back an opt-out Emailit undid. Setting ``subscribed: false``
+#: is idempotent, so unlike `send_with_backoff` a 5xx or a timeout is retried too.
+RESTORE_ATTEMPTS = 3
+
 
 class EmailitError(UpstreamError):
     """Emailit refused, or was unreachable. Names the status or the error's type
     only: never the address, the body or the key."""
+
+
+class OptOutRestoreFailedError(EmailitError):
+    """Emailit resubscribed someone who had opted out, and putting the opt-out
+    back failed every time. A person has to restore it by hand."""
 
 
 class AudienceOutcome(enum.StrEnum):
@@ -85,10 +102,7 @@ class AudiencesPort(Protocol):
 
     def add_tags(self, email: str, tags: Sequence[str]) -> None: ...
 
-
-def normalised(email: str) -> str:
-    """The same address in any case is the same contact."""
-    return email.strip().lower()
+    def delete_contact(self, email: str) -> None: ...
 
 
 class NullAudiences:
@@ -104,15 +118,27 @@ class NullAudiences:
     def add_tags(self, email: str, tags: Sequence[str]) -> None:
         del email, tags
 
+    def delete_contact(self, email: str) -> None:
+        del email
+
 
 class EmailitAudiences:
     """Emailit's v2 API. The key travels on each request, never on the shared
     client (#370)."""
 
-    def __init__(self, api_key: str, base: str, client: httpx.Client | None = None) -> None:
+    def __init__(
+        self,
+        api_key: str,
+        base: str,
+        client: httpx.Client | None = None,
+        *,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
         self._client = client or shared(TIMEOUT)
         self._auth = {"Authorization": f"Bearer {api_key}"}
         self.base = base.rstrip("/")
+        # Injected so a retry test asserts the backoff without spending it.
+        self._sleep = sleep
 
     def __repr__(self) -> str:
         return f"EmailitAudiences(base={self.base!r})"
@@ -123,7 +149,7 @@ class EmailitAudiences:
         **Update replaces every custom field**, so the existing contact's are
         carried and ours win on a shared key. Names and custom fields only:
         status and memberships are left as they are."""
-        email = normalised(contact.email)
+        email = normalise_email(contact.email)
         fields: dict[str, Any] = {"custom_fields": dict(contact.custom_fields)}
         if contact.first_name is not None:
             fields["first_name"] = contact.first_name
@@ -144,7 +170,7 @@ class EmailitAudiences:
 
     def add_to_audience(self, email: str, audience_id: str) -> AudienceOutcome:
         """Subscribe the contact to the audience, unless they opted out."""
-        email = normalised(email)
+        email = normalise_email(email)
         found = self._send("GET", _contact(email), allow=(404,))
         if found.status_code == httpx.codes.OK and _json(found).get("unsubscribed") is True:
             return AudienceOutcome.SKIPPED_UNSUBSCRIBED
@@ -165,14 +191,50 @@ class EmailitAudiences:
         if added.status_code == httpx.codes.OK:
             # 200 is "an unsubscribed contact was subscribed again": an opt-out
             # made since the check above. Restore it.
-            logger.warning("emailit resubscribed an opted-out subscriber; restoring the opt-out")
-            self._send("POST", _subscriber(audience_id, email), {"subscribed": False})
+            logger.warning(
+                "emailit resubscribed an opted-out subscriber; restoring the opt-out",
+                extra={"audience_id": audience_id},
+            )
+            self._restore_opt_out(audience_id, email)
             return AudienceOutcome.SKIPPED_UNSUBSCRIBED
         return AudienceOutcome.ADDED
 
     def add_tags(self, email: str, tags: Sequence[str]) -> None:
         """Add tags, keeping the contact's others. Emailit lower-cases them."""
-        self._send("POST", f"{_contact(normalised(email))}/tags", {"tags": list(tags)})
+        self._send("POST", f"{_contact(normalise_email(email))}/tags", {"tags": list(tags)})
+
+    def delete_contact(self, email: str) -> None:
+        """Delete the contact and its audience memberships. **None to delete is
+        done**, so a purge retried after a partial run finishes."""
+        self._send("DELETE", _contact(normalise_email(email)), allow=(404,))
+
+    def _restore_opt_out(self, audience_id: str, email: str) -> None:
+        """Set ``subscribed: false`` again, up to `RESTORE_ATTEMPTS` times."""
+        for attempt in range(1, RESTORE_ATTEMPTS + 1):
+            try:
+                response = self._client.request(
+                    "POST",
+                    f"{self.base}{_subscriber(audience_id, email)}",
+                    headers=self._auth,
+                    json={"subscribed": False},
+                )
+            except httpx.HTTPError as exc:
+                error, pause = type(exc).__name__, doubling_backoff(attempt)
+            else:
+                if response.status_code < httpx.codes.BAD_REQUEST:
+                    return
+                error, pause = str(response.status_code), backoff_for(response, attempt)
+            logger.warning(
+                "emailit opt-out restore failed",
+                extra={"audience_id": audience_id, "attempt": attempt, "error": error},
+            )
+            if attempt < RESTORE_ATTEMPTS:
+                self._sleep(pause)
+        logger.error("emailit opt-out not restored", extra={"audience_id": audience_id})
+        raise OptOutRestoreFailedError(
+            f"emailit resubscribed an opted-out contact in audience {audience_id} and "
+            f"restoring the opt-out failed {RESTORE_ATTEMPTS} times: restore it by hand"
+        )
 
     def _send(
         self,

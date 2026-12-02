@@ -23,6 +23,7 @@ from app.infra.clients.emailit_audiences import (
     EmailitAudiences,
     EmailitError,
     NullAudiences,
+    OptOutRestoreFailedError,
     audiences_for,
 )
 
@@ -35,7 +36,11 @@ ENCODED = "goodness%40example.test"
 Reply = httpx.Response | Callable[[httpx.Request], httpx.Response]
 
 
-def emailit(replies: dict[tuple[str, str], Reply], seen: list[httpx.Request]) -> EmailitAudiences:
+def emailit(
+    replies: dict[tuple[str, str], Reply],
+    seen: list[httpx.Request],
+    pauses: list[float] | None = None,
+) -> EmailitAudiences:
     def handle(request: httpx.Request) -> httpx.Response:
         seen.append(request)
         reply = replies.get((request.method, request.url.raw_path.decode()))
@@ -43,7 +48,12 @@ def emailit(replies: dict[tuple[str, str], Reply], seen: list[httpx.Request]) ->
             return httpx.Response(599, json={"error": "unscripted"})
         return reply(request) if callable(reply) else reply
 
-    return EmailitAudiences(KEY, BASE, httpx.Client(transport=httpx.MockTransport(handle)))
+    return EmailitAudiences(
+        KEY,
+        BASE,
+        httpx.Client(transport=httpx.MockTransport(handle)),
+        sleep=(pauses if pauses is not None else []).append,
+    )
 
 
 def body(request: httpx.Request) -> dict[str, object]:
@@ -278,6 +288,106 @@ def test_an_opt_out_that_lands_between_the_check_and_the_add_is_restored(
     assert caplog.records and EMAIL not in caplog.text
 
 
+RESTORE = ("POST", f"/v2/audiences/{AUDIENCE}/subscribers/{ENCODED}")
+
+
+def resubscribed(restore: Reply) -> dict[tuple[str, str], Reply]:
+    """The add answers 200, as when someone opted out after our check."""
+    replies = adding(
+        contact_reply=httpx.Response(200, json=contact()),
+        subscriber_reply=NOT_FOUND,
+        add_status=200,
+    )
+    replies[RESTORE] = restore
+    return replies
+
+
+def answering_in_turn(*replies: httpx.Response) -> Callable[[httpx.Request], httpx.Response]:
+    queue = list(replies)
+    return lambda _request: queue.pop(0) if len(queue) > 1 else queue[0]
+
+
+def test_a_restore_that_fails_once_is_retried_until_it_lands() -> None:
+    seen: list[httpx.Request] = []
+    pauses: list[float] = []
+    restore = answering_in_turn(
+        httpx.Response(503, json={}), httpx.Response(200, json=subscriber(subscribed=False))
+    )
+    client = emailit(resubscribed(restore), seen, pauses)
+
+    assert client.add_to_audience(EMAIL, AUDIENCE) is AudienceOutcome.SKIPPED_UNSUBSCRIBED
+
+    restores = [r for r in seen if (r.method, r.url.raw_path.decode()) == RESTORE]
+    assert len(restores) == 2 and all(body(r) == {"subscribed": False} for r in restores)
+    assert len(pauses) == 1
+
+
+@pytest.mark.parametrize("failure", ["429", "500", "timeout"])
+def test_a_restore_that_never_lands_raises_for_a_person_to_fix_it(
+    failure: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    def restore(request: httpx.Request) -> httpx.Response:
+        if failure == "timeout":
+            raise httpx.ReadTimeout("slow", request=request)
+        return httpx.Response(int(failure), json={})
+
+    seen: list[httpx.Request] = []
+    client = emailit(resubscribed(restore), seen)
+
+    with caplog.at_level(logging.WARNING), pytest.raises(OptOutRestoreFailedError) as raised:
+        client.add_to_audience(EMAIL, AUDIENCE)
+
+    assert isinstance(raised.value, EmailitError)
+    assert "by hand" in str(raised.value) and AUDIENCE in str(raised.value)
+    assert EMAIL not in str(raised.value) and EMAIL not in caplog.text
+    assert KEY not in str(raised.value) and KEY not in caplog.text
+    assert len([r for r in seen if (r.method, r.url.raw_path.decode()) == RESTORE]) == 3
+    ours = [r for r in caplog.records if r.name.endswith("emailit_audiences")]
+    assert len(ours) == 5  # the resubscribe, three failed tries, the give-up
+    assert all(getattr(r, "audience_id", None) == AUDIENCE for r in ours)
+
+
+def test_an_address_is_encoded_whole_in_the_path() -> None:
+    """``+`` and ``/`` are legal in an address; unencoded, ``/`` opens a new path
+    segment and ``+`` can arrive as a space."""
+    seen: list[httpx.Request] = []
+    client = emailit({}, seen)
+
+    with pytest.raises(EmailitError):
+        client.add_tags("a+b/c@example.test", ["x"])
+
+    assert seen[0].url.raw_path.decode() == "/v2/contacts/a%2Bb%2Fc%40example.test/tags"
+
+
+# --- delete ----------------------------------------------------------------
+
+
+def test_a_contact_is_deleted_by_email() -> None:
+    seen: list[httpx.Request] = []
+    client = emailit(
+        {("DELETE", f"/v2/contacts/{ENCODED}"): httpx.Response(200, json={"deleted": True})},
+        seen,
+    )
+
+    client.delete_contact("Goodness@Example.test")
+
+    [request] = seen
+    assert request.method == "DELETE" and request.content == b""
+
+
+def test_a_contact_already_gone_is_deleted() -> None:
+    client = emailit({("DELETE", f"/v2/contacts/{ENCODED}"): NOT_FOUND}, [])
+
+    client.delete_contact(EMAIL)
+
+
+def test_a_refused_delete_raises() -> None:
+    client = emailit({("DELETE", f"/v2/contacts/{ENCODED}"): httpx.Response(500, json={})}, [])
+
+    with pytest.raises(EmailitError, match="500"):
+        client.delete_contact(EMAIL)
+
+
 # --- tags ------------------------------------------------------------------
 
 
@@ -364,6 +474,7 @@ def test_no_key_means_the_null_adapter_which_sends_nothing() -> None:
     assert isinstance(chosen, NullAudiences)
     chosen.upsert_contact(THANKS)
     chosen.add_tags(EMAIL, ["x"])
+    chosen.delete_contact(EMAIL)
     assert chosen.add_to_audience(EMAIL, AUDIENCE) is AudienceOutcome.NOT_CONFIGURED
 
 
