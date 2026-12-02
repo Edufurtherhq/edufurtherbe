@@ -19,7 +19,6 @@ from __future__ import annotations
 import base64
 import binascii
 import datetime as dt
-import hashlib
 import hmac
 import math
 from dataclasses import dataclass
@@ -27,6 +26,7 @@ from typing import Any
 
 from app.domain.session_minutes import LONGEST_STAY
 from app.infra.clients.scheduler import UntrustedCallbackError
+from app.infra.http.signatures import timestamped_digest
 
 __all__ = [
     "STAY_ID_MAX_LENGTH",
@@ -116,7 +116,7 @@ def verify_daily_signature(*, secret: str, timestamp: str, body: bytes, signatur
         sent = base64.b64decode(signature, validate=True)
     except (binascii.Error, ValueError) as exc:
         raise UntrustedCallbackError("the webhook signature is not base64") from exc
-    expected = hmac.new(key, timestamp.encode() + b"." + body, hashlib.sha256).digest()
+    expected = timestamped_digest(key, timestamp, body)
     if not hmac.compare_digest(sent, expected):
         raise UntrustedCallbackError("the webhook signature does not match its body")
 
