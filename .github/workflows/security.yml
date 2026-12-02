@@ -2,7 +2,9 @@ name: Security
 
 on:
   push:
-    branches: [main]
+    # development too: feature PRs merge there (since 2026-11-07), so a commit
+    # that lands on it without a PR is scanned when it lands, not at release.
+    branches: [main, development]
   pull_request:
   schedule:
     # Weekly, so newly-disclosed CVEs in unchanged dependencies still surface.
@@ -10,10 +12,6 @@ on:
 
 permissions:
   contents: read
-  # gitleaks-action reads the PR's commit list to scan only what the PR adds.
-  # Without this it gets a 403 on /pulls/{n}/commits and the job fails — which is
-  # exactly how it failed on the first run.
-  pull-requests: read
 
 concurrency:
   group: security-${{ github.ref }}
@@ -77,17 +75,60 @@ jobs:
           # Full history: a secret removed in a later commit is still exposed.
           fetch-depth: 0
 
-      - name: gitleaks
-        uses: gitleaks/gitleaks-action@v3
+      # The gitleaks CLI, not gitleaks-action: the action needs a paid licence key
+      # for organisation repositories, and failed every run once the repository
+      # moved to Edufurtherhq (2026-12-02). The CLI is the same scanner with the
+      # same default rules, needs no licence and holds no token.
+      #
+      # Pinned and checksum-verified: a release swapped under the same tag would
+      # fail the check instead of running. To upgrade, take the new version and
+      # its linux_x64 line from that release's gitleaks_<version>_checksums.txt.
+      - name: Install gitleaks
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_VERSION: "8.30.1"
+          GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+        run: |
+          curl -sSfL -o gitleaks.tar.gz \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf gitleaks.tar.gz gitleaks
+          rm gitleaks.tar.gz
+
+      # What is scanned, as the action did: a pull request's own commits, the
+      # commits a push to main or development added, and the whole history on
+      # the weekly run.
+      # A push whose "before" commit is not in this clone (the first push, or a
+      # force-push) scans the whole history rather than nothing.
+      - name: gitleaks
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.sha }}
+        run: |
+          # `git log -p` shows no diff for a merge commit, so a secret added only
+          # while resolving a conflict would pass unseen (proved on a planted
+          # one, 2026-12-02). --diff-merges=first-parent scans each merge as its
+          # change against the branch it merged into. Without a range, gitleaks'
+          # own default (--full-history --all) is kept, with the same merge flag.
+          range="--full-history --all"
+          if [ "$EVENT" = "pull_request" ]; then
+            range="${PR_BASE}..${PR_HEAD}"
+          elif [ "$EVENT" = "push" ] && git cat-file -e "${PUSH_BEFORE}^{commit}" 2>/dev/null; then
+            range="${PUSH_BEFORE}..${PUSH_AFTER}"
+          fi
+          echo "Scanning: ${range}"
+          ./gitleaks git --redact --verbose --exit-code 1 \
+            --log-opts="--diff-merges=first-parent ${range}" .
 
 # CodeQL is deliberately absent.
 #
 # It requires GitHub Advanced Security to upload results on a private repository.
-# This repo is private under a personal account, where `security_and_analysis` is
-# null, so the analysis ran to completion and then failed at upload with
-# "Resource not accessible by integration". No permissions change fixes that.
+# This repo is private without Advanced Security (first under a personal account,
+# since 2026-12-02 under the Edufurtherhq organisation), so the analysis ran to
+# completion and then failed at upload with "Resource not accessible by
+# integration". No permissions change fixes that.
 #
 # It is removed rather than left in with `continue-on-error` or an `if:` guard,
 # because a job that is skipped or that swallows its exit code still renders as a
