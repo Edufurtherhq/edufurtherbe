@@ -81,6 +81,8 @@ Environment = Literal["local", "ci", "staging", "production"]
 #: default here, so matching them keeps a deployment that never sets
 #: `QSTASH_URL` behaving the way its documentation says it will.
 QSTASH_EU = "https://qstash.upstash.io"
+#: Emailit's public API, version 2 (https://emailit.com/docs/api-reference/).
+EMAILIT_API = "https://api.emailit.com/v2"
 
 
 #: The ceiling on every rung of the credit ladder.
@@ -489,7 +491,7 @@ class Settings(BaseSettings):
             raise ValueError("DAILY_WEBHOOK_SECRET must decode to at least 16 bytes")
         return value
 
-    @field_validator("app_base_url", "analytics_host", "analytics_api_host")
+    @field_validator("app_base_url", "analytics_host", "analytics_api_host", "emailit_api_base")
     @classmethod
     def an_absolute_web_origin(cls, value: str | None, info: ValidationInfo) -> str | None:
         """Every link into the app is this with a path appended, in emails and on
@@ -611,6 +613,17 @@ class Settings(BaseSettings):
     #: chose not to send it. Production refuses to start without it
     #: (`production_gaps`).
     loops_api_key: SecretStr | None = Field(default=None, validation_alias=env_key("loops_api_key"))
+
+    #: Emailit's key, for marketing audiences and non-core service mail (ADR
+    #: 0025, 2026-12-02 amendment). Needs Emailit's `full` scope. Unset means
+    #: `NullAudiences`: nothing is sent to Emailit.
+    emailit_api_key: SecretStr | None = Field(
+        default=None, validation_alias=env_key("emailit_api_key")
+    )
+    #: Emailit's API root, path included. Blank falls back to the default.
+    emailit_api_base: str | None = Field(
+        default=EMAILIT_API, validation_alias=env_key("emailit_api_base")
+    )
 
     #: The platform's own Google account, which creates every session's calendar
     #: event and invites both parties as guests.
@@ -1068,6 +1081,7 @@ class Settings(BaseSettings):
         "analytics_api_key",
         "analytics_api_host",
         "analytics_project_id",
+        "emailit_api_base",
         mode="before",
     )
     @classmethod
