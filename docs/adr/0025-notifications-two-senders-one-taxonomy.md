@@ -88,11 +88,17 @@ configuration; and the suppression blind spot below is wider, since more
 non-marketing mail now leaves from Emailit while its opt-outs still do not reach
 Loops.
 
-**Sending subdomains, which section 2 asks for without naming:** `edufurther.org`
-keeps the login code and core mail; `news.edufurther.org` carries campaigns;
-`hello.edufurther.org` carries non-core service mail. Separate subdomains keep a
-campaign's complaints off the login code's reputation. The owner sets up their
-DNS.
+**Sending subdomains are deferred, so section 2 is not met yet.** The intended
+shape is `edufurther.org` for the login code and core mail, `news.edufurther.org`
+for campaigns and `hello.edufurther.org` for non-core service mail. The owner's
+Emailit plan allows one sending domain and is not being upgraded now, so
+everything still sends from `edufurther.org` and shares one reputation. Until
+the subdomains exist, Emailit sends stay small and to people who know the
+platform (the thank-you asks: about 80 mentees who had sessions), are watched
+for bounces and complaints during each send, and Gmail's view of the domain is
+watched in Postmaster Tools. A large send to disengaged members (onboarding
+nudges to the legacy base) waits for a second domain or goes out small and
+slow.
 
 ### 2. Sending subdomains, not just senders, separate the reputations
 
