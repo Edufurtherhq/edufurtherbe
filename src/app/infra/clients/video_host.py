@@ -58,6 +58,7 @@ __all__ = [
     "DEFAULT_PLAYBACK_LIFETIME",
     "FUTURE_SKEW_SECONDS",
     "MAX_PLAYBACK_LIFETIME",
+    "PASSTHROUGH_MAX_LENGTH",
     "PLAYBACK_AUDIENCE",
     "SIGNATURE_HEADER",
     "SIGNATURE_TOLERANCE_SECONDS",
@@ -95,6 +96,10 @@ DEFAULT_PLAYBACK_LIFETIME = dt.timedelta(hours=1)
 #: actually stop playback: a token outlives nothing it was signed for by more
 #: than this, so a removal is final within a day at worst.
 MAX_PLAYBACK_LIFETIME = dt.timedelta(hours=24)
+
+#: The most Mux takes in an asset's ``passthrough`` (API reference, *Create a
+#: new direct upload URL*: "Max: 255 characters").
+PASSTHROUGH_MAX_LENGTH = 255
 
 #: The asset settings every upload is created with: signed playback only,
 #: Mux's basic quality, and no larger than 1080p.
@@ -146,6 +151,9 @@ class VideoEvent:
     #: The **signed** playback id, on `READY` only; a public one is never taken.
     video_playback_id: str | None = None
     duration_seconds: float | None = None
+    #: The label the upload was created with, echoed on its asset: which of
+    #: ours it is, or ``None`` for an asset nobody here labelled.
+    passthrough: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -168,7 +176,9 @@ class VideoHostPort(Protocol):
         """The value for the ``video_provider`` column; ``None`` unconfigured."""
         ...
 
-    def create_upload(self, *, cors_origin: str) -> DirectUpload: ...
+    def create_upload(
+        self, *, cors_origin: str, passthrough: str | None = None
+    ) -> DirectUpload: ...
 
     def verify_webhook(
         self, body: bytes, headers: Mapping[str, str]
@@ -272,12 +282,19 @@ def _event(body: bytes) -> VideoEvent | IgnoredVideoEvent:
         upload_id, asset_id = _text(data.get("id")), _text(data.get("asset_id"))
         if upload_id is None or asset_id is None:
             return _unreadable(name, "the upload names no asset")
-        return VideoEvent(kind=kind, video_upload_id=upload_id, video_asset_id=asset_id)
+        settings = data.get("new_asset_settings")
+        label = _text(settings.get("passthrough")) if isinstance(settings, dict) else None
+        return VideoEvent(
+            kind=kind, video_upload_id=upload_id, video_asset_id=asset_id, passthrough=label
+        )
     asset_id, upload_id = _text(data.get("id")), _text(data.get("upload_id"))
     if asset_id is None:
         return _unreadable(name, "the event names no asset")
+    label = _text(data.get("passthrough"))
     if kind is VideoEventKind.ERRORED:
-        return VideoEvent(kind=kind, video_upload_id=upload_id, video_asset_id=asset_id)
+        return VideoEvent(
+            kind=kind, video_upload_id=upload_id, video_asset_id=asset_id, passthrough=label
+        )
     playback_id = _signed_playback_id(data.get("playback_ids"))
     if playback_id is None:
         # Only a public id would play without a token: never published.
@@ -288,6 +305,7 @@ def _event(body: bytes) -> VideoEvent | IgnoredVideoEvent:
         video_asset_id=asset_id,
         video_playback_id=playback_id,
         duration_seconds=_duration(data.get("duration")),
+        passthrough=label,
     )
 
 
@@ -303,8 +321,8 @@ class NullVideoHost:
 
     video_provider: str | None = None
 
-    def create_upload(self, *, cors_origin: str) -> DirectUpload:
-        del cors_origin
+    def create_upload(self, *, cors_origin: str, passthrough: str | None = None) -> DirectUpload:
+        del cors_origin, passthrough
         raise VideoHostUnavailableError("no video host is configured")
 
     def verify_webhook(
@@ -364,12 +382,18 @@ class MuxVideoHost:
         self._key = _private_key(signing_private_key)
         self._clock = clock
 
-    def create_upload(self, *, cors_origin: str) -> DirectUpload:
-        """A one-time upload URL for one file from ``cors_origin``'s browser."""
+    def create_upload(self, *, cors_origin: str, passthrough: str | None = None) -> DirectUpload:
+        """A one-time upload URL for one file from ``cors_origin``'s browser.
+        ``passthrough`` labels the asset it becomes, echoed on its webhooks."""
+        settings = dict(NEW_ASSET_SETTINGS)
+        if passthrough is not None:
+            if len(passthrough) > PASSTHROUGH_MAX_LENGTH:
+                raise ValueError(f"a passthrough is at most {PASSTHROUGH_MAX_LENGTH} characters")
+            settings["passthrough"] = passthrough
         response = self._call(
             "POST",
             "/uploads",
-            json={"cors_origin": cors_origin, "new_asset_settings": NEW_ASSET_SETTINGS},
+            json={"cors_origin": cors_origin, "new_asset_settings": settings},
         )
         data = self._data(response, "/uploads")
         upload_id, url = _text(data.get("id")), _text(data.get("url"))
