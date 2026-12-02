@@ -153,9 +153,14 @@ _PROXY_SECRET = re.compile(rf"[!-~]{{{EDGE_PROXY_SECRET_MIN_LENGTH},}}")
 VAPID_PUBLIC_KEY_BYTES = 65
 VAPID_PRIVATE_KEY_BYTES = 32
 
+#: The URL-safe base64 alphabet, as a regex character class's body: what
+#: `secrets.token_urlsafe` draws from. The one spelling of it (non-negotiable
+#: 8); here because `core` is the lowest layer every user of it may import.
+URL_SAFE_CHARACTERS = "A-Za-z0-9_-"
+
 #: The base64url alphabet, optionally padded: the server's VAPID keys and a
 #: browser's push keys both come in it (`domain.push.KEY_PATTERN` is this).
-BASE64URL_PATTERN = "^[A-Za-z0-9_-]+={0,2}$"
+BASE64URL_PATTERN = f"^[{URL_SAFE_CHARACTERS}]+={{0,2}}$"
 
 
 def base64url_bytes(value: str) -> bytes | None:

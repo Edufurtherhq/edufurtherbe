@@ -66,6 +66,9 @@ _BEARER = re.compile(r"(?i)\bbearer\s+[\w\-.~+/]+=*")
 _QUERY_SECRET = re.compile(
     r"(?i)([?&](?:code|state|t|endpoint|key|sig|signature|[a-z_]*token[a-z_]*)=)[^&#\s\"']+"
 )
+#: A path segment that is itself a credential: a thank-you invite link's token
+#: (decision 372), which reaches the access log in the request line.
+_PATH_SECRET = re.compile(r"(/thank-you-videos/invites/)[^/?#\s\"']+")
 
 #: Marks the handler this module installs, so building a second app replaces it
 #: rather than stacking another, and leaves anyone else's handler alone.
@@ -297,7 +300,7 @@ def scrub(value: Any) -> Any:
     """`value` with every address and bearer token masked, and every
     sensitive key's value replaced. The one rule for logs and Sentry alike."""
     if isinstance(value, str):
-        masked = _QUERY_SECRET.sub(rf"\1{REDACTED}", value)
+        masked = _QUERY_SECRET.sub(rf"\1{REDACTED}", _PATH_SECRET.sub(rf"\1{REDACTED}", value))
         return _BEARER.sub(f"Bearer {REDACTED}", _EMAIL.sub(REDACTED, masked))
     if isinstance(value, Mapping):
         return {k: REDACTED if _is_sensitive(k) else scrub(v) for k, v in value.items()}

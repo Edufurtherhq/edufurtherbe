@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from app.domain.rate_limits import SlidingWindow
+from app.domain.rate_limits import KeyedSlidingWindows, SlidingWindow
 
 
 def test_the_limit_is_allowed_and_the_next_is_refused() -> None:
@@ -55,3 +55,33 @@ def test_take_names_only_the_first_refusal_of_a_spell() -> None:
     assert window.take(now=2.0) == (False, False)
     assert window.take(now=61.0) == (True, False)
     assert window.take(now=62.0) == (False, True)
+
+
+def test_wait_is_zero_while_allowed_and_then_until_the_oldest_leaves() -> None:
+    window = SlidingWindow(limit=2, window_seconds=60)
+    assert window.wait(now=0.0) == 0.0
+    window.allow(now=0.0)
+    window.allow(now=10.0)
+
+    assert window.wait(now=15.0) == 45.0
+    assert window.wait(now=60.0) == 0.0
+
+
+def test_keyed_windows_count_each_key_apart() -> None:
+    windows = KeyedSlidingWindows(limit=1, window_seconds=60, max_keys=10)
+
+    assert windows.window("a").allow(now=0.0) is True
+    assert windows.window("a").allow(now=1.0) is False
+    assert windows.window("b").allow(now=1.0) is True
+
+
+def test_keyed_windows_forget_the_least_recently_used_past_the_bound() -> None:
+    windows = KeyedSlidingWindows(limit=1, window_seconds=60, max_keys=2)
+    windows.window("a").allow(now=0.0)
+    windows.window("b").allow(now=0.0)
+    windows.window("a")  # used again, so "b" is the oldest
+
+    windows.window("c").allow(now=0.0)
+
+    assert windows.window("a").allow(now=1.0) is False
+    assert windows.window("b").allow(now=1.0) is True

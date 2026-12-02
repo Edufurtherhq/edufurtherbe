@@ -59,16 +59,24 @@ from app.api.routes import (
     session_types,
     sessions,
     slots,
+    thank_you_videos,
     user_attributes,
     users,
 )
 from app.api.routes.sessions import REPLAYED_HEADER
 from app.core.config import Settings, analytics_gaps, get_settings, production_gaps
 from app.core.errors import ConfigurationError
-from app.domain.rate_limits import SlidingWindow
+from app.domain.rate_limits import KeyedSlidingWindows, SlidingWindow
+from app.domain.thank_you_videos import (
+    UPLOAD_WINDOW_KEYS,
+    UPLOAD_WINDOW_SECONDS,
+    UPLOADS_PER_INVITE,
+)
 from app.infra.clients.ai_router import load_signing_key
+from app.infra.clients.emailit_audiences import audiences_for
 from app.infra.clients.notifications import live_notifier
 from app.infra.clients.posthog_errors import SHUTDOWN_DEADLINE, error_reporter_for
+from app.infra.clients.video_host import video_host_for
 from app.infra.clients.web_push import sender_for
 from app.infra.db.outbox import collect_queued, deliver, stop_collecting
 from app.infra.observability import configure_logging, configure_sentry
@@ -315,6 +323,16 @@ OPENAPI_TAGS: list[dict[str, str]] = [
             "anything ever having to cancel it, and it is what makes these "
             "safe to call twice — the schedulers that drive them retry by "
             "design."
+        ),
+    },
+    {
+        "name": "thank-you-videos",
+        "description": (
+            "A mentee's thank-you video for their mentor (decision 372), from "
+            "the invite link in an email. **No bearer token: the link's token is "
+            "the credential**, and every link that opens nothing is one `404` "
+            "with one body. The clip goes straight from the browser to the video "
+            "host; the host's webhook (`/callbacks/mux`) says when it is in."
         ),
     },
     {
@@ -571,6 +589,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.state.link_events_budget = SlidingWindow(
         resolved.link_events_per_minute, window_seconds=60.0
     )
+    # Thank-you video upload URLs, per invite (decision 372).
+    application.state.thank_you_upload_windows = KeyedSlidingWindows(
+        UPLOADS_PER_INVITE, UPLOAD_WINDOW_SECONDS, max_keys=UPLOAD_WINDOW_KEYS
+    )
+    # Built once, so a malformed Mux signing key stops startup rather than a
+    # request; the null adapters when unconfigured (decision 372).
+    application.state.video_host = video_host_for(resolved)
+    application.state.audiences = audiences_for(resolved)
     # PostHog's half of the error trial (decision 339); `None` while it is off.
     application.state.error_reporter = error_reporter_for(resolved)
 
@@ -606,6 +632,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(user_attributes.router)
     application.include_router(availability.router)
     application.include_router(slots.router)
+    application.include_router(thank_you_videos.router)
     application.include_router(session_types.router)
     application.include_router(me_session_types.router)
     application.include_router(me_calendar.router)

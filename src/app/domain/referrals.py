@@ -31,7 +31,7 @@ import secrets
 from datetime import timedelta
 from typing import Literal
 
-from app.core.config import Settings
+from app.core.config import URL_SAFE_CHARACTERS, Settings
 from app.domain.handles import RESERVED_HANDLES, fold_to_handle, random_token
 
 __all__ = [
@@ -109,7 +109,7 @@ MAX_CODE_LENGTH = 128
 #: Every code is drawn from the URL-safe alphabet: ``token_urlsafe`` output and
 #: handles alike. Anything else cannot be a code, so the public lookup answers it
 #: without asking the database.
-_PLAUSIBLE_CODE = re.compile(r"[A-Za-z0-9_-]+")
+_PLAUSIBLE_CODE = re.compile(f"[{URL_SAFE_CHARACTERS}]+")
 
 
 def is_plausible_code(code: str) -> bool:

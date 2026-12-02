@@ -32,6 +32,7 @@ from app.api.deps import (
     PushMessageCallbackDep,
     ReminderCallbackDep,
 )
+from app.api.deps.thank_you_videos import VideoHostCallbackDep
 from app.api.schemas.jobs import (
     BioDraftRead,
     MessageEmailRead,
@@ -39,6 +40,7 @@ from app.api.schemas.jobs import (
     PushMessageRead,
     ReminderQueuedRead,
 )
+from app.api.schemas.thank_you_videos import VideoEventRead
 
 router = APIRouter(prefix="/api/v1/callbacks", tags=["callbacks"])
 
@@ -204,3 +206,43 @@ async def send_unread_message_email(queued: MessageEmailCallbackDep) -> MessageE
 )
 async def push_new_message(delivered: PushMessageCallbackDep) -> PushMessageRead:
     return PushMessageRead(delivered=delivered)
+
+
+MUX_RESPONSES: dict[int | str, dict[str, str]] = {
+    status.HTTP_401_UNAUTHORIZED: {
+        "description": (
+            "`Mux-Signature` is absent, malformed, made with a secret we do not "
+            "hold, does not match `{t}.{body}`, or is outside five minutes; or no "
+            "video host is configured, in which case every delivery is refused."
+        )
+    },
+    status.HTTP_502_BAD_GATEWAY: {
+        "description": (
+            "The clip is recorded but the mentee's marketing tag failed: Mux "
+            "redelivers, and the redelivery only retries the tag."
+        )
+    },
+}
+
+
+@router.post(
+    "/mux",
+    response_model=VideoEventRead,
+    summary="Record a thank-you clip the video host processed",
+    description=(
+        "**Called by Mux, never by a person** (decision 372). Authenticated by "
+        "`Mux-Signature`, an HMAC-SHA256 over `{t}.{raw body}`, verified before "
+        "anything is read.\n\n"
+        "`video.upload.asset_created` notes the asset on the invite whose upload "
+        "it was. `video.asset.ready` records the clip (asset, signed playback id, "
+        "duration) on the invite holding that upload, marks it `uploaded` (only "
+        "from `invited`), commits, then tags the mentee `video-received` at the "
+        "marketing provider. A redelivery changes nothing and retries only the "
+        "tag. An upload no invite holds is acknowledged and logged.\n\n"
+        "**Every verified delivery is `200`** except a failed tag (`502`), so Mux "
+        "redelivers only what is worth retrying."
+    ),
+    responses=MUX_RESPONSES,
+)
+async def record_video_event(recorded: VideoHostCallbackDep) -> VideoEventRead:
+    return VideoEventRead(recorded=recorded)

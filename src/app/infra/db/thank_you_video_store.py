@@ -1,0 +1,204 @@
+"""Thank-you video invites as their link and the video host see them (decision 372).
+
+**One statement of which invite a link opens**, `_open_invite`: the token's
+digest, not expired on the database's clock, not closed (`CLOSED_STATUSES`),
+and both people still live. The page's read and the upload's write both
+compose it, so a link that reads as gone can never be written through.
+
+**The upload's write is conditional**, not a lock held across the host's
+call: the URL is made first, then one `UPDATE` stores it only while the invite
+is still open and still `invited`. Two requests at once both store an upload
+id, the later one winning, which is the overwrite an unfinished upload allows;
+neither can write past a clip the webhook already recorded.
+
+**The webhook locks the invite an asset's label names** (`FOR UPDATE`, by
+primary key), so two deliveries about it decide one after the other and the
+second finds the clip recorded (`ClipAction.ALREADY_RECORDED`).
+
+Nothing here commits; the caller does.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy import case, func, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
+
+from app.domain.enums import ThankYouInviteStatus, VideoProvider
+from app.domain.thank_you_videos import CLOSED_STATUSES
+from app.infra.db.models.thank_you_videos import ThankYouVideoInvite
+from app.infra.db.models.user import User
+from app.infra.db.predicates import live
+
+__all__ = [
+    "ClipState",
+    "OpenInvite",
+    "find_open_invite",
+    "forget_asset",
+    "lock_clip_state",
+    "note_asset",
+    "record_clip",
+    "start_upload",
+]
+
+_MENTEE = aliased(User, name="mentee")
+_MENTOR = aliased(User, name="mentor")
+
+
+@dataclass(frozen=True, slots=True)
+class OpenInvite:
+    """An invite its link still opens, as the page shows it."""
+
+    id: UUID
+    status: ThankYouInviteStatus
+    mentee_first_name: str | None
+    mentor_first_name: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class ClipState:
+    """What an asset's invite holds, and the address to tag (``None``: no
+    live mentee)."""
+
+    invite_id: UUID
+    status: ThankYouInviteStatus
+    video_upload_id: str | None
+    video_asset_id: str | None
+    mentee_email: str | None
+
+
+def _open_invite(digest: bytes) -> list[Any]:
+    """The one rule for which invite a link's digest opens."""
+    invite = ThankYouVideoInvite
+    return [
+        invite.token_hash == digest,
+        invite.expires_at > func.now(),
+        invite.status.not_in([str(s) for s in CLOSED_STATUSES]),
+        _MENTEE.id == invite.mentee_id,
+        _MENTOR.id == invite.mentor_id,
+        live(_MENTEE),
+        live(_MENTOR),
+    ]
+
+
+async def find_open_invite(session: AsyncSession, digest: bytes) -> OpenInvite | None:
+    """The invite ``digest`` opens, or ``None`` for any link that opens nothing."""
+    invite = ThankYouVideoInvite
+    row = (
+        await session.execute(
+            select(invite.id, invite.status, _MENTEE.first_name, _MENTOR.first_name).where(
+                *_open_invite(digest)
+            )
+        )
+    ).one_or_none()
+    if row is None:
+        return None
+    return OpenInvite(id=row[0], status=row[1], mentee_first_name=row[2], mentor_first_name=row[3])
+
+
+async def start_upload(
+    session: AsyncSession,
+    digest: bytes,
+    *,
+    consent_version: str,
+    video_provider: VideoProvider,
+    video_upload_id: str,
+) -> bool:
+    """Store a new upload on the invite ``digest`` opens, while it is still
+    ``invited``; whether it was stored.
+
+    The first consent stands: its time and its wording's version are kept
+    together, so they always describe one agreement. An earlier upload id is
+    replaced, since that upload never finished (the status says so), and so is
+    any asset it noted: that asset's clip will be deleted when it arrives.
+    """
+    invite = ThankYouVideoInvite
+    first = invite.consent_at.is_(None)
+    stored = await session.execute(
+        update(invite)
+        .where(*_open_invite(digest), invite.status == ThankYouInviteStatus.INVITED)
+        .values(
+            consent_at=func.coalesce(invite.consent_at, func.now()),
+            consent_version=case((first, consent_version), else_=invite.consent_version),
+            video_provider=video_provider,
+            video_upload_id=video_upload_id,
+            video_asset_id=None,
+        )
+        .returning(invite.id)
+    )
+    return stored.scalar_one_or_none() is not None
+
+
+async def lock_clip_state(session: AsyncSession, invite_id: UUID) -> ClipState | None:
+    """The invite an asset's label names, locked until the caller commits, so
+    two deliveries about it decide one after the other; ``None`` if it is gone."""
+    invite = ThankYouVideoInvite
+    row = (
+        await session.execute(
+            select(
+                invite.status,
+                invite.video_upload_id,
+                invite.video_asset_id,
+                _MENTEE.email,
+                live(_MENTEE),
+            )
+            .join(_MENTEE, _MENTEE.id == invite.mentee_id)
+            .where(invite.id == invite_id)
+            .with_for_update(of=invite)
+        )
+    ).one_or_none()
+    if row is None:
+        return None
+    status, upload_id, asset_id, email, mentee_live = row
+    return ClipState(
+        invite_id=invite_id,
+        status=status,
+        video_upload_id=upload_id,
+        video_asset_id=asset_id,
+        mentee_email=email if mentee_live else None,
+    )
+
+
+async def note_asset(session: AsyncSession, invite_id: UUID, video_asset_id: str) -> None:
+    """The asset the current upload became, before it is ready, so a clip
+    that never gets ready can still be found and deleted."""
+    invite = ThankYouVideoInvite
+    await session.execute(
+        update(invite).where(invite.id == invite_id).values(video_asset_id=video_asset_id)
+    )
+
+
+async def forget_asset(session: AsyncSession, invite_id: UUID, video_asset_id: str) -> None:
+    """Drop a refused clip's asset id, leaving the invite ``invited``."""
+    invite = ThankYouVideoInvite
+    await session.execute(
+        update(invite)
+        .where(invite.id == invite_id, invite.video_asset_id == video_asset_id)
+        .values(video_asset_id=None)
+    )
+
+
+async def record_clip(
+    session: AsyncSession,
+    invite_id: UUID,
+    *,
+    video_asset_id: str,
+    video_playback_id: str,
+    duration_seconds: int | None,
+) -> None:
+    """The invite's clip is in: its ids stored, the invite ``uploaded``."""
+    invite = ThankYouVideoInvite
+    await session.execute(
+        update(invite)
+        .where(invite.id == invite_id)
+        .values(
+            status=ThankYouInviteStatus.UPLOADED,
+            video_asset_id=video_asset_id,
+            video_playback_id=video_playback_id,
+            duration_seconds=duration_seconds,
+        )
+    )

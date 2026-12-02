@@ -579,3 +579,55 @@ def test_a_malformed_key_in_muxs_form_is_not_echoed_when_refused() -> None:
     pieces = [encoded[i : i + 16] for i in range(0, len(encoded) - 16, 8)]
     assert not [piece for piece in pieces if piece in message]
     assert not [line for line in body if line[:16] in message]
+
+
+# --------------------------------------------------------------------------
+# Passthrough: which invite an asset was uploaded for (decision 372)
+# --------------------------------------------------------------------------
+
+
+def test_an_upload_carries_its_passthrough_into_the_new_asset() -> None:
+    host, recorder = mux(
+        lambda _: httpx.Response(201, json={"data": {"id": "upload-1", "url": "https://s/u"}})
+    )
+
+    host.create_upload(cors_origin="https://app.example.test", passthrough="ty-invite:abc")
+
+    (request,) = recorder.seen
+    assert json.loads(request.content)["new_asset_settings"]["passthrough"] == "ty-invite:abc"
+
+
+def test_a_passthrough_longer_than_mux_takes_is_refused_before_sending() -> None:
+    host, recorder = mux()
+
+    with pytest.raises(ValueError, match="passthrough"):
+        host.create_upload(cors_origin="https://a.test", passthrough="x" * 256)
+    assert recorder.seen == []
+
+
+def test_a_ready_asset_names_its_passthrough() -> None:
+    event = deliver(ready_body(passthrough="ty-invite:abc"))
+
+    assert isinstance(event, VideoEvent)
+    assert event.passthrough == "ty-invite:abc"
+    no_label = deliver(BODY)
+    assert isinstance(no_label, VideoEvent)
+    assert no_label.passthrough is None
+
+
+def test_an_asset_created_event_names_the_upload_s_passthrough() -> None:
+    body = json.dumps(
+        {
+            "type": "video.upload.asset_created",
+            "data": {
+                "id": "upload-1",
+                "asset_id": "asset-1",
+                "new_asset_settings": {"passthrough": "ty-invite:abc"},
+            },
+        }
+    ).encode()
+
+    event = deliver(body)
+
+    assert isinstance(event, VideoEvent)
+    assert event.passthrough == "ty-invite:abc"

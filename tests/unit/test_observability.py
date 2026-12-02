@@ -285,3 +285,10 @@ async def test_an_unhandled_500_keeps_its_request_id(capsys: pytest.CaptureFixtu
     assert unhandled
     assert unhandled[-1]["request_id"] == "req-500-abcdef"
     structlog.contextvars.clear_contextvars()
+
+
+def test_a_thank_you_invite_token_in_a_path_is_masked() -> None:
+    """The link's token is the credential, and the access log holds the path."""
+    line = 'GET /api/v1/thank-you-videos/invites/AbC_12-xyz/upload HTTP/1.1" 200'
+
+    assert scrub(line) == f'GET /api/v1/thank-you-videos/invites/{REDACTED}/upload HTTP/1.1" 200'

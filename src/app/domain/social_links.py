@@ -44,6 +44,7 @@ from enum import StrEnum
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 from uuid import UUID
 
+from app.core.config import URL_SAFE_CHARACTERS
 from app.domain.enums import LinkPlatform
 
 __all__ = [
@@ -90,7 +91,7 @@ class SocialNetwork(StrEnum):
 
 _X_HANDLE = re.compile(r"[A-Za-z0-9_]{1,15}", re.ASCII)
 _YOUTUBE_HANDLE = re.compile(r"[A-Za-z0-9_.-]{3,30}", re.ASCII)
-_YOUTUBE_CHANNEL = re.compile(r"UC[A-Za-z0-9_-]{22}", re.ASCII)
+_YOUTUBE_CHANNEL = re.compile(f"UC[{URL_SAFE_CHARACTERS}]{{22}}", re.ASCII)
 _INSTAGRAM_HANDLE = re.compile(r"[A-Za-z0-9._]{1,30}", re.ASCII)
 _FACEBOOK_NAME = re.compile(r"[A-Za-z0-9.]{5,50}", re.ASCII)
 _FACEBOOK_ID = re.compile(r"[0-9]{1,20}", re.ASCII)
