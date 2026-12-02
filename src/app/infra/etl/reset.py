@@ -158,6 +158,7 @@ CLEAR: frozenset[str] = frozenset(
         "session_type_stages",
         "session_types",
         "sessions",
+        "thank_you_video_invites",
         "user_activity_days",
         "user_awards",
         "user_dismissed_notices",

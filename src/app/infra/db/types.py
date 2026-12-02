@@ -87,8 +87,10 @@ from app.domain.enums import (
     ShareMethod,
     SignupChannel,
     SignupSource,
+    ThankYouInviteStatus,
     UnlistedReason,
     VerificationStatus,
+    VideoProvider,
     WritingAssistField,
     WritingAssistMode,
 )
@@ -275,6 +277,9 @@ TEXT_CHECK_ENUMS: dict[type[StrEnum], frozenset[str]] = {
     # A mentor profile link's visits and shares (decision 346).
     LinkVia: frozenset({"ck_mentor_profile_visits_via_is_known"}),
     ShareMethod: frozenset({"ck_mentor_profile_shares_method_is_known"}),
+    # Mentees' thank-you video invites (decision 372).
+    ThankYouInviteStatus: frozenset({"ck_thank_you_video_invites_status_is_known"}),
+    VideoProvider: frozenset({"ck_thank_you_video_invites_video_provider_is_known"}),
 }
 
 # Vocabularies with no single database column to constrain, and why.

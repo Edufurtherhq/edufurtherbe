@@ -14,7 +14,8 @@ tokens, social links, awards, onboarding, interest, writing-assist counts,
 idempotency keys, a mentor's availability, listings, guide countries and
 personal meeting links, their browsers' push subscriptions, the notices they
 dismissed, their analytics
-cookie answer, the days they were active (decision 342) and the analytics
+cookie answer, the days they were active (decision 342), their thank-you video
+invites and those naming them as mentor (decision 372), and the analytics
 events about them not yet sent. Every handle
 their invite link carried goes too, and the address of the invite they arrived
 through (decision 305).
@@ -80,6 +81,7 @@ from app.infra.db.models.push import PushSubscription
 from app.infra.db.models.referrals import Referral
 from app.infra.db.models.scholarships import UserAward
 from app.infra.db.models.sessions import SessionType
+from app.infra.db.models.thank_you_videos import ThankYouVideoInvite
 from app.infra.db.models.user import (
     AuthIdentity,
     User,
@@ -129,6 +131,11 @@ _OWN_ROWS: tuple[tuple[Any, Any], ...] = (
     # A purged mentor's link visits and shares count nothing (decision 346).
     (MentorProfileVisit, MentorProfileVisit.mentor_user_id),
     (MentorProfileShare, MentorProfileShare.mentor_user_id),
+    # A purged mentee's thank-you invites, and those naming a purged mentor
+    # (decision 372). The clip on the video host goes with them once the host
+    # adapter lands; until then no invite holds a clip.
+    (ThankYouVideoInvite, ThankYouVideoInvite.mentee_id),
+    (ThankYouVideoInvite, ThankYouVideoInvite.mentor_id),
 )
 
 

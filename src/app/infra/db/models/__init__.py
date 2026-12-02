@@ -88,6 +88,7 @@ from app.infra.db.models.sessions import (
     SessionTypeStage,
 )
 from app.infra.db.models.suggestions import SessionSuggestion
+from app.infra.db.models.thank_you_videos import ThankYouVideoInvite
 from app.infra.db.models.user import (
     AuthIdentity,
     User,
@@ -168,6 +169,7 @@ __all__ = [
     "SessionTypeQuestionOption",
     "SessionTypeSchedulingWindow",
     "SessionTypeStage",
+    "ThankYouVideoInvite",
     "User",
     "UserActivityDay",
     "UserAward",

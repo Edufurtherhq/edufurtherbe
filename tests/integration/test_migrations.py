@@ -231,6 +231,8 @@ EXPECTED_TABLES = [
     "visitor_day_keys",
     # The one-time notices a user dismissed (decision 356).
     "user_dismissed_notices",
+    # Mentees' thank-you video invites (decision 372).
+    "thank_you_video_invites",
 ]
 
 # **No enum types at head, and that is settled decision #100 completed.**

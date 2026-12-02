@@ -140,7 +140,18 @@ async def a_full_account(engine: AsyncEngine, tag: str) -> tuple[UUID, UUID]:
                 text(statement),
                 {"u": user, "a": AVATAR if "avatar_url" in statement else str(user)},
             )
+        # Their own mentor, so no other test's account is named (decision 372).
+        mentor = await add_user(conn, f"purge-mentor-{tag}@example.test", primary_role="mentor")
+        await conn.execute(text(INVITE), {"mentee": user, "mentor": mentor, "seed": str(user)})
     return user, auth
+
+
+#: A thank-you video invite between two people (decision 372).
+INVITE = (
+    "INSERT INTO thank_you_video_invites (campaign, mentee_id, mentor_id, token_hash, expires_at) "
+    "VALUES ('thank-you-2026', :mentee, :mentor, sha256(convert_to(:seed, 'UTF8')), "
+    "now() + interval '30 days')"
+)
 
 
 PURGED_TABLES = (
@@ -156,6 +167,7 @@ PURGED_TABLES = (
     ("user_links", "user_id"),
     ("user_activity_days", "user_id"),
     ("user_dismissed_notices", "user_id"),
+    ("thank_you_video_invites", "mentee_id"),
     ("mentor_profile_visits", "mentor_user_id"),
     ("mentor_profile_shares", "mentor_user_id"),
 )
@@ -238,6 +250,28 @@ async def test_a_due_account_is_purged_and_its_history_kept_unnamed(
     # The session stays, as history.
     kept = await one(db_engine, "SELECT status FROM sessions WHERE id = :s", s=booked["id"])
     assert kept["status"] == "completed"
+
+
+async def test_a_purged_mentor_takes_the_invites_naming_them(db_engine: AsyncEngine) -> None:
+    """Decision 372: an invite to thank a purged mentor goes with them, and an
+    invite to thank someone else stays."""
+    async with db_engine.begin() as conn:
+        mentor = await add_user(
+            conn, "purge-ty-mentor@example.test", auth_id=uuid4(), primary_role="mentor"
+        )
+        other = await add_user(conn, "purge-ty-other@example.test", primary_role="mentor")
+        mentee = await add_user(conn, "purge-ty-mentee@example.test", primary_role="mentee")
+        second = await add_user(conn, "purge-ty-second@example.test", primary_role="mentee")
+        await conn.execute(text(INVITE), {"mentee": mentee, "mentor": mentor, "seed": "m1"})
+        await conn.execute(text(INVITE), {"mentee": second, "mentor": other, "seed": "m2"})
+    assert await count(db_engine, "thank_you_video_invites", "mentor_id", mentor) == 1
+    await deleted(db_engine, mentor, purge_in=-DAY)
+
+    counts = await purge(db_engine, FakeAdmin(), FakeStorage())
+
+    assert counts["purged"] == 1
+    assert await count(db_engine, "thank_you_video_invites", "mentor_id", mentor) == 0
+    assert await count(db_engine, "thank_you_video_invites", "mentor_id", other) == 1
 
 
 async def test_only_accounts_past_their_purge_date_are_touched(
