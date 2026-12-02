@@ -1099,3 +1099,27 @@ class ShareMethod(StrEnum):
 
     COPY = "copy"
     NATIVE = "native"
+
+
+class ThankYouInviteStatus(StrEnum):
+    """Where one mentee's thank-you video invite stands (decision 372).
+
+    ``invited`` the link is out; ``uploaded`` the host reports the clip ready;
+    ``approved`` / ``rejected`` marketing reviewed it, and only an approved clip
+    ever reaches a mentor; ``withdrawn`` the mentee asked for it to be removed
+    and the clip was deleted from the host.
+    """
+
+    INVITED = "invited"
+    UPLOADED = "uploaded"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+    WITHDRAWN = "withdrawn"
+
+
+class VideoProvider(StrEnum):
+    """Which host a thank-you clip's ``video_*`` ids belong to (decision 372), so
+    a later move to another host needs no rename and old and new clips can sit
+    side by side."""
+
+    MUX = "mux"
