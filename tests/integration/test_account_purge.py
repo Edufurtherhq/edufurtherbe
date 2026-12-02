@@ -15,6 +15,7 @@ import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
+from tests.emailit_fakes import FakeAudiences
 from tests.integration.factories import (
     add_availability,
     add_session_type,
@@ -182,12 +183,14 @@ async def purge(
     admin: FakeAdmin,
     storage: FakeStorage,
     contacts: FakeContacts | None = None,
+    audiences: FakeAudiences | None = None,
     **kw: Any,
 ) -> Any:
     return await purge_due_accounts(
         factory(engine),
         admin=admin,
         contacts=contacts or FakeContacts(),
+        audiences=audiences or FakeAudiences(),
         storage=storage,
         now=dt.datetime.now(dt.UTC),
         **kw,
@@ -212,8 +215,9 @@ async def test_a_due_account_is_purged_and_its_history_kept_unnamed(
     await deleted(db_engine, user, purge_in=-DAY)
     await deleted(db_engine, booked["mentee_id"], purge_in=-DAY)
     admin, storage, contacts = FakeAdmin(), FakeStorage(), FakeContacts()
+    audiences = FakeAudiences()
 
-    counts = await purge(db_engine, admin, storage, contacts)
+    counts = await purge(db_engine, admin, storage, contacts, audiences)
 
     assert counts == {"due": 2, "purged": 2, "failed": 0}
     for table, column in PURGED_TABLES:
@@ -246,6 +250,8 @@ async def test_a_due_account_is_purged_and_its_history_kept_unnamed(
     # The email provider's copy goes too, found by the real address before it
     # was tombstoned.
     assert "purge-due@example.test" in contacts.deleted
+    # And the marketing provider's (decision 372).
+    assert "purge-due@example.test" in audiences.deleted
     assert storage.dropped == [AVATAR]
     # The session stays, as history.
     kept = await one(db_engine, "SELECT status FROM sessions WHERE id = :s", s=booked["id"])
@@ -327,6 +333,26 @@ async def test_a_loops_failure_leaves_the_account_for_the_next_run(
     assert counts == {"due": 1, "purged": 0, "failed": 1}
     assert admin.deleted == []
     assert await count(db_engine, "user_profiles", "user_id", user) == 1
+
+
+async def test_an_emailit_failure_leaves_the_account_for_the_next_run(
+    db_engine: AsyncEngine,
+) -> None:
+    """Like Loops: the Emailit contact is found by the real address, which the
+    purge tombstones, so a failed delete must leave the account for a retry."""
+    user, _ = await a_full_account(db_engine, "emailit")
+    await deleted(db_engine, user, purge_in=-DAY)
+    admin = FakeAdmin()
+
+    counts = await purge(db_engine, admin, FakeStorage(), audiences=FakeAudiences(fail_all=True))
+
+    assert counts == {"due": 1, "purged": 0, "failed": 1}
+    assert admin.deleted == []
+    assert await count(db_engine, "user_profiles", "user_id", user) == 1
+
+    audiences = FakeAudiences()
+    assert (await purge(db_engine, FakeAdmin(), FakeStorage(), audiences=audiences))["purged"] == 1
+    assert audiences.deleted == ["purge-emailit@example.test"]
 
 
 async def test_one_account_failing_in_the_database_does_not_stop_the_rest(
@@ -560,10 +586,11 @@ async def test_a_loops_contact_a_live_account_shares_is_kept(db_engine: AsyncEng
     await deleted(db_engine, user, purge_in=-DAY)
     async with db_engine.begin() as conn:
         await add_user(conn, "purge-shared@example.test", auth_id=uuid4(), first_name="Bo")
-    contacts = FakeContacts()
+    contacts, audiences = FakeContacts(), FakeAudiences()
 
-    assert (await purge(db_engine, FakeAdmin(), FakeStorage(), contacts))["purged"] == 1
+    assert (await purge(db_engine, FakeAdmin(), FakeStorage(), contacts, audiences))["purged"] == 1
     assert contacts.deleted == []
+    assert audiences.deleted == []
 
 
 async def test_an_account_restored_after_being_listed_keeps_its_sign_in(
@@ -590,11 +617,12 @@ async def test_an_account_restored_after_being_listed_keeps_its_sign_in(
         return await real(session, user_id, now=now)
 
     monkeypatch.setattr(account_purge, "_lock_due", restored_first)
-    admin, contacts = FakeAdmin(), FakeContacts()
+    admin, contacts, audiences = FakeAdmin(), FakeContacts(), FakeAudiences()
 
-    counts = await purge(db_engine, admin, FakeStorage(), contacts)
+    counts = await purge(db_engine, admin, FakeStorage(), contacts, audiences)
 
     assert counts == {"due": 2, "purged": 1, "failed": 0}
     assert second_auth not in admin.deleted
     assert "purge-listed-restored@example.test" not in contacts.deleted
+    assert "purge-listed-restored@example.test" not in audiences.deleted
     assert await count(db_engine, "user_profiles", "user_id", second) == 1

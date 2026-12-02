@@ -22,6 +22,7 @@ from app.domain.availability import booking_window
 from app.domain.credits import credit_ladder
 from app.domain.institutions import CatalogueError, CatalogueRow, to_catalogue_row
 from app.infra.auth.admin import auth_admin_for
+from app.infra.clients.emailit_audiences import audiences_for
 from app.infra.clients.hipolabs import FileCatalogue, HipolabsCatalogue
 from app.infra.clients.loops_contacts import loops_contacts_for
 from app.infra.clients.meetings import (
@@ -449,8 +450,8 @@ class RuntimeJobs:
 
         **Never without Supabase**: purging our row while Supabase keeps the
         sign-in would orphan it, so an unconfigured run purges nothing and says
-        so. The image bucket rides on the same two settings. Without a Loops key
-        the contact is kept, which only an unconfigured local run meets.
+        so. The image bucket rides on the same two settings. Without a Loops or
+        Emailit key that contact is kept, which only an unconfigured local run meets.
         """
         with httpx.Client(timeout=CATALOGUE_TIMEOUT) as client:
             admin = auth_admin_for(self.settings)
@@ -464,6 +465,7 @@ class RuntimeJobs:
                     create_session_factory(engine),
                     admin=admin,
                     contacts=loops_contacts_for(self.settings),
+                    audiences=audiences_for(self.settings),
                     storage=storage,
                     analytics=live_analytics_sink(self.settings),
                     now=dt.datetime.now(dt.UTC),
