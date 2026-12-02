@@ -9,6 +9,10 @@ Accepted.
 ADR 0028 expands QStash from precise callbacks to the default application-runtime
 scheduler and retryable asynchronous executor. This record's other decisions remain.
 
+**Amended 2026-12-02 (owner):** section 1's split moves non-core service mail
+from Loops to Emailit, and section 2 names the sending subdomains. See
+"Amendment, 2026-12-02" under section 1.
+
 Has **no counterpart in `docs/edufurther-migration/`** rather than contradicting
 one — the canonical package specifies no notification system at all. ADR 0007's
 authority is silent here, so this record is where the shape is decided.
@@ -61,6 +65,34 @@ It is chosen anyway because the alternative is rebuilding every template against
 a deadline that has migration work in front of it, and because Emailit is a
 lifetime subscription already warmed and already carrying auth. **A constraint
 honestly stated beats a principle that does not survive contact with the work.**
+
+#### Amendment, 2026-12-02: core and non-core, not transactional and marketing
+
+The line between the two senders is now **whether the platform needs the
+message to work**, not whether it is transactional (owner, 2026-12-02):
+
+| sender | carries |
+|---|---|
+| **Loops** | core transactional mail only: what the platform cannot run without (bookings and their changes, session reminders, messages, credits) |
+| **Emailit** | the Supabase auth code (SMTP, unchanged), marketing and campaigns, **and non-core service mail**: onboarding nudges, role guides, the thank-you video asks, anything whose failure leaves the platform working |
+
+**Why:** Loops stays inside its free tier when it carries only the core set,
+and Emailit's audiences and automations (waits, conditions, exits) suit
+sequences such as onboarding nudges better than one-off sends. It is a staging
+point, not the end state: the full move from Loops is still open until Emailit
+is proven on these.
+
+**What it does not change:** section 3's provider prefix still decides where one
+message goes, so moving a message between senders stays a string in
+configuration; and the suppression blind spot below is wider, since more
+non-marketing mail now leaves from Emailit while its opt-outs still do not reach
+Loops.
+
+**Sending subdomains, which section 2 asks for without naming:** `edufurther.org`
+keeps the login code and core mail; `news.edufurther.org` carries campaigns;
+`hello.edufurther.org` carries non-core service mail. Separate subdomains keep a
+campaign's complaints off the login code's reputation. The owner sets up their
+DNS.
 
 ### 2. Sending subdomains, not just senders, separate the reputations
 
