@@ -81,16 +81,17 @@ _TIMEOUT = httpx.Timeout(BUDGET_SECONDS)
 _RETRIED_CONFLICT = "REQUEST_IN_PROGRESS"
 
 
-def load_signing_key(pem: str) -> PrivateKeyTypes:
+def load_signing_key(pem: str, *, setting: str = "AI_ROUTER_PRIVATE_KEY") -> PrivateKeyTypes:
     """The PEM private key, parsed, or a `ConfigurationError` that never echoes it.
 
     Called at boot while the assistant is on, so a malformed key stops the app
-    rather than failing every call with a 500 after it was counted.
+    rather than failing every call with a 500 after it was counted. ``setting``
+    names the variable in the error; the video host signs with it too.
     """
     try:
         return load_pem_private_key(pem.encode(), password=None)
     except (ValueError, TypeError) as exc:
-        raise ConfigurationError("AI_ROUTER_PRIVATE_KEY is not a PEM private key") from exc
+        raise ConfigurationError(f"{setting} is not a PEM private key") from exc
 
 
 class NullWritingAssistant:

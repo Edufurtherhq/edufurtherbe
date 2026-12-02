@@ -209,6 +209,10 @@ class Settings(BaseSettings):
         # is the *prefixed* one, which is a stale key, and the guard rejects it.
         populate_by_name=True,
         extra="ignore",
+        # A refused setting's error names the field and the rule, never the
+        # value: a model validator's error otherwise carries every raw input,
+        # secrets included, into the start-up log.
+        hide_input_in_errors=True,
     )
 
     environment: Environment = "local"
@@ -934,6 +938,72 @@ class Settings(BaseSettings):
     ai_router_key_id: str = Field(
         default="edufurther-platform-2026", validation_alias=env_key("ai_router_key_id")
     )
+
+    #: Mux, which hosts recorded videos (`infra.clients.video_host`). **All five
+    #: or none**: unset, `NullVideoHost` uploads nothing and verifies no webhook;
+    #: half set refuses to start (`mux_all_or_none`). The API token pair comes
+    #: from Mux's Settings -> Access Tokens.
+    mux_token_id: str | None = Field(default=None, validation_alias=env_key("mux_token_id"))
+    mux_token_secret: SecretStr | None = Field(
+        default=None, validation_alias=env_key("mux_token_secret")
+    )
+    #: The webhook endpoint's signing secret: the whole authorization of a Mux
+    #: delivery, which says a video is ready to play.
+    mux_webhook_secret: SecretStr | None = Field(
+        default=None, validation_alias=env_key("mux_webhook_secret")
+    )
+    #: The signing key that signs playback tokens: its id, sent as `kid`, and
+    #: its private half **as Mux gives it**, a base64-encoded PEM.
+    mux_signing_key_id: str | None = Field(
+        default=None, validation_alias=env_key("mux_signing_key_id")
+    )
+    mux_signing_private_key: SecretStr | None = Field(
+        default=None, validation_alias=env_key("mux_signing_private_key")
+    )
+
+    @field_validator(
+        "mux_token_id",
+        "mux_token_secret",
+        "mux_webhook_secret",
+        "mux_signing_key_id",
+        "mux_signing_private_key",
+        mode="before",
+    )
+    @classmethod
+    def mux_blank_means_unset(cls, value: object) -> object:
+        """A cleared variable is unset: an HMAC under an empty secret is one any
+        caller can compute."""
+        return None if isinstance(value, str) and not value.strip() else value
+
+    @model_validator(mode="after")
+    def mux_all_or_none(self) -> Settings:
+        """Mux's five settings together, and the signing key in Mux's own form.
+
+        Half a configuration would upload videos nobody could play, or accept
+        uploads whose ready webhook nothing could verify.
+        """
+        values = (
+            self.mux_token_id,
+            self.mux_token_secret,
+            self.mux_webhook_secret,
+            self.mux_signing_key_id,
+            self.mux_signing_private_key,
+        )
+        if all(value is None for value in values):
+            return self
+        private_key = self.mux_signing_private_key
+        if private_key is None or any(value is None for value in values):
+            raise ValueError(
+                "MUX_TOKEN_ID, MUX_TOKEN_SECRET, MUX_WEBHOOK_SECRET, MUX_SIGNING_KEY_ID "
+                "and MUX_SIGNING_PRIVATE_KEY go together"
+            )
+        try:
+            pem = base64.b64decode(private_key.get_secret_value(), validate=True)
+        except binascii.Error, ValueError:
+            pem = b""
+        if not pem.startswith(b"-----BEGIN"):
+            raise ValueError("MUX_SIGNING_PRIVATE_KEY must be the base64-encoded PEM Mux gives")
+        return self
 
     #: Web Push's VAPID key pair (RFC 8292, #386): the public half as the
     #: browser takes it (base64url, an uncompressed P-256 point), the private
