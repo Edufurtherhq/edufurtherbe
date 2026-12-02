@@ -16,7 +16,7 @@
   so its ``SET NULL`` fires only in tests and resets.
 - Deleting either person deletes the invite; deleting the reviewer keeps the
   review and clears ``reviewed_by``. Rule 10 keeps a ``uuid`` id. Every
-  constraint name is written out.
+  constraint name is written out. Has ``updated_at``, so it gets the trigger.
 
 Expand only: nothing reads or writes the table until the code that does ships.
 """
@@ -143,6 +143,11 @@ def upgrade() -> None:
         "ix_thank_you_video_invites_mentor_status",
         "thank_you_video_invites",
         ["mentor_id", "status"],
+    )
+    # Has ``updated_at``, so it gets the trigger that keeps it moving.
+    op.execute(
+        "CREATE TRIGGER trg_set_updated_at BEFORE UPDATE ON thank_you_video_invites "
+        "FOR EACH ROW EXECUTE FUNCTION set_updated_at()"
     )
 
 
