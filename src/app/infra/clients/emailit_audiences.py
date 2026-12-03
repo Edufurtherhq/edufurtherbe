@@ -87,17 +87,24 @@ class AudiencesPort(Protocol):
     `NullAudiences` both satisfy it, and mypy holds them to it through
     `audiences_for`."""
 
+    #: Whether a provider is behind it: ``False`` sends nothing.
+    configured: bool
+
     def upsert_contact(self, contact: AudienceContact) -> None: ...
 
     def add_to_audience(self, email: str, audience_id: str) -> AudienceOutcome: ...
 
     def add_tags(self, email: str, tags: Sequence[str]) -> None: ...
 
+    def retag(self, email: str, tag: str) -> AudienceOutcome: ...
+
     def delete_contact(self, email: str) -> None: ...
 
 
 class NullAudiences:
     """Sends nothing. The default, with no key configured."""
+
+    configured = False
 
     def upsert_contact(self, contact: AudienceContact) -> None:
         del contact
@@ -109,12 +116,18 @@ class NullAudiences:
     def add_tags(self, email: str, tags: Sequence[str]) -> None:
         del email, tags
 
+    def retag(self, email: str, tag: str) -> AudienceOutcome:
+        del email, tag
+        return AudienceOutcome.NOT_CONFIGURED
+
     def delete_contact(self, email: str) -> None:
         del email
 
 
 class EmailitAudiences:
     """Emailit's v2 API, through `EmailitApi`."""
+
+    configured = True
 
     def __init__(self, api: EmailitApi, *, sleep: Callable[[float], None] = time.sleep) -> None:
         self._api = api
@@ -184,6 +197,20 @@ class EmailitAudiences:
     def add_tags(self, email: str, tags: Sequence[str]) -> None:
         """Add tags, keeping the contact's others. Emailit lower-cases them."""
         self._send("POST", f"{_contact(normalise_email(email))}/tags", {"tags": list(tags)})
+
+    def retag(self, email: str, tag: str) -> AudienceOutcome:
+        """Remove ``tag`` and add it again, so a "tag added" automation starts
+        once more: re-adding a tag the contact holds starts nothing. **Not for
+        an opted-out contact**, read first, who is skipped untouched; a
+        missing contact raises, since the automation would have no link."""
+        email = normalise_email(email)
+        found = self._send("GET", _contact(email))
+        if _json(found).get("unsubscribed") is True:
+            return AudienceOutcome.SKIPPED_UNSUBSCRIBED
+        tags = f"{_contact(email)}/tags"
+        self._send("DELETE", tags, {"tags": [tag]}, allow=(404,))
+        self._send("POST", tags, {"tags": [tag]})
+        return AudienceOutcome.ADDED
 
     def delete_contact(self, email: str) -> None:
         """Delete the contact and its audience memberships. **None to delete is

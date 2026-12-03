@@ -11,7 +11,9 @@ with its invite (`invite_passthrough`), so a clip is matched to its invite by
 primary key and every clip no invite wants is deleted at the host. A ready
 clip is committed before the mentee is tagged at the marketing provider, and a
 failed tag or deletion answers `502` so the host redelivers: the redelivery
-changes nothing and only retries what failed.
+changes nothing and only retries what failed. The reviewers'
+email (`THANK_YOU_REVIEW_EMAILS`) is queued in the transaction that records
+the clip, so it is sent once.
 """
 
 from __future__ import annotations
@@ -21,6 +23,7 @@ import logging
 import math
 import time
 from typing import Annotated
+from uuid import UUID
 
 from fastapi import Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -36,6 +39,7 @@ from app.core.errors import (
     VideoUploadUnavailableError,
 )
 from app.domain.enums import VideoProvider
+from app.domain.notifications import Notification
 from app.domain.rate_limits import KeyedSlidingWindows
 from app.domain.thank_you_videos import (
     RECEIVED_TAG,
@@ -58,6 +62,8 @@ from app.infra.clients.video_host import (
     VideoHostPort,
     video_host_for,
 )
+from app.infra.db.admin_store import admins_by_email
+from app.infra.db.outbox import THANK_YOU_INVITE, enqueue
 from app.infra.db.thank_you_video_store import (
     OpenInvite,
     find_open_invite,
@@ -161,6 +167,25 @@ async def started_upload(
 StartedUploadDep = Annotated[str, Depends(started_upload)]
 
 
+async def _alert_reviewers(request: Request, session: AsyncSession, invite_id: UUID) -> None:
+    """Queue the staff email for a clip now in, with the clip, so it goes once:
+    a redelivery finds the clip recorded and queues nothing."""
+    listed = _configured(request).thank_you_review_emails
+    reviewers = await admins_by_email(session, [str(email) for email in listed])
+    if len(reviewers) < len(listed):
+        logger.warning(
+            "thank-you reviewer address without a live admin grant",
+            extra={"listed": len(listed), "admins": len(reviewers)},
+        )
+    await enqueue(
+        session,
+        Notification.THANK_YOU_VIDEO_RECEIVED,
+        entity_type=THANK_YOU_INVITE,
+        entity_id=invite_id,
+        recipient_ids=reviewers,
+    )
+
+
 async def _tag_received(request: Request, email: str, invite_id: str) -> None:
     """Tag the mentee, or `502` so the host redelivers and the tag is retried."""
     try:
@@ -230,6 +255,7 @@ async def _on_invite_asset(
                     None if event.duration_seconds is None else round(event.duration_seconds)
                 ),
             )
+            await _alert_reviewers(request, session, state.invite_id)
     await session.commit()
     logger.info(
         "thank-you video event",

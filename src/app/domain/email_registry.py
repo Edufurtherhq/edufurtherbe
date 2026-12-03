@@ -217,6 +217,12 @@ EMAILS: tuple[EmailEntry, ...] = (
         (Recipient.ADMINS,),
     ),
     _e(
+        N.THANK_YOU_VIDEO_RECEIVED,
+        "Thank-you video received",
+        "A mentee's thank-you clip is ready to review",
+        (Recipient.ADMINS,),
+    ),
+    _e(
         N.MENTOR_RETURN_REMINDER,
         "Return reminder",
         "Before a paused mentor's return date, or while paused with no date",

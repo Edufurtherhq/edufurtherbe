@@ -14,6 +14,8 @@ class FakeAudiences:
     for those addresses raise; ``fail_at_call`` makes only the nth call (from 1)
     raise ``error``; ``outcome`` is what `add_to_audience` answers."""
 
+    configured = True
+
     def __init__(
         self,
         *,
@@ -26,6 +28,7 @@ class FakeAudiences:
         self.contacts: list[AudienceContact] = []
         self.added: list[tuple[str, str]] = []
         self.tags: list[tuple[str, tuple[str, ...]]] = []
+        self.retagged: list[tuple[str, str]] = []
         self.deleted: list[str] = []
         self.calls: list[str] = []
         self.fail_for = set(fail_for)
@@ -51,6 +54,13 @@ class FakeAudiences:
     def add_tags(self, email: str, tags: Sequence[str]) -> None:
         self._check("add_tags", email)
         self.tags.append((email, tuple(tags)))
+
+    def retag(self, email: str, tag: str) -> AudienceOutcome:
+        """Answers ``outcome``; retagged only when that is ``ADDED``."""
+        self._check("retag", email)
+        if self.outcome is AudienceOutcome.ADDED:
+            self.retagged.append((email, tag))
+        return self.outcome
 
     def delete_contact(self, email: str) -> None:
         self._check("delete_contact", email)

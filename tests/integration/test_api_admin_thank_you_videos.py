@@ -78,6 +78,7 @@ FIELDS = {
     "reviewed_by",
     "reviewed_at",
     "review_reason",
+    "last_reminded_at",
 }
 
 

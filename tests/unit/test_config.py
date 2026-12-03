@@ -549,3 +549,17 @@ def test_an_invite_claim_window_that_is_not_a_positive_whole_hour_refuses_to_boo
 
     with pytest.raises(PydanticValidationError, match="INVITE_CLAIM_WINDOW_HOURS"):
         Settings(_env_file=None)  # type: ignore[call-arg]
+
+
+def test_thank_you_reviewers_are_a_comma_separated_list_of_addresses() -> None:
+    """Decision 372: who is emailed when a clip is ready. Blank is nobody."""
+    parsed = Settings(_env_file=None, thank_you_review_emails=" a@example.com, b@example.com ")
+
+    assert [str(e) for e in parsed.thank_you_review_emails] == ["a@example.com", "b@example.com"]
+    assert Settings(_env_file=None, thank_you_review_emails="  ").thank_you_review_emails == []
+    assert Settings(_env_file=None).thank_you_review_emails == []
+
+
+def test_a_thank_you_reviewer_that_is_not_an_address_is_refused_at_start_up() -> None:
+    with pytest.raises(PydanticValidationError, match="thank_you_review_emails"):
+        Settings(_env_file=None, thank_you_review_emails="a@example.com, not-an-address")

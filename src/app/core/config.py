@@ -34,7 +34,7 @@ from urllib.parse import urlsplit
 
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
-from pydantic import Field, SecretStr, ValidationInfo, field_validator, model_validator
+from pydantic import EmailStr, Field, SecretStr, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 ENV_PREFIX = "EDUFURTHER_"
@@ -552,7 +552,7 @@ class Settings(BaseSettings):
             raise ValueError(f"{name} must not carry a query or fragment")
         return value
 
-    @field_validator("cors_origins", mode="before")
+    @field_validator("cors_origins", "thank_you_review_emails", mode="before")
     @classmethod
     def accept_json_or_a_comma_separated_list(cls, value: object) -> object:
         """Take either spelling, because both have a legitimate author.
@@ -1011,6 +1011,13 @@ class Settings(BaseSettings):
     #: the reveal is not ready and answers `404`, so no mentor sees half of it.
     thank_you_team_playback_id: str | None = Field(
         default=None, validation_alias=env_key("thank_you_team_playback_id")
+    )
+    #: Who is emailed when a thank-you clip is ready to review (decision 372):
+    #: comma-separated addresses, each an admin account with a live grant (an
+    #: address that is not one is skipped and counted in the log). Blank sends
+    #: nothing. Not every admin: marketing reviews the clips.
+    thank_you_review_emails: Annotated[list[EmailStr], NoDecode] = Field(
+        default_factory=list, validation_alias=env_key("thank_you_review_emails")
     )
 
     @field_validator(

@@ -402,6 +402,54 @@ def test_tags_are_added_to_the_contact_by_email() -> None:
     assert body(request) == {"tags": ["ty-mentor-goodness", "video-received"]}
 
 
+TAGS = f"/v2/contacts/{ENCODED}/tags"
+CONTACT = f"/v2/contacts/{ENCODED}"
+
+
+@pytest.mark.parametrize("removed", [200, 404])
+def test_a_retag_removes_the_tag_then_adds_it_so_the_automation_starts(removed: int) -> None:
+    seen: list[httpx.Request] = []
+    client = emailit(
+        {
+            ("GET", CONTACT): httpx.Response(200, json=contact()),
+            ("DELETE", TAGS): httpx.Response(removed, json={}),
+            ("POST", TAGS): httpx.Response(200, json={"data": {}}),
+        },
+        seen,
+    )
+
+    outcome = client.retag(" Goodness@Example.test ", "ty-remind-thank-you-2026")
+
+    assert outcome is AudienceOutcome.ADDED
+    assert [(r.method, r.url.raw_path.decode()) for r in seen] == [
+        ("GET", CONTACT),
+        ("DELETE", TAGS),
+        ("POST", TAGS),
+    ]
+    assert body(seen[1]) == body(seen[2]) == {"tags": ["ty-remind-thank-you-2026"]}
+
+
+def test_a_retag_skips_an_opted_out_contact_untouched() -> None:
+    seen: list[httpx.Request] = []
+    client = emailit({("GET", CONTACT): httpx.Response(200, json=contact(unsubscribed=True))}, seen)
+
+    assert client.retag(EMAIL, "ty-remind-x") is AudienceOutcome.SKIPPED_UNSUBSCRIBED
+    assert [r.method for r in seen] == ["GET"]
+
+
+@pytest.mark.parametrize("failing", [("GET", CONTACT), ("POST", TAGS)])
+def test_a_retag_raises_for_a_missing_contact_or_a_refused_add(failing: tuple[str, str]) -> None:
+    replies: dict[tuple[str, str], Reply] = {
+        ("GET", CONTACT): httpx.Response(200, json=contact()),
+        ("DELETE", TAGS): httpx.Response(200, json={}),
+        ("POST", TAGS): httpx.Response(200, json={}),
+    }
+    replies[failing] = httpx.Response(404 if failing[0] == "GET" else 500, json={})
+
+    with pytest.raises(EmailitError):
+        emailit(replies, []).retag(EMAIL, "ty-remind-x")
+
+
 # --- failures --------------------------------------------------------------
 
 
@@ -477,6 +525,8 @@ def test_no_key_means_the_null_adapter_which_sends_nothing() -> None:
     chosen.add_tags(EMAIL, ["x"])
     chosen.delete_contact(EMAIL)
     assert chosen.add_to_audience(EMAIL, AUDIENCE) is AudienceOutcome.NOT_CONFIGURED
+    assert chosen.retag(EMAIL, "x") is AudienceOutcome.NOT_CONFIGURED
+    assert chosen.configured is False
 
 
 def test_a_key_means_emailit_at_the_configured_base() -> None:
@@ -490,6 +540,7 @@ def test_a_key_means_emailit_at_the_configured_base() -> None:
 
     assert isinstance(chosen, EmailitAudiences)
     assert chosen.base == "https://eu.emailit.test/v2"
+    assert chosen.configured is True
 
 
 def test_the_base_defaults_to_emailit_v2_and_blank_is_unset() -> None:

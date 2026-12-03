@@ -29,6 +29,7 @@ from app.domain.messages import (
     MessageContext,
     UnresolvedVariableError,
     build_variables,
+    clip_length,
     clock,
 )
 from app.domain.notifications import AUDIENCE, Notification
@@ -468,13 +469,14 @@ def test_a_reason_written_without_a_code_has_no_title() -> None:
         "calendarUrl",
         "applicationUrl",
         "adminMentorsUrl",
+        "reviewUrl",
     ],
 )
 def test_a_link_with_no_app_origin_is_refused(name: str) -> None:
     """Codex on #340: with `APP_BASE_URL` unset a link went out as `/explore`,
     which no mail client can open. A message that cannot link should not go."""
     with pytest.raises(UnresolvedVariableError, match=name):
-        build_variables([name], context(app_base_url=""))
+        build_variables([name], context(app_base_url="", extras={"invite_id": "inv-1"}))
 
 
 def test_other_reads_as_other() -> None:
@@ -592,3 +594,30 @@ def test_an_edufurther_video_session_is_named_as_the_app_names_it() -> None:
     """The email's "Where" line uses the product name, not the vendor's (owner, 2026-11-19)."""
     assert VENUE_LABELS["daily"] == "EduFurther video"
     assert VENUE_LABELS["google_meet"] == "Google Meet"
+
+
+def test_the_thank_you_email_links_to_the_clip_s_review_page_and_its_length() -> None:
+    """Decision 372: the staff email opens the clip in the admin app."""
+    built = build_variables(
+        ["reviewUrl", "clipLength"],
+        context(
+            app_base_url="https://app.example.test",
+            extras={"invite_id": "inv-1", "clip_seconds": "102"},
+        ),
+    )
+
+    assert built["reviewUrl"].startswith("https://app.example.test/admin/thank-you-videos/inv-1")
+    assert built["clipLength"] == "1:42"
+
+
+def test_a_clip_with_no_known_length_reads_empty_rather_than_holding_the_email() -> None:
+    assert build_variables(["clipLength"], context(extras={"clip_seconds": ""})) == {
+        "clipLength": ""
+    }
+
+
+@pytest.mark.parametrize(
+    ("seconds", "shown"), [(0, "0:00"), (9, "0:09"), (60, "1:00"), (605, "10:05")]
+)
+def test_a_clip_length_reads_as_a_player_shows_it(seconds: int, shown: str) -> None:
+    assert clip_length(seconds) == shown

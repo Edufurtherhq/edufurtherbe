@@ -42,6 +42,7 @@ from sqlalchemy import CursorResult, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import ConflictError
+from app.domain.emails import normalise_email
 from app.domain.enums import AdminRole, LookupStatus
 from app.infra.db.models.admin import AdminUser
 from app.infra.db.models.education import EducationEntry, Institution
@@ -123,6 +124,28 @@ async def admins_who_can_decide(session: AsyncSession) -> tuple[UUID, ...]:
                     AdminUser.admin_role.in_(DECIDING_ROLES),
                     live_grant(),
                 )
+                .distinct()
+                .order_by(AdminUser.user_id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+
+async def admins_by_email(session: AsyncSession, emails: list[str]) -> tuple[UUID, ...]:
+    """The live admins, each holding a live grant, whose address is one of
+    ``emails`` (compared lower-cased), in id order. An address that is not
+    one is simply absent: an alert reaches only someone who could act on it."""
+    if not emails:
+        return ()
+    wanted = sorted({normalise_email(email) for email in emails})
+    return tuple(
+        (
+            await session.execute(
+                select(AdminUser.user_id)
+                .join(User, User.id == AdminUser.user_id)
+                .where(func.lower(User.email).in_(wanted), LIVE, live_grant())
                 .distinct()
                 .order_by(AdminUser.user_id)
             )

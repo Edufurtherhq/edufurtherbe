@@ -10,7 +10,7 @@ minutes.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated, Any, Self
 from uuid import UUID
 
@@ -19,12 +19,16 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StrictBool
 from app.api.schemas.common import Normalised
 from app.domain.consent import CONSENT_VERSION_MAX_LENGTH
 from app.domain.enums import ThankYouInviteStatus
+from app.domain.thank_you_reminders import MAX_REMIND_BATCH, RemindSkip
 from app.domain.thank_you_videos import REVIEW_REASON_MAX_LENGTH
 
 __all__ = [
     "AdminThankYouPlaybackRead",
     "AdminThankYouVideoRead",
     "ThankYouInviteRead",
+    "ThankYouRemindRead",
+    "ThankYouRemindSkip",
+    "ThankYouRemindWrite",
     "ThankYouReviewWrite",
     "ThankYouUploadRead",
     "ThankYouUploadWrite",
@@ -37,6 +41,9 @@ class ThankYouInviteRead(BaseModel):
 
     mentee_first_name: str | None = Field(description="The invited mentee's first name.")
     mentor_first_name: str | None = Field(description="The mentor they are asked to thank.")
+    mentor_slug: str | None = Field(
+        description="The mentor's public profile handle, to link their profile; null without one."
+    )
     status: ThankYouInviteStatus = Field(
         description=(
             "`invited` until a clip is received, then `uploaded`, and `approved` or "
@@ -45,6 +52,9 @@ class ThankYouInviteRead(BaseModel):
         )
     )
     max_seconds: int = Field(description="The longest clip to record, in seconds.")
+    send_by: date = Field(
+        description="The last day the link takes a clip (UTC); it opens nothing after."
+    )
 
 
 def _ticked(value: bool) -> bool:
@@ -120,6 +130,13 @@ class AdminThankYouVideoRead(BaseModel):
     review_reason: str | None = Field(
         description="The reviewer's reason for the current verdict, if they gave one."
     )
+    last_reminded_at: datetime | None = Field(
+        description=(
+            "When the mentee was last reminded: by an admin, or by the campaign's "
+            "automatic reminders 3 and 6 days after the ask (counted from "
+            "`created_at`, only before an upload began). Null if never."
+        )
+    )
 
     @classmethod
     def from_row(cls, row: Mapping[str, Any]) -> Self:
@@ -154,3 +171,39 @@ class AdminThankYouPlaybackRead(BaseModel):
         )
     )
     expires_at: datetime = Field(description="When the token stops playing; ask again after.")
+
+
+class ThankYouRemindWrite(BaseModel):
+    """The invites whose mentees to remind."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    invite_ids: list[UUID] = Field(
+        min_length=1,
+        max_length=MAX_REMIND_BATCH,
+        description=f"1 to {MAX_REMIND_BATCH} invite ids; a repeated id counts once.",
+    )
+
+
+class ThankYouRemindSkip(BaseModel):
+    """An invite that was not reminded, and why."""
+
+    id: UUID
+    reason: RemindSkip = Field(
+        description=(
+            "`not_found` (no such invite, or an account closed), `not_invited` (a "
+            "clip is in, or it was withdrawn), `expired` (the link no longer opens), "
+            "`reminded_recently` (reminded in the last 24 hours, by an admin or "
+            "automatically), `opted_out` (the mentee unsubscribed from marketing "
+            "email), or `send_failed` (the email provider failed; try again)."
+        )
+    )
+
+
+class ThankYouRemindRead(BaseModel):
+    """Which mentees were reminded, and which were not."""
+
+    sent: list[UUID] = Field(description="The invites whose mentee was reminded, in request order.")
+    skipped: list[ThankYouRemindSkip] = Field(
+        description="The invites not reminded, in request order, each with its reason."
+    )

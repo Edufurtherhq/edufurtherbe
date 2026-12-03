@@ -7,6 +7,7 @@ from typing import Any
 
 from fastapi import APIRouter, Response, status
 
+from app.api.deps.admin_thank_you_reminders import RemindedThankYouVideosDep
 from app.api.deps.admin_thank_you_videos import (
     AdminThankYouPlaybackDep,
     AdminThankYouVideosDep,
@@ -17,7 +18,12 @@ from app.api.deps.admin_thank_you_videos import (
 from app.api.deps.core import PRIVATE_NO_STORE
 from app.api.routes.admin import ADMIN_RESPONSES
 from app.api.schemas.common import MAX_PAGE_SIZE, Page
-from app.api.schemas.thank_you_videos import AdminThankYouPlaybackRead, AdminThankYouVideoRead
+from app.api.schemas.thank_you_videos import (
+    AdminThankYouPlaybackRead,
+    AdminThankYouVideoRead,
+    ThankYouRemindRead,
+)
+from app.domain.thank_you_reminders import MAX_REMIND_BATCH
 from app.domain.thank_you_videos import (
     ADMIN_PLAYBACK_LIFETIME,
     DEFAULT_CAMPAIGN,
@@ -147,3 +153,35 @@ async def withdraw_thank_you_video(
 ) -> AdminThankYouVideoRead:
     response.headers["Cache-Control"] = PRIVATE_NO_STORE
     return invite
+
+
+@router.post(
+    "/remind",
+    response_model=ThankYouRemindRead,
+    summary="Remind mentees to record their thank-you",
+    description=(
+        f"Body `{{invite_ids}}`: 1 to {MAX_REMIND_BATCH} invite ids. Each mentee whose "
+        "invite is `invited` and still open, and who has not been reminded in the "
+        "last 24 hours (by an admin, or by the campaign's automatic reminders), is "
+        "sent the reminder email with their own link, through the email provider. "
+        "Every other id is answered in `skipped` with a reason; one id failing never "
+        "fails the rest. Two admins reminding at once send one reminder. " + _GATE
+    ),
+    responses={
+        **ADMIN_RESPONSES,
+        status.HTTP_422_UNPROCESSABLE_CONTENT: {
+            "description": f"No ids, more than {MAX_REMIND_BATCH}, or an unknown key."
+        },
+        status.HTTP_503_SERVICE_UNAVAILABLE: {
+            "description": (
+                "`/problems/reminders-unavailable`: the email provider is not set up "
+                "here. Nothing was sent or recorded."
+            )
+        },
+    },
+)
+async def remind_thank_you_videos(
+    reminded: RemindedThankYouVideosDep, response: Response
+) -> ThankYouRemindRead:
+    response.headers["Cache-Control"] = PRIVATE_NO_STORE
+    return reminded

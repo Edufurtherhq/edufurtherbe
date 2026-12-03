@@ -73,6 +73,7 @@ __all__ = [
     "UnresolvedVariableError",
     "app_url",
     "build_variables",
+    "clip_length",
     "clock",
     "resolve",
     "session_page_url",
@@ -193,6 +194,8 @@ INVITE_PATH = "/home?invite=open"
 MENTOR_APPLICATION_PATH = "/mentor-application"
 #: The admin app's Mentors page, where admins review a new application.
 ADMIN_MENTORS_PATH = "/admin/mentors"
+#: Where a thank-you clip is reviewed (decision 372).
+ADMIN_THANK_YOU_PATH = "/admin/thank-you-videos/{invite_id}"
 #: One pending request, open on the Bookings page's pending tab, where the
 #: mentor answers it (decision 294).
 PENDING_REQUEST_PATH = "/bookings?tab=pending&booking={session_id}"
@@ -238,6 +241,12 @@ def _app_link(context: MessageContext, path: str, name: str) -> str:
     link would go out as a bare path that no mail client can open.
     """
     return _email_link(context, app_url(_needs(context.app_base_url, name), path))
+
+
+def clip_length(seconds: int) -> str:
+    """A clip's length as a player shows it: ``1:42``."""
+    minutes, rest = divmod(max(seconds, 0), 60)
+    return f"{minutes}:{rest:02d}"
 
 
 def app_url(app_base_url: str, path: str) -> str:
@@ -398,6 +407,15 @@ RESOLVERS: dict[str, Callable[[MessageContext], str]] = {
     "calendarUrl": lambda c: _app_link(c, CALENDAR_PATH, "calendarUrl"),
     "applicationUrl": lambda c: _app_link(c, MENTOR_APPLICATION_PATH, "applicationUrl"),
     "adminMentorsUrl": lambda c: _app_link(c, ADMIN_MENTORS_PATH, "adminMentorsUrl"),
+    "reviewUrl": lambda c: _app_link(
+        c,
+        ADMIN_THANK_YOU_PATH.format(invite_id=_needs(c.extras.get("invite_id"), "reviewUrl")),
+        "reviewUrl",
+    ),
+    # Empty when the host gave no length, rather than holding the email back.
+    "clipLength": lambda c: (
+        clip_length(int(seconds)) if (seconds := c.extras.get("clip_seconds")) else ""
+    ),
     # A decline's note, which is optional: empty when the reviewer left none.
     "declineReason": lambda c: c.extras.get("reason", ""),
     # An admin decision's note to the person it is about (decision 350): plain
