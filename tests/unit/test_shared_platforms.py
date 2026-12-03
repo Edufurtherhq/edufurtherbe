@@ -166,9 +166,11 @@ def test_staging_sends_emailit_nothing_about_an_unlisted_address(
     port.delete_contact(STRANGER)
     added = port.add_to_audience(STRANGER, AUDIENCE)
     retagged = port.retag(STRANGER, "x", AUDIENCE)
+    tagged = port.tag_contact(STRANGER, ["video-received"])
 
     assert seen == []
     assert added is AudienceOutcome.SKIPPED_OUTSIDE_PRODUCTION
+    assert tagged is AudienceOutcome.SKIPPED_OUTSIDE_PRODUCTION
     assert retagged is AudienceOutcome.SKIPPED_OUTSIDE_PRODUCTION
     assert port.standing(STRANGER, AUDIENCE) is None
     assert port.remove_from_audience(STRANGER, AUDIENCE) is False
@@ -187,8 +189,10 @@ def test_staging_still_reaches_a_listed_address(seen: list[httpx.Request]) -> No
 
     port.add_tags(LISTED.upper(), ["video-received"])
     port.delete_contact(LISTED)
+    tagged = port.tag_contact(LISTED, ["video-received"])
 
-    assert [r.method for r in seen] == ["POST", "DELETE"]
+    assert [r.method for r in seen] == ["POST", "DELETE", "GET", "POST"]
+    assert tagged is AudienceOutcome.ADDED
     assert "owner.test%40edufurther.example" in str(seen[0].url)
 
 

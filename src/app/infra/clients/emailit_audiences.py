@@ -463,6 +463,11 @@ class GuardedAudiences:
         if self._passes(email, "add_tags"):
             self._inner.add_tags(email, tags)
 
+    def tag_contact(self, email: str, tags: Sequence[str]) -> AudienceOutcome:
+        if self._passes(email, "tag_contact"):
+            return self._inner.tag_contact(email, tags)
+        return AudienceOutcome.SKIPPED_OUTSIDE_PRODUCTION
+
     def retag(self, email: str, tag: str, audience_id: str) -> AudienceOutcome:
         if self._passes(email, "retag"):
             return self._inner.retag(email, tag, audience_id)
