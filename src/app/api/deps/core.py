@@ -643,6 +643,12 @@ OwnerDep = Annotated[uuid.UUID, Depends(get_owner)]
 # --------------------------------------------------------------------------
 
 
+#: **The one answer for "there is no such route for you"**: a caller without
+#: the grant, a feature switched off, a reveal not ready. One string, so no
+#: two of them can ever be told apart by their body.
+NO_SUCH_ENDPOINT = "no such endpoint"
+
+
 def require_admin(*roles: AdminRole) -> Callable[[dict[str, Any]], uuid.UUID]:
     """A dependency admitting only a caller holding one of ``roles``.
 
@@ -660,7 +666,7 @@ def require_admin(*roles: AdminRole) -> Callable[[dict[str, Any]], uuid.UUID]:
 
     def dependency(user: CurrentUserDep) -> uuid.UUID:
         if not holds_any(user["admin_roles"], roles):
-            raise NotFoundError("no such endpoint")
+            raise NotFoundError(NO_SUCH_ENDPOINT)
         # The acting admin's id: `approved_by` and `granted_by` want to know who
         # did it, and taking it from the token is the only answer a caller
         # cannot supply.
