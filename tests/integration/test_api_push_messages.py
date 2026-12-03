@@ -18,7 +18,15 @@ import httpx
 import pytest
 from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.integration.message_helpers import Person, close_account, pair, scalar, send
+from tests.integration.message_helpers import (
+    Person,
+    book,
+    close_account,
+    pair,
+    person,
+    scalar,
+    send,
+)
 from tests.integration.scheduler_fakes import FakeScheduler
 from tests.integration.test_api_message_emails import (
     APP,
@@ -196,6 +204,21 @@ async def test_a_burst_pushes_once_from_its_last_message(world: World) -> None:
 
     assert (await fire(world, first["id"])).json() == {"delivered": 0}
     assert (await fire(world, second["id"])).json() == {"delivered": 1}
+    [(_, payload, _, _)] = world.push.sent
+    assert payload["badge"] == 1  # two unread messages, one chat (#765)
+
+
+async def test_the_badge_counts_chats_with_unread_not_messages(world: World) -> None:
+    """The app icon counts chats (#765), so the push sets it the same way."""
+    mentor, mentee = await pair(world.engine, "push-chats")
+    other = await person(world.engine, "push-chats-other", first_name="Kemi")
+    await book(world.engine, mentor, other, starts_in=dt.timedelta(days=5))
+    await subscribe(world, mentor)
+    await said(world, mentee, mentor, "one")
+    await said(world, mentee, mentor, "two")
+    message = await said(world, other, mentor, "three")
+
+    assert (await fire(world, message["id"])).json() == {"delivered": 1}
     [(_, payload, _, _)] = world.push.sent
     assert payload["badge"] == 2
 

@@ -146,7 +146,8 @@ class PushMessage:
     url: str
     #: Collapses repeats on the device: a second push with the tag replaces it.
     tag: str
-    #: The receiver's unread messages after the event, for the app icon.
+    #: The receiver's chats with an unread message after the event, for the
+    #: app icon (#765): chats, not messages.
     badge: int
     #: How the push is sent, not what it says: never in the payload.
     ttl: dt.timedelta = PUSH_TTL
@@ -167,7 +168,7 @@ class PushMessage:
 
 
 def message_push(
-    sender_id: UUID, first_name: str | None, last_name: str | None, *, unread: int
+    sender_id: UUID, first_name: str | None, last_name: str | None, *, badge: int
 ) -> PushMessage:
     """The push for a new message: who sent it, never what it says."""
     return PushMessage(
@@ -178,7 +179,7 @@ def message_push(
             CHAT_PATH.format(user_id=sender_id), source=PUSH_SOURCE, campaign=PushType.MESSAGE
         ),
         tag=f"message:{sender_id}",
-        badge=unread,
+        badge=badge,
     )
 
 
@@ -267,7 +268,7 @@ def session_push(
     notification: Notification,
     session_id: UUID,
     other_name: str,
-    unread: int,
+    badge: int,
     ttl: dt.timedelta,
 ) -> PushMessage:
     """The push itself. `other_name` is the party who is not the recipient;
@@ -282,7 +283,7 @@ def session_push(
             spec.path.format(session_id=session_id), source=PUSH_SOURCE, campaign=notification
         ),
         tag=f"session:{session_id}",
-        badge=unread,
+        badge=badge,
         ttl=ttl,
         urgency=spec.urgency,
     )
