@@ -8,7 +8,7 @@ events started being queued, i.e. the production deploy of the server-events
 PR. Only facts strictly before it are sent; from then on each has its live
 event. Keep the same value for every run, so a rerun builds the same events
 with the same ids and PostHog drops the repeats. It is never read from the
-outbox: those rows can be purged (`forget_unsent_analytics`), which would move
+outbox: those rows can be purged (`forget_unsent_about`), which would move
 the cutoff and send facts twice under different ids.
 
 Run once, against a test PostHog project first. A dry run (the default) counts

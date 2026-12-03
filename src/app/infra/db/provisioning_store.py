@@ -36,8 +36,10 @@ from sqlalchemy import bindparam, insert, select, update
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from app.core.config import Settings
 from app.domain.enums import AdminRole, PrimaryRole
 from app.domain.provisioning import Candidate
+from app.infra.db.member_sync import enqueue_member_sync
 from app.infra.db.models.admin import AdminUser
 from app.infra.db.models.user import User
 from app.infra.db.predicates import LIVE
@@ -113,8 +115,10 @@ class ProvisioningStore:
     partially completed run resumable — work already done stays done.
     """
 
-    def __init__(self, engine: AsyncEngine) -> None:
+    def __init__(self, engine: AsyncEngine, *, settings: Settings) -> None:
         self._engine = engine
+        # A new member and a new admin change the Emailit contact (decision 377).
+        self._settings = settings
 
     async def candidates(self) -> list[Candidate]:
         """Every live user, as provisioning sees them."""
@@ -187,6 +191,7 @@ class ProvisioningStore:
             )
             user_id: UUID = result.scalar_one()
             await give_slug(connection, user_id)
+            await enqueue_member_sync(connection, (user_id,), settings=self._settings)
             return user_id
 
     async def grant_admin(self, user_id: UUID, role: AdminRole) -> bool:
@@ -202,4 +207,7 @@ class ProvisioningStore:
             granted = (
                 await connection.execute(GRANT, {"user_id": user_id, "admin_role": role.value})
             ).first()
+            # Internal now: taken out of both audiences.
+            if granted is not None:
+                await enqueue_member_sync(connection, (user_id,), settings=self._settings)
         return granted is not None

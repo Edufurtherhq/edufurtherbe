@@ -844,7 +844,7 @@ def common_languages_migration() -> ModuleType:
 @pytest_asyncio.fixture
 async def store(db_engine: AsyncEngine) -> ProvisioningStore:
     """The provisioning store, bound to this test's disposable database."""
-    return ProvisioningStore(db_engine)
+    return ProvisioningStore(db_engine, settings=Settings(_env_file=None))
 
 
 # ---------------------------------------------------------------------------

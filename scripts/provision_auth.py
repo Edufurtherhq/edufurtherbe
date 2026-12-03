@@ -311,7 +311,7 @@ def admin_role(value: str) -> AdminRole:
 async def run(args: argparse.Namespace) -> int:
     settings = get_settings()
     engine = create_async_engine(resolve_async_dsn(settings))
-    store = ProvisioningStore(engine)
+    store = ProvisioningStore(engine, settings=settings)
 
     # `httpx.Client` is synchronous, so these calls block the event loop. That is
     # correct here rather than tolerated: this is a single-purpose CLI with

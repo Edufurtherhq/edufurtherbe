@@ -280,12 +280,19 @@ async def _user_row(
     return None if row is None else dict(row)
 
 
-async def _signed_in_user(claims: TokenClaims, session: AsyncSession) -> dict[str, Any]:
-    """The token's own user, created on a first sign-in (decision 178)."""
+async def _signed_in_user(
+    claims: TokenClaims, session: AsyncSession, request: Request
+) -> dict[str, Any]:
+    """The token's own user, created on a first sign-in (decision 178). The
+    settings are read only for a creation, which queues the Emailit sync."""
     row = await _user_row(session, auth_id=claims.subject)
     if row is None and claims.email:
         await provision_first_sign_in(
-            session, auth_id=claims.subject, email=claims.email, auth_method=claims.auth_method
+            session,
+            auth_id=claims.subject,
+            email=claims.email,
+            auth_method=claims.auth_method,
+            settings=_configured(request),
         )
         row = await _user_row(session, auth_id=claims.subject)
     if row is None:
@@ -441,7 +448,7 @@ async def _record_activity(session: AsyncSession, user_id: UUID) -> None:
 async def _resolve(
     request: Request, claims: TokenClaims, session: AsyncSession, header: str | None
 ) -> dict[str, Any]:
-    user = await _signed_in_user(claims, session)
+    user = await _signed_in_user(claims, session, request)
     if header is None:
         # Only here: a preview is the admin's view, not the member's activity.
         await _record_activity(session, user["id"])

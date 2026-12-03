@@ -22,6 +22,8 @@ RUNTIME_JOB_NAMES = frozenset(
         "sweep-intake-files",
         "purge-deleted-users",
         "sync-posthog-dashboards",
+        "reconcile-emailit-members",
+        "sync-emailit-members",
     }
 )
 

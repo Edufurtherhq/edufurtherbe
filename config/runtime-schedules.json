@@ -73,6 +73,22 @@
       "environments": {"local": false, "ci": false, "staging": true, "production": false},
       "timeout": "300s",
       "retries": 3
+    },
+    {
+      "name": "reconcile-emailit-members",
+      "handler": "/api/v1/internal/jobs/reconcile-emailit-members",
+      "cron": "15 4 * * *",
+      "environments": {"local": false, "ci": false, "staging": true, "production": false},
+      "timeout": "300s",
+      "retries": 3
+    },
+    {
+      "name": "sync-emailit-members",
+      "handler": "/api/v1/internal/jobs/sync-emailit-members",
+      "cron": "45 * * * *",
+      "environments": {"local": false, "ci": false, "staging": true, "production": false},
+      "timeout": "120s",
+      "retries": 3
     }
   ]
 }
