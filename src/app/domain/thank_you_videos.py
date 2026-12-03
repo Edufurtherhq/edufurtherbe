@@ -39,7 +39,6 @@ from app.domain.messages import app_url
 __all__ = [
     "ADMIN_PLAYBACK_LIFETIME",
     "CLOSED_STATUSES",
-    "CONSENT_VERSION_MAX_LENGTH",
     "DEFAULT_CAMPAIGN",
     "DEFAULT_EXPIRES_ON",
     "DEFAULT_TOP",
@@ -251,8 +250,6 @@ REVIEW_REASON_MAX_LENGTH = 1000
 #: copied link short-lived.
 ADMIN_PLAYBACK_LIFETIME = dt.timedelta(minutes=10)
 
-#: The consent wording's version, as the page sends it.
-CONSENT_VERSION_MAX_LENGTH = 64
 
 #: Upload URLs one invite may ask for in `UPLOAD_WINDOW_SECONDS`: enough for a
 #: mentee who re-records, too few to spend the host's quota.

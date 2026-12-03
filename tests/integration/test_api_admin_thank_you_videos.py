@@ -13,6 +13,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import logging
+from collections.abc import Awaitable, Callable
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -20,7 +21,7 @@ import jwt
 import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError, IntegrityError
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from tests.integration.test_api_admin_credit_reads import an_admin
 from tests.integration.test_api_admin_credits import a_user
 from tests.integration.thank_you_fakes import (  # noqa: F401 - wired_fixture is a fixture
@@ -388,18 +389,36 @@ async def test_a_reason_over_the_limit_is_a_422_and_writes_nothing(
     assert fits.json()["review_reason"] == longest
 
 
+@pytest.mark.parametrize("action", ["approve", "reject"])
+async def test_an_unknown_key_is_a_422_and_keeps_the_reason(
+    wired: Wired, db_engine: AsyncEngine, action: str
+) -> None:
+    """A typo must not pass as "no reason" and wipe the one stored."""
+    headers = await an_admin(db_engine)
+    invite = await an_invite(db_engine, status="uploaded")
+    kept = await wired.client.post(at(invite, "approve"), json={"reason": "Kept"}, headers=headers)
+    assert kept.status_code == 200, kept.text
+    before = await row(db_engine, invite.id)
+
+    typo = await wired.client.post(at(invite, action), json={"reasons": "x"}, headers=headers)
+
+    assert typo.status_code == 422, typo.text
+    assert await row(db_engine, invite.id) == before
+    assert before["review_reason"] == "Kept"
+
+
+@pytest.mark.parametrize("bad", ["", "x" * (REVIEW_REASON_MAX_LENGTH + 1)], ids=["empty", "long"])
 async def test_the_database_refuses_a_reason_past_the_limit_or_empty(
-    db_engine: AsyncEngine,
+    db_engine: AsyncEngine, bad: str
 ) -> None:
     """The bound holds for writers that bypass the API too."""
     invite = await an_invite(db_engine, status="uploaded")
-    for bad in ("", "x" * (REVIEW_REASON_MAX_LENGTH + 1)):
-        with pytest.raises(IntegrityError, match="review_reason_length"):
-            async with db_engine.begin() as conn:
-                await conn.execute(
-                    text("UPDATE thank_you_video_invites SET review_reason = :r WHERE id = :i"),
-                    {"r": bad, "i": invite.id},
-                )
+    with pytest.raises(IntegrityError, match="review_reason_length"):
+        async with db_engine.begin() as conn:
+            await conn.execute(
+                text("UPDATE thank_you_video_invites SET review_reason = :r WHERE id = :i"),
+                {"r": bad, "i": invite.id},
+            )
 
 
 async def test_a_review_is_conditional_in_the_statement(db_engine: AsyncEngine) -> None:
@@ -475,16 +494,23 @@ async def test_an_invite_with_no_clip_is_withdrawn_without_calling_the_host(
 
 
 async def test_a_host_failure_is_a_502_and_leaves_the_invite_as_it_was(
-    wired: Wired, db_engine: AsyncEngine
+    wired: Wired, db_engine: AsyncEngine, caplog: pytest.LogCaptureFixture
 ) -> None:
     headers = await an_admin(db_engine)
     invite = await an_invite(db_engine, status="approved")
     before = await row(db_engine, invite.id)
     wired.mux.failing = True
 
-    failed = await wired.client.post(at(invite, "withdraw"), headers=headers)
+    with caplog.at_level(logging.ERROR):
+        failed = await wired.client.post(at(invite, "withdraw"), headers=headers)
 
     assert failed.status_code == 502, failed.text
+    # The answer names neither the clip nor the host's request; the log does.
+    assert "old-asset" not in failed.text
+    assert "/assets" not in failed.text
+    (noted,) = [r for r in caplog.records if r.getMessage() == "thank-you clip not withdrawn"]
+    assert noted.__dict__["video_asset_id"] == "old-asset"
+    assert noted.__dict__["invite_id"] == str(invite.id)
     assert await row(db_engine, invite.id) == before
     wired.mux.failing = False
     retried = await wired.client.post(at(invite, "withdraw"), headers=headers)
@@ -508,20 +534,45 @@ async def test_a_second_withdrawal_changes_nothing_and_calls_nobody(
     assert await row(db_engine, invite.id) == after_first
 
 
+async def _withdrawal_holds(session: AsyncSession, invite: Invite) -> Any:
+    return await lock_for_withdrawal(session, invite.id)
+
+
+async def _purge_holds(session: AsyncSession, invite: Invite) -> Any:
+    return await lock_clip_assets(session, invite.mentee_id)
+
+
 @pytest.mark.isolated_db
-@pytest.mark.parametrize("holder", ["withdrawal", "purge"])
+@pytest.mark.parametrize(
+    ("holder", "status", "held"),
+    [
+        (_withdrawal_holds, "uploaded", ("uploaded", "old-asset")),
+        (_purge_holds, "uploaded", ["old-asset"]),
+        # An upload in flight has no asset yet; its READY must still wait.
+        (_purge_holds, "invited", []),
+    ],
+    ids=["withdrawal", "purge", "purge-upload-in-flight"],
+)
 async def test_the_withdrawal_and_the_purge_hold_the_invite_against_the_webhook(
-    db_engine: AsyncEngine, holder: str
+    db_engine: AsyncEngine,
+    holder: Callable[[AsyncSession, Invite], Awaitable[Any]],
+    status: str,
+    held: Any,
 ) -> None:
     """Held from before the host is called until the write commits, so the
     webhook cannot record a clip in between: it waits for the lock."""
-    invite = await an_invite(db_engine, status="uploaded")
+    invite = await an_invite(db_engine, status=status)
+    async with db_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "UPDATE thank_you_video_invites "
+                "SET video_provider = 'mux', video_upload_id = 'up-1' WHERE id = :i"
+            ),
+            {"i": invite.id},
+        )
     factory = create_session_factory(db_engine)
     async with factory() as holding, factory() as webhook:
-        if holder == "withdrawal":
-            assert await lock_for_withdrawal(holding, invite.id) is not None
-        else:
-            assert await lock_clip_assets(holding, invite.mentee_id) == ["old-asset"]
+        assert await holder(holding, invite) == held
         await webhook.execute(text("SET LOCAL lock_timeout = '200ms'"))
         with pytest.raises(DBAPIError, match="lock timeout"):
             await lock_clip_state(webhook, invite.id)
@@ -531,8 +582,9 @@ async def test_the_withdrawal_and_the_purge_hold_the_invite_against_the_webhook(
         assert await lock_clip_state(free, invite.id) is not None
 
 
+@pytest.mark.parametrize("secret", ["reason", "name", "first_name", "email", "token"])
 async def test_no_log_line_holds_the_reason_or_a_name(
-    wired: Wired, db_engine: AsyncEngine, caplog: pytest.LogCaptureFixture
+    wired: Wired, db_engine: AsyncEngine, caplog: pytest.LogCaptureFixture, secret: str
 ) -> None:
     headers = await an_admin(db_engine)
     invite = await an_invite(db_engine, status="uploaded")
@@ -547,5 +599,11 @@ async def test_no_log_line_holds_the_reason_or_a_name(
     )
     assert "thank-you clip reviewed" in logged
     assert "thank-you clip withdrawn" in logged
-    for secret in (reason, "Ngozi", "Amaka", invite.mentee_email, invite.token):
-        assert secret not in logged
+    value = {
+        "reason": reason,
+        "name": "Ngozi",
+        "first_name": "Amaka",
+        "email": invite.mentee_email,
+        "token": invite.token,
+    }[secret]
+    assert value not in logged

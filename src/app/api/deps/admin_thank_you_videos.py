@@ -46,6 +46,7 @@ from app.core.errors import NotFoundError, VideoNotReviewableError
 from app.domain.admin_permissions import THANK_YOU_REVIEW
 from app.domain.enums import ThankYouInviteStatus
 from app.domain.thank_you_videos import ADMIN_PLAYBACK_LIFETIME, DEFAULT_CAMPAIGN
+from app.infra.clients.video_host import VideoHostPort, VideoHostUnavailableError
 from app.infra.db.thank_you_video_store import (
     admin_invite,
     list_invites,
@@ -149,6 +150,23 @@ def _reviewing(
     return reviewed
 
 
+async def _delete_clip(host: VideoHostPort, invite_id: UUID, asset_id: str) -> None:
+    """Delete the clip at the host, or `502` with the row unchanged. The host's
+    own message names the asset and its request, so only the log names the asset."""
+    try:
+        await asyncio.to_thread(host.delete_asset, asset_id)
+    except VideoHostUnavailableError as exc:
+        logger.error(
+            "thank-you clip not withdrawn",
+            extra={
+                "invite_id": str(invite_id),
+                "video_asset_id": asset_id,
+                "error": type(exc).__name__,
+            },
+        )
+        raise VideoHostUnavailableError("the video host did not delete the clip; retry") from exc
+
+
 async def withdrawn_thank_you_video(
     invite_id: UUID, admin_id: ThankYouReviewerDep, request: Request, session: SessionDep
 ) -> AdminThankYouVideoRead:
@@ -159,8 +177,7 @@ async def withdrawn_thank_you_video(
     status, asset_id = held
     if status != ThankYouInviteStatus.WITHDRAWN:
         if asset_id is not None:
-            # `VideoHostUnavailableError` (502) leaves the row as it was.
-            await asyncio.to_thread(video_host(request).delete_asset, asset_id)
+            await _delete_clip(video_host(request), invite_id, asset_id)
         await withdraw(session, invite_id)
         await session.commit()
         logger.info(

@@ -224,6 +224,12 @@ async def record_clip(
 _REVIEWABLE = sorted(str(status) for status in REVIEWABLE_STATUSES)
 
 
+def _watchable() -> Any:
+    """A clip a reviewer may watch: received, reviewable, and playable."""
+    invite = ThankYouVideoInvite
+    return invite.video_playback_id.is_not(None) & invite.status.in_(_REVIEWABLE)
+
+
 def _admin_columns() -> list[Any]:
     """What a reviewer sees of an invite: never the digest or the host's ids."""
     invite = ThankYouVideoInvite
@@ -239,7 +245,7 @@ def _admin_columns() -> list[Any]:
         invite.consent_at,
         invite.consent_version,
         invite.duration_seconds,
-        (invite.video_playback_id.is_not(None) & invite.status.in_(_REVIEWABLE)).label("has_clip"),
+        _watchable().label("has_clip"),
         invite.created_at,
         invite.updated_at,
         invite.reviewed_by,
@@ -312,11 +318,7 @@ async def playable(session: AsyncSession, invite_id: UUID) -> str | None:
     """The playback id of an invite's clip a reviewer may watch, or ``None``."""
     invite = ThankYouVideoInvite
     found = await session.execute(
-        select(invite.video_playback_id).where(
-            invite.id == invite_id,
-            invite.status.in_(_REVIEWABLE),
-            invite.video_playback_id.is_not(None),
-        )
+        select(invite.video_playback_id).where(invite.id == invite_id, _watchable())
     )
     return found.scalar_one_or_none()
 
@@ -355,14 +357,13 @@ async def withdraw(session: AsyncSession, invite_id: UUID) -> None:
 
 async def lock_clip_assets(session: AsyncSession, user_id: UUID) -> list[str]:
     """Every clip at the host on an invite naming ``user_id``, as mentee or
-    mentor, with those invites locked until the caller commits (the purge)."""
+    mentor, with **every** such invite locked until the caller commits (the
+    purge): one with an upload in flight too, so its clip's webhook waits,
+    finds the invite gone and deletes the clip itself."""
     invite = ThankYouVideoInvite
     found = await session.scalars(
         select(invite.video_asset_id)
-        .where(
-            or_(invite.mentee_id == user_id, invite.mentor_id == user_id),
-            invite.video_asset_id.is_not(None),
-        )
+        .where(or_(invite.mentee_id == user_id, invite.mentor_id == user_id))
         .order_by(invite.id)
         .with_for_update()
     )

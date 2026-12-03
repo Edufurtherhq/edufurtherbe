@@ -17,8 +17,9 @@ from uuid import UUID
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StrictBool
 
 from app.api.schemas.common import Normalised
+from app.domain.consent import CONSENT_VERSION_MAX_LENGTH
 from app.domain.enums import ThankYouInviteStatus
-from app.domain.thank_you_videos import CONSENT_VERSION_MAX_LENGTH, REVIEW_REASON_MAX_LENGTH
+from app.domain.thank_you_videos import REVIEW_REASON_MAX_LENGTH
 
 __all__ = [
     "AdminThankYouPlaybackRead",
@@ -127,6 +128,9 @@ class AdminThankYouVideoRead(BaseModel):
 
 class ThankYouReviewWrite(Normalised):
     """An approval or a rejection, with an optional reason. **Optional body.**"""
+
+    # A misspelt key must be a `422`, never a silent "no reason" that wipes one.
+    model_config = ConfigDict(extra="forbid")
 
     reason: str | None = Field(
         default=None,

@@ -7,7 +7,8 @@ from typing import Annotated, Any
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 
-from app.domain.attribution import CONSENT_VERSION_MAX_LENGTH, method_fits
+from app.domain.attribution import method_fits
+from app.domain.consent import CONSENT_VERSION_MAX_LENGTH
 from app.domain.enums import ConsentMethod, SignupChannel, SignupSource
 
 __all__ = ["AcquisitionRead", "AcquisitionWrite", "AnalyticsConsentRead", "AnalyticsConsentWrite"]
