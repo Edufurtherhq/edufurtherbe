@@ -290,3 +290,27 @@ def test_an_existing_invite_reads_as_never_reminded_by_an_admin(
 
     command.downgrade(config, "5e3b9c1d7a24")
     assert scalar(disposable_database, COUNT) == 1
+
+
+def test_an_existing_invite_reads_as_no_upload_refused(
+    disposable_database: str, make_alembic_config: ConfigFactory, migrate_to: MigrateTo
+) -> None:
+    """Upgraded with a row in place: nothing refused, only a known reason is
+    stored, and the downgrade drops only the column."""
+    config = make_alembic_config(disposable_database)
+    migrate_to(disposable_database, "8c2d4f6a1b93")
+    execute(disposable_database, SEED)
+    execute(disposable_database, invite())
+
+    command.upgrade(config, "b4e7a2c91d05")
+    none = "SELECT count(*) FROM thank_you_video_invites WHERE upload_refusal IS NULL"
+    assert scalar(disposable_database, none) == 1
+    with pytest.raises(asyncpg.CheckViolationError):
+        execute(disposable_database, "UPDATE thank_you_video_invites SET upload_refusal = 'big'")
+    set_refusal = "UPDATE thank_you_video_invites SET upload_refusal = "
+    execute(disposable_database, set_refusal + "'too_long'")
+    execute(disposable_database, set_refusal + "'failed'")
+    assert scalar(disposable_database, none) == 0
+
+    command.downgrade(config, "8c2d4f6a1b93")
+    assert scalar(disposable_database, COUNT) == 1

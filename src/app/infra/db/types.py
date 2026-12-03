@@ -89,6 +89,7 @@ from app.domain.enums import (
     SignupSource,
     ThankYouInviteStatus,
     UnlistedReason,
+    UploadRefusal,
     VerificationStatus,
     VideoProvider,
     WritingAssistField,
@@ -280,6 +281,7 @@ TEXT_CHECK_ENUMS: dict[type[StrEnum], frozenset[str]] = {
     # Mentees' thank-you video invites (decision 372).
     ThankYouInviteStatus: frozenset({"ck_thank_you_video_invites_status_is_known"}),
     VideoProvider: frozenset({"ck_thank_you_video_invites_video_provider_is_known"}),
+    UploadRefusal: frozenset({"ck_thank_you_video_invites_upload_refusal_is_known"}),
 }
 
 # Vocabularies with no single database column to constrain, and why.

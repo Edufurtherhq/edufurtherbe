@@ -218,8 +218,9 @@ MUX_RESPONSES: dict[int | str, dict[str, str]] = {
     },
     status.HTTP_502_BAD_GATEWAY: {
         "description": (
-            "The clip is recorded but the mentee's marketing tag failed: Mux "
-            "redelivers, and the redelivery only retries the tag."
+            "The clip is recorded but the mentee's marketing tag failed, or an "
+            "unwanted or refused clip was not deleted at Mux: Mux redelivers, and "
+            "the redelivery only retries what failed."
         )
     },
 }
@@ -237,9 +238,13 @@ MUX_RESPONSES: dict[int | str, dict[str, str]] = {
         "it was. `video.asset.ready` records the clip (asset, signed playback id, "
         "duration) on the invite holding that upload, marks it `uploaded` (only "
         "from `invited`), commits, then tags the mentee `video-received` at the "
-        "marketing provider. A redelivery changes nothing and retries only the "
-        "tag. An upload no invite holds is acknowledged and logged.\n\n"
-        "**Every verified delivery is `200`** except a failed tag (`502`), so Mux "
+        "marketing provider. A clip past the length limit, or one Mux reports "
+        "`video.asset.errored`, is deleted at Mux and named on the invite "
+        "(`upload_refusal`), which stays `invited`. A redelivery changes nothing "
+        "and retries only the tag or the deletion. An asset no invite wants is "
+        "deleted; one not labelled as an invite's is never touched.\n\n"
+        "**Every verified delivery is `200`** except a failed tag or deletion "
+        "(`502`), so Mux "
         "redelivers only what is worth retrying."
     ),
     responses=MUX_RESPONSES,

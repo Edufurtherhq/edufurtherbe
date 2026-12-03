@@ -95,6 +95,7 @@ async def test_an_open_link_shows_both_first_names_and_the_clip_limit(
         "status": "invited",
         "max_seconds": MAX_CLIP_SECONDS,
         "send_by": send_by(expires_at).isoformat(),
+        "upload_refusal": None,
     }
     assert answered.headers["Cache-Control"] == "private, no-store"
     assert invite.token not in answered.text
@@ -339,6 +340,22 @@ def created(invite: Invite, upload_id: str, asset: str) -> bytes:
     ).encode()
 
 
+def errored(invite: Invite | None, upload_id: str | None, asset: str, **data: Any) -> bytes:
+    """Mux's ``video.asset.errored``, labelled for ``invite`` (``None``: unlabelled)."""
+    if invite is not None:
+        data.setdefault("passthrough", f"ty-invite:{invite.id}")
+    asset_data = {"id": asset, "upload_id": upload_id, "status": "errored"} | data
+    return json.dumps({"type": "video.asset.errored", "data": asset_data}).encode()
+
+
+async def refusal_shown(wired: Wired, invite: Invite) -> str | None:
+    """What the invite page says of the last upload."""
+    answered = await wired.client.get(page(invite.token))
+    assert answered.status_code == 200, answered.text
+    refusal: str | None = answered.json()["upload_refusal"]
+    return refusal
+
+
 async def send(wired: Wired, body: bytes) -> httpx.Response:
     return await wired.client.post(WEBHOOK, content=body, headers=delivery(body))
 
@@ -545,11 +562,164 @@ async def test_a_clip_longer_than_asked_is_deleted_and_the_invite_stays_open(
     assert (stored["status"], stored["video_asset_id"]) == ("invited", None)
     assert wired.mux.deleted == ["asset-9"]
     assert wired.audiences.tags == []
-    # Within the slack is kept.
+    # The page says why, so it can ask for a shorter one.
+    assert await refusal_shown(wired, invite) == "too_long"
+    # A new upload clears it, and within the slack is kept.
     assert (await wired.client.post(upload(invite.token), json=CONSENT)).status_code == 200
+    assert await refusal_shown(wired, invite) is None
     near = MAX_CLIP_SECONDS + LENGTH_SLACK_SECONDS
     kept = await send(wired, ready(invite, "upload-2", "asset-10", duration=near))
     assert kept.json() == {"recorded": True}
+    assert (await row(db_engine, invite.id))["upload_refusal"] is None
+
+
+async def test_an_errored_clip_is_deleted_and_the_page_says_it_failed(
+    wired: Wired, db_engine: AsyncEngine
+) -> None:
+    invite = await uploaded(wired, db_engine)
+    await send(wired, created(invite, "upload-1", "asset-1"))
+
+    answered = await send(wired, errored(invite, "upload-1", "asset-1"))
+
+    assert answered.status_code == 200, answered.text
+    assert answered.json() == {"recorded": False}
+    assert wired.mux.deleted == ["asset-1"]
+    stored = await row(db_engine, invite.id)
+    assert (stored["status"], stored["video_asset_id"]) == ("invited", None)
+    assert stored["upload_refusal"] == "failed"
+    assert wired.audiences.tags == []
+    assert await refusal_shown(wired, invite) == "failed"
+    # The mentee may upload again, which clears it.
+    assert (await wired.client.post(upload(invite.token), json=CONSENT)).status_code == 200
+    assert await refusal_shown(wired, invite) is None
+
+
+async def test_an_errored_clip_never_noted_is_still_deleted_and_refused(
+    wired: Wired, db_engine: AsyncEngine
+) -> None:
+    """No ``asset_created`` came first, so the invite holds no asset id."""
+    invite = await uploaded(wired, db_engine)
+
+    answered = await send(wired, errored(invite, "upload-1", "asset-1"))
+
+    assert answered.json() == {"recorded": False}
+    assert wired.mux.deleted == ["asset-1"]
+    assert (await row(db_engine, invite.id))["upload_refusal"] == "failed"
+
+
+async def test_a_redelivered_errored_clip_is_deleted_again_and_still_refused(
+    wired: Wired, db_engine: AsyncEngine
+) -> None:
+    invite = await uploaded(wired, db_engine)
+    body = errored(invite, "upload-1", "asset-1")
+    wired.mux.failing = True
+
+    assert (await send(wired, body)).status_code == 502
+    assert (await row(db_engine, invite.id))["upload_refusal"] == "failed"
+    wired.mux.failing = False
+
+    assert (await send(wired, body)).status_code == 200
+    assert wired.mux.deleted == ["asset-1"]
+    assert await refusal_shown(wired, invite) == "failed"
+
+
+async def test_an_errored_noted_clip_naming_no_upload_is_deleted_and_refused(
+    wired: Wired, db_engine: AsyncEngine
+) -> None:
+    """The asset ``asset_created`` noted is the current upload's, even when the
+    errored event leaves ``upload_id`` out."""
+    invite = await uploaded(wired, db_engine)
+    await send(wired, created(invite, "upload-1", "asset-1"))
+
+    answered = await send(wired, errored(invite, None, "asset-1"))
+
+    assert answered.json() == {"recorded": False}
+    assert wired.mux.deleted == ["asset-1"]
+    stored = await row(db_engine, invite.id)
+    assert (stored["status"], stored["video_asset_id"]) == ("invited", None)
+    assert stored["upload_refusal"] == "failed"
+    assert await refusal_shown(wired, invite) == "failed"
+
+
+async def test_an_errored_event_for_the_recorded_clip_changes_nothing(
+    wired: Wired, db_engine: AsyncEngine
+) -> None:
+    invite = await uploaded(wired, db_engine)
+    await send(wired, ready(invite, "upload-1", "asset-9", duration=30))
+    before = await row(db_engine, invite.id)
+
+    answered = await send(wired, errored(invite, "upload-1", "asset-9"))
+
+    assert answered.status_code == 200, answered.text
+    assert wired.mux.deleted == []
+    assert await row(db_engine, invite.id) == before
+    assert before["status"] == "uploaded"
+
+
+@pytest.mark.parametrize("refused", ["errored", "too_long"])
+async def test_a_late_asset_created_keeps_the_refusal(
+    wired: Wired, db_engine: AsyncEngine, refused: str
+) -> None:
+    """Mux does not promise order: ``asset_created`` may arrive after the
+    clip it names was already refused."""
+    invite = await uploaded(wired, db_engine)
+    over = MAX_CLIP_SECONDS + LENGTH_SLACK_SECONDS + 1
+    first = (
+        errored(invite, "upload-1", "asset-1")
+        if refused == "errored"
+        else ready(invite, "upload-1", "asset-1", duration=over)
+    )
+    await send(wired, first)
+
+    late = await send(wired, created(invite, "upload-1", "asset-1"))
+
+    assert late.status_code == 200, late.text
+    reason = "failed" if refused == "errored" else "too_long"
+    assert (await row(db_engine, invite.id))["upload_refusal"] == reason
+    assert await refusal_shown(wired, invite) == reason
+    assert wired.mux.deleted == ["asset-1"]
+
+
+async def test_an_errored_clip_of_a_superseded_upload_is_deleted_and_refuses_nothing(
+    wired: Wired, db_engine: AsyncEngine
+) -> None:
+    invite = await uploaded(wired, db_engine)
+    assert (await wired.client.post(upload(invite.token), json=CONSENT)).status_code == 200
+
+    answered = await send(wired, errored(invite, "upload-1", "asset-old"))
+
+    assert answered.json() == {"recorded": False}
+    assert wired.mux.deleted == ["asset-old"]
+    stored = await row(db_engine, invite.id)
+    assert (stored["video_upload_id"], stored["upload_refusal"]) == ("upload-2", None)
+
+
+async def test_a_later_clip_of_the_refused_upload_is_recorded_and_clears_the_refusal(
+    wired: Wired, db_engine: AsyncEngine
+) -> None:
+    invite = await uploaded(wired, db_engine)
+    await send(wired, errored(invite, "upload-1", "asset-1"))
+
+    kept = await send(wired, ready(invite, "upload-1", "asset-2", duration=30))
+
+    assert kept.json() == {"recorded": True}
+    stored = await row(db_engine, invite.id)
+    assert (stored["status"], stored["video_asset_id"]) == ("uploaded", "asset-2")
+    assert stored["upload_refusal"] is None
+    assert wired.mux.deleted == ["asset-1"]
+
+
+async def test_an_errored_asset_nobody_here_labelled_is_never_touched(
+    wired: Wired, db_engine: AsyncEngine
+) -> None:
+    invite = await uploaded(wired, db_engine)
+    before = await row(db_engine, invite.id)
+
+    answered = await send(wired, errored(None, "upload-1", "asset-team"))
+
+    assert answered.json() == {"recorded": False}
+    assert wired.mux.deleted == []
+    assert await row(db_engine, invite.id) == before
 
 
 async def test_a_failed_deletion_is_a_5xx_and_the_redelivery_deletes_again(

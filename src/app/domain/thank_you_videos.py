@@ -33,7 +33,7 @@ from urllib.parse import quote, urlsplit
 from uuid import UUID
 
 from app.core.config import URL_SAFE_CHARACTERS
-from app.domain.enums import ThankYouInviteStatus
+from app.domain.enums import ThankYouInviteStatus, UploadRefusal
 from app.domain.messages import app_url
 
 __all__ = [
@@ -61,6 +61,7 @@ __all__ = [
     "assign_mentors",
     "campaign_tag",
     "choose_invites",
+    "clip_refusal",
     "end_of_day",
     "invite_passthrough",
     "is_invite_passthrough",
@@ -326,6 +327,16 @@ def too_long(duration_seconds: float | None) -> bool:
     )
 
 
+def clip_refusal(*, errored: bool, duration_seconds: float | None) -> UploadRefusal | None:
+    """Why the current upload's clip is refused, or ``None`` to record it: the
+    host failed it, or it runs `too_long`."""
+    if errored:
+        return UploadRefusal.FAILED
+    if too_long(duration_seconds):
+        return UploadRefusal.TOO_LONG
+    return None
+
+
 def upload_origin(app_base_url: str) -> str:
     """The browser origin uploads come from: ``scheme://host[:port]`` of the
     app's base URL, never its path or a trailing slash."""
@@ -356,13 +367,15 @@ def on_clip(
     (``status`` ``None``: no such invite).
 
     Only an ``invited`` invite's current upload is recorded, so a retake's
-    earlier upload never becomes the clip. The clip already recorded is a
+    earlier upload never becomes the clip; the asset it noted is that upload's
+    even when an event names no upload. The clip already recorded is a
     redelivery; every other asset is deleted, so none is left at the host
     outside the purge.
     """
     current = upload_id is not None and upload_id == current_upload_id
-    if status is ThankYouInviteStatus.INVITED and current:
+    noted = recorded_asset_id == asset_id
+    if status is ThankYouInviteStatus.INVITED and (current or noted):
         return ClipAction.RECORD
-    if status is not None and status not in CLOSED_STATUSES and recorded_asset_id == asset_id:
+    if status is not None and status not in CLOSED_STATUSES and noted:
         return ClipAction.ALREADY_RECORDED
     return ClipAction.DELETE
