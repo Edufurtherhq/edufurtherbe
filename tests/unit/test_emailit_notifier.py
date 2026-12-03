@@ -220,6 +220,7 @@ def test_with_only_emailit_configured_its_emails_still_send() -> None:
     """No `LOOPS_API_KEY` at all: an Emailit email is not held up by it."""
     provider = Emailit({"tem_x": template()})
     configured = settings(
+        environment="production",
         email_templates={str(RENEWED): "emailit:tem_x", str(GRANTED): "cm_loops"},
         emailit_api_key=SecretStr("emailit-key"),
     )

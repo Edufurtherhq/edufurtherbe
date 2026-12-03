@@ -50,6 +50,9 @@ logger = logging.getLogger(__name__)
 _NOT_SENT = {
     AudienceOutcome.SKIPPED_UNSUBSCRIBED: RemindSkip.OPTED_OUT,
     AudienceOutcome.NO_CONTACT: RemindSkip.NO_CONTACT,
+    # Outside production, an unlisted mentee has no contact this environment
+    # may reach (decision 378).
+    AudienceOutcome.SKIPPED_OUTSIDE_PRODUCTION: RemindSkip.NO_CONTACT,
 }
 
 

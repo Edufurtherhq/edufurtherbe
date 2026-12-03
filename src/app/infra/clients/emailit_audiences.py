@@ -44,6 +44,7 @@ from app.core.config import Settings
 from app.domain.emails import normalise_email
 from app.domain.member_sync import ROLE_FIELD, ObservedSubscriber
 from app.infra.clients.emailit import EmailitApi, EmailitError, emailit_api
+from app.infra.clients.shared_platforms import Reach, recipient_guard, withheld
 from app.infra.http.retry import backoff_for, doubling_backoff
 
 __all__ = [
@@ -52,6 +53,7 @@ __all__ = [
     "AudiencesPort",
     "EmailitAudiences",
     "EmailitError",
+    "GuardedAudiences",
     "NullAudiences",
     "OptOutRestoreFailedError",
     "TriggerUnknownError",
@@ -95,6 +97,8 @@ class AudienceOutcome(enum.StrEnum):
     #: `retag` and `tag_contact`: no contact for the address (`retag`: or not
     #: in the audience).
     NO_CONTACT = "no_contact"
+    #: Outside production, an address not listed: nothing was sent (decision 378).
+    SKIPPED_OUTSIDE_PRODUCTION = "skipped_outside_production"
 
 
 @dataclass(frozen=True, slots=True)
@@ -432,10 +436,67 @@ def sending(audiences: AudiencesPort | None) -> AudiencesPort | None:
     return audiences if audiences is not None and audiences.configured else None
 
 
+class GuardedAudiences:
+    """Emailit outside production (decision 378): an address ``reaches`` refuses
+    is never sent, and each such call is a logged no-op, as if Emailit had no
+    contact for it. Listing shows only the addresses it passes."""
+
+    configured = True
+
+    def __init__(self, inner: AudiencesPort, reaches: Reach) -> None:
+        self._inner = inner
+        self._reaches = reaches
+
+    def _passes(self, email: str, operation: str) -> bool:
+        return not withheld(self._reaches, email, "emailit", operation)
+
+    def upsert_contact(self, contact: AudienceContact) -> None:
+        if self._passes(contact.email, "upsert_contact"):
+            self._inner.upsert_contact(contact)
+
+    def add_to_audience(self, email: str, audience_id: str) -> AudienceOutcome:
+        if self._passes(email, "add_to_audience"):
+            return self._inner.add_to_audience(email, audience_id)
+        return AudienceOutcome.SKIPPED_OUTSIDE_PRODUCTION
+
+    def add_tags(self, email: str, tags: Sequence[str]) -> None:
+        if self._passes(email, "add_tags"):
+            self._inner.add_tags(email, tags)
+
+    def retag(self, email: str, tag: str, audience_id: str) -> AudienceOutcome:
+        if self._passes(email, "retag"):
+            return self._inner.retag(email, tag, audience_id)
+        return AudienceOutcome.SKIPPED_OUTSIDE_PRODUCTION
+
+    def remove_tags(self, email: str, tags: Sequence[str]) -> None:
+        if self._passes(email, "remove_tags"):
+            self._inner.remove_tags(email, tags)
+
+    def remove_from_audience(self, email: str, audience_id: str) -> bool:
+        if self._passes(email, "remove_from_audience"):
+            return self._inner.remove_from_audience(email, audience_id)
+        return False
+
+    def standing(self, email: str, audience_id: str) -> AudienceOutcome | None:
+        if self._passes(email, "standing"):
+            return self._inner.standing(email, audience_id)
+        return None
+
+    def subscribers(self, audience_id: str) -> Iterator[tuple[str, ObservedSubscriber]]:
+        return (item for item in self._inner.subscribers(audience_id) if self._reaches(item[0]))
+
+    def delete_contact(self, email: str) -> None:
+        if self._passes(email, "delete_contact"):
+            self._inner.delete_contact(email)
+
+
 def audiences_for(settings: Settings) -> AudiencesPort:
-    """Emailit when a key is set, otherwise `NullAudiences`. The one place
-    either is chosen."""
+    """Emailit when a key is set, otherwise `NullAudiences`; outside production
+    behind `recipient_guard`. The one place any of them is chosen."""
     api = emailit_api(settings)
     if api is None:
         return NullAudiences()
-    return EmailitAudiences(api)
+    reaches = recipient_guard(settings)
+    if reaches is None:
+        return EmailitAudiences(api)
+    return GuardedAudiences(EmailitAudiences(api), reaches)

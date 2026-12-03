@@ -568,8 +568,10 @@ def test_no_key_means_the_null_adapter_which_sends_nothing() -> None:
 
 
 def test_a_key_means_emailit_at_the_configured_base() -> None:
+    # Production: elsewhere it is wrapped (`test_shared_platforms`).
     settings = Settings(
         _env_file=None,
+        environment="production",
         emailit_api_key=SecretStr(KEY),
         emailit_api_base="https://eu.emailit.test/v2/",
     )
@@ -583,7 +585,12 @@ def test_a_key_means_emailit_at_the_configured_base() -> None:
 
 def test_the_base_defaults_to_emailit_v2_and_blank_is_unset() -> None:
     assert Settings(_env_file=None).emailit_api_base == BASE
-    blank = Settings(_env_file=None, emailit_api_key=SecretStr(KEY), emailit_api_base=" ")
+    blank = Settings(
+        _env_file=None,
+        environment="production",
+        emailit_api_key=SecretStr(KEY),
+        emailit_api_base=" ",
+    )
     chosen = audiences_for(blank)
     assert isinstance(chosen, EmailitAudiences) and chosen.base == BASE
 

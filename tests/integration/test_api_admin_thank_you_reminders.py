@@ -275,12 +275,17 @@ async def test_an_opted_out_mentee_is_skipped_and_the_stamp_put_back(
     assert (await row(db_engine, invite.id))["reminded_at"] is None
 
 
+@pytest.mark.parametrize(
+    # Outside production an unlisted mentee has no contact it may reach (decision 378).
+    "outcome",
+    [AudienceOutcome.NO_CONTACT, AudienceOutcome.SKIPPED_OUTSIDE_PRODUCTION],
+)
 async def test_a_mentee_with_no_emailit_contact_is_skipped_and_the_stamp_put_back(
-    wired: Wired, db_engine: AsyncEngine
+    wired: Wired, db_engine: AsyncEngine, outcome: AudienceOutcome
 ) -> None:
     headers = await an_admin(db_engine)
     invite = await an_invite(db_engine)
-    wired.audiences.outcome = AudienceOutcome.NO_CONTACT
+    wired.audiences.outcome = outcome
 
     body = await remind(wired, headers, invite.id)
 
