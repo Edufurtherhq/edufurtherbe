@@ -51,6 +51,7 @@ LIST = "/api/v1/admin/thank-you-videos"
 #: Every route, as (method, action under an invite; ``None`` is the list).
 ROUTES = [
     ("GET", None),
+    ("GET", ""),
     ("GET", "playback"),
     ("POST", "approve"),
     ("POST", "reject"),
@@ -83,7 +84,8 @@ FIELDS = {
 
 
 def at(invite: Invite, action: str) -> str:
-    return f"{LIST}/{invite.id}/{action}"
+    """An invite's route; ``""`` is the invite itself."""
+    return f"{LIST}/{invite.id}" + (f"/{action}" if action else "")
 
 
 async def a_reviewer(engine: AsyncEngine) -> tuple[dict[str, str], UUID]:
@@ -229,6 +231,23 @@ async def test_a_malformed_query_is_a_422(
 # --------------------------------------------------------------------------
 # Watching a clip
 # --------------------------------------------------------------------------
+
+
+async def test_one_invite_reads_as_a_list_row_for_a_deep_link(
+    wired: Wired, db_engine: AsyncEngine
+) -> None:
+    headers = await an_admin(db_engine)
+    invite = await an_invite(db_engine, status="uploaded", campaign="ty-one-read")
+
+    response = await wired.client.get(at(invite, ""), headers=headers)
+
+    assert response.status_code == 200, response.text
+    assert response.headers["Cache-Control"] == "private, no-store"
+    page = await listed(wired, headers, campaign="ty-one-read")
+    assert response.json() == page["data"][0]
+    assert (await wired.client.get(f"{LIST}/{uuid4()}", headers=headers)).status_code == 404
+    await soft_delete(db_engine, invite.mentee_id)
+    assert (await wired.client.get(at(invite, ""), headers=headers)).status_code == 404
 
 
 @pytest.mark.parametrize("status", ["uploaded", "approved", "rejected"])

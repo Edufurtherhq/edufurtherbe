@@ -193,7 +193,16 @@ async def withdrawn_thank_you_video(
     return await _read(session, invite_id, deleted_too=True)
 
 
+async def admin_thank_you_video(
+    invite_id: UUID, _: ThankYouReviewerDep, session: SessionDep
+) -> AdminThankYouVideoRead:
+    """One invite as a list row, for a review opened from a link; `404` if
+    there is none, or one of its people has deleted their account."""
+    return await _read(session, invite_id)
+
+
 AdminThankYouVideosDep = Annotated[Page[AdminThankYouVideoRead], Depends(admin_thank_you_videos)]
+AdminThankYouVideoDep = Annotated[AdminThankYouVideoRead, Depends(admin_thank_you_video)]
 AdminThankYouPlaybackDep = Annotated[AdminThankYouPlaybackRead, Depends(admin_thank_you_playback)]
 ApprovedThankYouVideoDep = Annotated[
     AdminThankYouVideoRead, Depends(_reviewing(ThankYouInviteStatus.APPROVED))

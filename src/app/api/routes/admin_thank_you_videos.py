@@ -10,6 +10,7 @@ from fastapi import APIRouter, Response, status
 from app.api.deps.admin_thank_you_reminders import RemindedThankYouVideosDep
 from app.api.deps.admin_thank_you_videos import (
     AdminThankYouPlaybackDep,
+    AdminThankYouVideoDep,
     AdminThankYouVideosDep,
     ApprovedThankYouVideoDep,
     RejectedThankYouVideoDep,
@@ -78,6 +79,23 @@ async def list_thank_you_videos(
 ) -> Page[AdminThankYouVideoRead]:
     response.headers["Cache-Control"] = PRIVATE_NO_STORE
     return page
+
+
+@router.get(
+    "/{invite_id}",
+    response_model=AdminThankYouVideoRead,
+    summary="Read one thank-you video invite",
+    description=(
+        "The invite as it appears in the list, for a review opened from a link. "
+        "`404` if there is none, or its mentee or mentor has deleted their account. " + _GATE
+    ),
+    responses=ADMIN_RESPONSES,
+)
+async def read_thank_you_video(
+    invite: AdminThankYouVideoDep, response: Response
+) -> AdminThankYouVideoRead:
+    response.headers["Cache-Control"] = PRIVATE_NO_STORE
+    return invite
 
 
 @router.get(
