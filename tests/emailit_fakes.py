@@ -15,7 +15,8 @@ class FakeAudiences:
             for those addresses raise; ``fail_at_call`` makes only the nth call (from 1)
             raise ``error``; ``outcome`` is what `add_to_audience` answers; ``listed`` is
         what `subscribers` lists, by audience; ``standings`` what `standing`
-    answers, by ``(email, audience)`` (``None``, not a member, otherwise)."""
+    answers, by ``(email, audience)`` (``None``, not a member, otherwise);
+    ``missing`` the addresses `tag_contact` finds no contact for."""
 
     configured = True
 
@@ -29,6 +30,7 @@ class FakeAudiences:
         outcome: AudienceOutcome = AudienceOutcome.ADDED,
         listed: Mapping[str, Sequence[tuple[str, ObservedSubscriber]]] | None = None,
         standings: Mapping[tuple[str, str], AudienceOutcome] | None = None,
+        missing: Sequence[str] = (),
     ) -> None:
         self.contacts: list[AudienceContact] = []
         self.added: list[tuple[str, str]] = []
@@ -46,6 +48,7 @@ class FakeAudiences:
         self.fail_at_call = fail_at_call
         self.error = error or EmailitError("emailit POST failed with 500")
         self.outcome = outcome
+        self.missing = set(missing)
 
     def _check(self, method: str, email: str) -> None:
         self.calls.append(method)
@@ -64,6 +67,14 @@ class FakeAudiences:
     def add_tags(self, email: str, tags: Sequence[str]) -> None:
         self._check("add_tags", email)
         self.tags.append((email, tuple(tags)))
+
+    def tag_contact(self, email: str, tags: Sequence[str]) -> AudienceOutcome:
+        """`NO_CONTACT` for an address in ``missing``, else tagged."""
+        self._check("tag_contact", email)
+        if email in self.missing:
+            return AudienceOutcome.NO_CONTACT
+        self.tags.append((email, tuple(tags)))
+        return AudienceOutcome.ADDED
 
     def retag(self, email: str, tag: str, audience_id: str) -> AudienceOutcome:
         """Answers ``outcome``; retagged only when that is ``ADDED``."""

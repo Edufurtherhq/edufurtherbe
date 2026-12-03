@@ -6,8 +6,8 @@ The wording and thresholds are `domain.analytics`; this module only counts.
 
 Booking requests and sign-ups leave out who the analytics leave out
 (`analytics_scope`). A move is not a new request, and a migrated account is not
-a sign-up. Delivery failures count every outbox row: it is the pipe's health,
-whoever the message was for.
+a sign-up. Delivery failures count every outbox row (`outbox.undelivered`): it
+is the pipe's health, whoever the message was for.
 """
 
 from __future__ import annotations
@@ -31,6 +31,7 @@ from app.infra.db.analytics_sessions import is_request
 from app.infra.db.models.platform import OutboxEvent
 from app.infra.db.models.sessions import Session
 from app.infra.db.models.user import User
+from app.infra.db.outbox import undelivered
 from app.infra.db.predicates import during
 
 
@@ -43,7 +44,7 @@ async def active_alerts(session: AsyncSession, now: dt.datetime) -> list[Alert]:
         select(func.count())
         .select_from(OutboxEvent)
         .where(
-            OutboxEvent.status == "failed",
+            undelivered(),
             during(OutboxEvent.updated_at, yesterday(today).window),
         )
     )
