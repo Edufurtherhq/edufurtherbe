@@ -20,9 +20,10 @@ team member's own address goes in the list.
 
 Google Calendar is not shared, but Google emails every guest, so its factory
 applies the guard too: only listed guests are put on an event
-(`GoogleCalendar._guests`). A new integration
-declares whether it is shared across environments and whether it reaches a
-person; if either and a call names a person, its factory applies this guard.
+(`GoogleCalendar._guests`), and a cancellation emails nobody, since an older
+event may still name an unlisted guest. A new integration declares whether it
+is shared across environments and whether it reaches a person; if either and
+a call names a person, its factory applies this guard.
 """
 
 from __future__ import annotations
@@ -46,15 +47,20 @@ def recipient_guard(settings: Settings) -> Reach | None:
     ``NONPROD_ALLOWED_RECIPIENTS``, compared in its stored form, **or a plus
     variant of a listed one** (owner, 2026-12-03): ``local+tag@domain`` passes
     when ``local@domain`` is listed, cut at the first ``+``. An entry with a
-    ``+`` matches only itself; no wildcard and no Gmail dot-folding."""
+    ``+`` matches only itself, an address without exactly one ``@`` never
+    matches by the plus rule, and there is no wildcard and no Gmail dot-folding."""
     if settings.environment == "production":
         return None
     listed = frozenset(normalise_email(str(a)) for a in settings.nonprod_allowed_recipients)
 
     def reaches(address: str) -> bool:
         stored = normalise_email(address)
-        local, at, domain = stored.rpartition("@")
-        return stored in listed or (at == "@" and f"{local.split('+', 1)[0]}@{domain}" in listed)
+        if stored in listed:
+            return True
+        if stored.count("@") != 1:  # not one local part and one domain: fail closed
+            return False
+        local, domain = stored.split("@")
+        return f"{local.split('+', 1)[0]}@{domain}" in listed
 
     return reaches
 

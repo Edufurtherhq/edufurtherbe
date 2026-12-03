@@ -741,14 +741,16 @@ def test_outside_production_only_a_listed_guest_is_on_the_event(
     assert request.url.params["sendUpdates"] == "all"
 
 
-@pytest.mark.parametrize("environment", ["staging", "production"])
-def test_a_cancellation_reads_nothing_first_in_any_environment(
-    monkeypatch: pytest.MonkeyPatch, environment: str
+@pytest.mark.parametrize(("environment", "updates"), [("staging", "none"), ("production", "all")])
+def test_outside_production_a_cancellation_emails_nobody(
+    monkeypatch: pytest.MonkeyPatch, environment: str, updates: str
 ) -> None:
-    """Only listed guests are ever on the event, so telling them is safe."""
+    """Fail closed: an event made before the guard can still name an unlisted
+    guest, and nothing is read first to check, so outside production Google is
+    told to send no cancellation at all. Production still tells both."""
     api, seen = guarded(monkeypatch, environment, lambda _: httpx.Response(204))
 
     api.cancel_event("evt_1")
 
     assert [r.method for r in seen] == ["DELETE"]
-    assert seen[0].url.params["sendUpdates"] == "all"
+    assert seen[0].url.params["sendUpdates"] == updates

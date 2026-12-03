@@ -725,14 +725,17 @@ class GoogleCalendar:
 
         A `410` is success: the event is already gone, which is the state this
         method exists to reach.
-        Outside production only listed guests are ever on the event
-        (`_guests`), so telling them is safe there too.
+
+        **Outside production, `sendUpdates=none`** (decision 378): an event made
+        before the guard can still name an unlisted guest, and nothing is read
+        first to check, so it fails closed and listed testers get no
+        cancellation email.
         """
         try:
             self._call(
                 "DELETE",
                 f"/calendars/{self._calendar_id}/events/{external_id}",
-                params={"sendUpdates": "all"},
+                params={"sendUpdates": "all" if self._reaches is None else "none"},
             )
         except VenueUnavailableError as exc:
             # The status, never the message: the event id is in the message.

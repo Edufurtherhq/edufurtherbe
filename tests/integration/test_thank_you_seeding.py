@@ -421,6 +421,7 @@ async def test_apply_names_an_unknown_trigger_by_invite_id_only(
         window_months=18,
         top=5,
         now=NOW,
+        reaches=None,
     )
 
     out = capsys.readouterr().out
@@ -619,6 +620,7 @@ async def test_the_dry_run_prints_counts_and_no_mentee(
         window_months=18,
         top=5,
         now=NOW,
+        reaches=None,
     )
 
     out = capsys.readouterr().out
@@ -718,6 +720,7 @@ async def test_apply_prints_no_address_and_no_token(
         window_months=18,
         top=5,
         now=NOW,
+        reaches=None,
     )
 
     out = capsys.readouterr().out
@@ -745,6 +748,7 @@ async def test_apply_names_a_restore_by_mentee_id_only(
         window_months=18,
         top=5,
         now=NOW,
+        reaches=None,
     )
 
     out = capsys.readouterr().out
@@ -770,6 +774,7 @@ async def test_a_second_run_never_gives_a_mentor_more_than_top(
             window_months=18,
             top=1,
             now=NOW,
+            reaches=None,
         )
 
     await apply()

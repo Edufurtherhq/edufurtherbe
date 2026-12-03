@@ -119,6 +119,12 @@ def test_a_plus_variant_must_match_the_entry_exactly_otherwise(candidate: str) -
     assert not plus_guard("theproductlog@gmail.com")(candidate)
 
 
+@pytest.mark.parametrize("candidate", ["a+foo@evil.com@x.com", "a@evil.com@x.com", "a+foo"])
+def test_the_plus_rule_needs_exactly_one_at_sign(candidate: str) -> None:
+    """Anything that is not one local part and one domain fails closed."""
+    assert not plus_guard("a@x.com")(candidate)
+
+
 @pytest.mark.parametrize("candidate", ["a@x.com", "a+c@x.com"])
 def test_an_entry_with_a_plus_matches_only_itself(candidate: str) -> None:
     reaches = plus_guard("a+b@x.com")

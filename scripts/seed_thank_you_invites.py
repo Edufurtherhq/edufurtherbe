@@ -63,7 +63,7 @@ async def run(
     window_months: int,
     top: int,
     now: dt.datetime,
-    reaches: Reach | None = None,
+    reaches: Reach | None,
 ) -> int:
     factory = create_session_factory(engine)
     async with factory() as session:

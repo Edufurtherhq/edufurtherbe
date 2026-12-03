@@ -618,6 +618,28 @@ async def test_a_member_listed_since_is_no_longer_settled(db_engine: AsyncEngine
     ]
 
 
+async def test_in_production_an_outside_production_skip_is_not_settled(
+    db_engine: AsyncEngine,
+) -> None:
+    """Production has no guard: a skip written outside production (a copied
+    database, or a row from before going live) is drift, so it is re-queued."""
+    user_id, _ = await member(db_engine)
+    await queue(db_engine, user_id)
+    await drain(db_engine, FakeAudiences(outcome=AudienceOutcome.SKIPPED_OUTSIDE_PRODUCTION))
+    production = ON.model_copy(update={"environment": "production"})
+
+    async with factory(db_engine)() as session:
+        await reconcile_members(
+            session, audiences=FakeAudiences(), targets=TARGETS, settings=production
+        )
+        await session.commit()
+
+    assert sorted(r["status"] for r in await rows_of(db_engine, user_id)) == [
+        "pending",
+        "skipped",
+    ]
+
+
 async def test_names_are_sent_without_surrounding_space(db_engine: AsyncEngine) -> None:
     user_id, email = await member(db_engine, first="  Ada ")
     await queue(db_engine, user_id)
