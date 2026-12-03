@@ -36,6 +36,8 @@ from app.infra.db.session_writer.reminders import (
     remind_before_session,
     remind_if_still_waiting,
     remind_unreviewed,
+    schedule_session_reminders,
+    upcoming_confirmed,
 )
 from app.infra.db.session_writer.suggestions import (
     remind_suggestion,
@@ -72,7 +74,9 @@ __all__ = [
     "remind_suggestion",
     "remind_unreviewed",
     "retry_releases",
+    "schedule_session_reminders",
     "settle_attendance",
     "suggest_time",
     "transition",
+    "upcoming_confirmed",
 ]
