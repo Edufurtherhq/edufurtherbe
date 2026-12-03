@@ -84,6 +84,8 @@ def test_a_clip_of_the_invite_s_current_upload_is_recorded_while_invited() -> No
     # The asset noted at creation, or another, for the same upload: newest wins.
     assert on_clip(S.INVITED, "up-2", "a", "up-2", "a") is ClipAction.RECORD
     assert on_clip(S.INVITED, "up-2", "old", "up-2", "a") is ClipAction.RECORD
+    # An event naming no upload, for the asset the current upload noted.
+    assert on_clip(S.INVITED, "up-2", "a", None, "a") is ClipAction.RECORD
 
 
 @pytest.mark.parametrize("status", [S.UPLOADED, S.APPROVED, S.REJECTED])

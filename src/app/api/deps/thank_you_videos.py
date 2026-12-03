@@ -41,7 +41,7 @@ from app.core.errors import (
     VideoAlreadyReceivedError,
     VideoUploadUnavailableError,
 )
-from app.domain.enums import VideoProvider
+from app.domain.enums import UploadRefusal, VideoProvider
 from app.domain.notifications import Notification
 from app.domain.rate_limits import KeyedSlidingWindows
 from app.domain.thank_you_videos import (
@@ -238,10 +238,11 @@ async def _on_invite_asset(
     unwanted = [asset_id] if action is ClipAction.DELETE else []
     ready = event.kind is VideoEventKind.READY
     kept = action is not ClipAction.DELETE
-    refusal = clip_refusal(
-        errored=event.kind is VideoEventKind.ERRORED, duration_seconds=event.duration_seconds
-    )
+    refusal: UploadRefusal | None = None
     if state is not None and action is ClipAction.RECORD:
+        refusal = clip_refusal(
+            errored=event.kind is VideoEventKind.ERRORED, duration_seconds=event.duration_seconds
+        )
         if state.video_asset_id not in (None, asset_id):
             unwanted.append(state.video_asset_id)
         if event.kind is VideoEventKind.ASSET_CREATED:

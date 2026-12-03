@@ -367,13 +367,15 @@ def on_clip(
     (``status`` ``None``: no such invite).
 
     Only an ``invited`` invite's current upload is recorded, so a retake's
-    earlier upload never becomes the clip. The clip already recorded is a
+    earlier upload never becomes the clip; the asset it noted is that upload's
+    even when an event names no upload. The clip already recorded is a
     redelivery; every other asset is deleted, so none is left at the host
     outside the purge.
     """
     current = upload_id is not None and upload_id == current_upload_id
-    if status is ThankYouInviteStatus.INVITED and current:
+    noted = recorded_asset_id == asset_id
+    if status is ThankYouInviteStatus.INVITED and (current or noted):
         return ClipAction.RECORD
-    if status is not None and status not in CLOSED_STATUSES and recorded_asset_id == asset_id:
+    if status is not None and status not in CLOSED_STATUSES and noted:
         return ClipAction.ALREADY_RECORDED
     return ClipAction.DELETE

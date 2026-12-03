@@ -340,7 +340,7 @@ def created(invite: Invite, upload_id: str, asset: str) -> bytes:
     ).encode()
 
 
-def errored(invite: Invite | None, upload_id: str, asset: str, **data: Any) -> bytes:
+def errored(invite: Invite | None, upload_id: str | None, asset: str, **data: Any) -> bytes:
     """Mux's ``video.asset.errored``, labelled for ``invite`` (``None``: unlabelled)."""
     if invite is not None:
         data.setdefault("passthrough", f"ty-invite:{invite.id}")
@@ -621,6 +621,63 @@ async def test_a_redelivered_errored_clip_is_deleted_again_and_still_refused(
     assert (await send(wired, body)).status_code == 200
     assert wired.mux.deleted == ["asset-1"]
     assert await refusal_shown(wired, invite) == "failed"
+
+
+async def test_an_errored_noted_clip_naming_no_upload_is_deleted_and_refused(
+    wired: Wired, db_engine: AsyncEngine
+) -> None:
+    """The asset ``asset_created`` noted is the current upload's, even when the
+    errored event leaves ``upload_id`` out."""
+    invite = await uploaded(wired, db_engine)
+    await send(wired, created(invite, "upload-1", "asset-1"))
+
+    answered = await send(wired, errored(invite, None, "asset-1"))
+
+    assert answered.json() == {"recorded": False}
+    assert wired.mux.deleted == ["asset-1"]
+    stored = await row(db_engine, invite.id)
+    assert (stored["status"], stored["video_asset_id"]) == ("invited", None)
+    assert stored["upload_refusal"] == "failed"
+    assert await refusal_shown(wired, invite) == "failed"
+
+
+async def test_an_errored_event_for_the_recorded_clip_changes_nothing(
+    wired: Wired, db_engine: AsyncEngine
+) -> None:
+    invite = await uploaded(wired, db_engine)
+    await send(wired, ready(invite, "upload-1", "asset-9", duration=30))
+    before = await row(db_engine, invite.id)
+
+    answered = await send(wired, errored(invite, "upload-1", "asset-9"))
+
+    assert answered.status_code == 200, answered.text
+    assert wired.mux.deleted == []
+    assert await row(db_engine, invite.id) == before
+    assert before["status"] == "uploaded"
+
+
+@pytest.mark.parametrize("refused", ["errored", "too_long"])
+async def test_a_late_asset_created_keeps_the_refusal(
+    wired: Wired, db_engine: AsyncEngine, refused: str
+) -> None:
+    """Mux does not promise order: ``asset_created`` may arrive after the
+    clip it names was already refused."""
+    invite = await uploaded(wired, db_engine)
+    over = MAX_CLIP_SECONDS + LENGTH_SLACK_SECONDS + 1
+    first = (
+        errored(invite, "upload-1", "asset-1")
+        if refused == "errored"
+        else ready(invite, "upload-1", "asset-1", duration=over)
+    )
+    await send(wired, first)
+
+    late = await send(wired, created(invite, "upload-1", "asset-1"))
+
+    assert late.status_code == 200, late.text
+    reason = "failed" if refused == "errored" else "too_long"
+    assert (await row(db_engine, invite.id))["upload_refusal"] == reason
+    assert await refusal_shown(wired, invite) == reason
+    assert wired.mux.deleted == ["asset-1"]
 
 
 async def test_an_errored_clip_of_a_superseded_upload_is_deleted_and_refuses_nothing(
