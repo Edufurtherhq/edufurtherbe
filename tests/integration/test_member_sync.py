@@ -557,10 +557,12 @@ async def test_a_later_sync_that_went_through_unsettles_the_opt_out(
         await reconcile_members(session, audiences=FakeAudiences(), targets=TARGETS, settings=ON)
         await session.commit()
 
-    assert [r["status"] for r in await rows_of(db_engine, user_id)] == [
-        "skipped",
-        "sent",
+    # Sorted: every test shares one transaction, so `now()` ties every row's
+    # `created_at` and their order is not defined.
+    assert sorted(r["status"] for r in await rows_of(db_engine, user_id)) == [
         "pending",
+        "sent",
+        "skipped",
     ]
 
 
