@@ -335,9 +335,9 @@ async def people(
 
 
 async def unread_totals(session: AsyncSession, me: UUID) -> UnreadTotals:
-    """The badge: unread messages, and the chats holding any, across every chat
-    ``me`` may read. The same connections and the same count as the inbox's
-    rows, so it is their `UnreadTotals.of`."""
+    """**The one statement of the badge**: unread messages, and the chats
+    holding any, across every chat ``me`` may read. The same connections and
+    the same count as the inbox's rows; the inbox and the badge both read it."""
     link = connections(me)
     per_chat = (
         select(unread_count(me, Conversation.id, _MINE.last_read_at).label("unread"))

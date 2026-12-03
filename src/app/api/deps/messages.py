@@ -61,7 +61,7 @@ async def own_chats(
 ) -> ChatPage:
     me: UUID = user["id"]
     rows = [ChatRead.of(row, me, hidden=hidden) for row in await chat_rows(session, me, _now())]
-    totals = UnreadTotals.of(row.unread for row in rows)
+    totals = await unread_totals(session, me)
     return ChatPage(data=rows, total_unread=totals.total, unread_chats=totals.chats)
 
 
