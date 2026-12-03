@@ -77,6 +77,7 @@ from app.core.errors import (
     SessionTypeLimitReachedError,
     UpstreamError,
     VideoAlreadyReceivedError,
+    VideoNotReviewableError,
     VideoUploadUnavailableError,
     WebsiteLimitReachedError,
     WritingAssistUnavailableError,
@@ -234,6 +235,7 @@ TYPE_BY_ERROR: dict[type[AppError], str] = {
     AnalyticsWindowError: "/problems/analytics-window",
     AnalyticsUpstreamError: "/problems/analytics-upstream",
     VideoAlreadyReceivedError: "/problems/video-already-received",
+    VideoNotReviewableError: "/problems/video-not-reviewable",
     VideoUploadUnavailableError: "/problems/video-upload-unavailable",
 }
 

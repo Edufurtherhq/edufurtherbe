@@ -37,6 +37,7 @@ from app.infra.clients.meetings import (
 from app.infra.clients.notifications import EmailNotifier, NullNotifier, notifier_for
 from app.infra.clients.posthog import live_analytics_sink
 from app.infra.clients.posthog_admin import PostHogAdmin, posthog_admin_for
+from app.infra.clients.video_host import video_host_for
 from app.infra.clients.web_push import live_web_push
 from app.infra.db.account_purge import purge_counts, purge_due_accounts
 from app.infra.db.calendar_store import check_connections, free_busy_reader
@@ -452,6 +453,7 @@ class RuntimeJobs:
         sign-in would orphan it, so an unconfigured run purges nothing and says
         so. The image bucket rides on the same two settings. Without a Loops or
         Emailit key that contact is kept, which only an unconfigured local run meets.
+        Without Mux, an account whose invites hold a clip is deferred (none can).
         """
         with httpx.Client(timeout=CATALOGUE_TIMEOUT) as client:
             admin = auth_admin_for(self.settings)
@@ -466,6 +468,7 @@ class RuntimeJobs:
                     admin=admin,
                     contacts=loops_contacts_for(self.settings),
                     audiences=audiences_for(self.settings),
+                    video_host=video_host_for(self.settings),
                     storage=storage,
                     analytics=live_analytics_sink(self.settings),
                     now=dt.datetime.now(dt.UTC),

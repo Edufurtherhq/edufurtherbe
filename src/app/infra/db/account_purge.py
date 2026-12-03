@@ -8,7 +8,8 @@ WHAT GOES AND WHAT STAYS
 ========================
 **Goes**: the PRD's list (profile, goals, education, languages, avatar files,
 the Supabase account), the contact a migrated account has at Loops and the one
-at Emailit (marketing, decision 372), the person
+at Emailit (marketing, decision 372), every thank-you clip at the video host on
+an invite naming them, as mentee or as mentor (decision 372), the person
 and their events in product analytics (PRD 30), and the rest
 that is only theirs and that nothing kept points at: sign-in identities, calendar
 tokens, social links, awards, onboarding, interest, writing-assist counts,
@@ -53,6 +54,7 @@ from app.domain.ports import AnalyticsSink
 from app.infra.auth.admin import AdminApiError
 from app.infra.clients.emailit_audiences import AudiencesPort
 from app.infra.clients.loops_contacts import ContactsError
+from app.infra.clients.video_host import VideoHostPort
 from app.infra.db.invite_links import forget_invite_link
 from app.infra.db.models.availability import (
     AvailabilityException,
@@ -96,6 +98,7 @@ from app.infra.db.models.writing_assist import WritingAssistRequest
 from app.infra.db.outbox import forget_unsent_analytics
 from app.infra.db.predicates import LIVE, purge_passed, restorable
 from app.infra.db.slugs import give_slug
+from app.infra.db.thank_you_video_store import lock_clip_assets
 
 logger = logging.getLogger(__name__)
 
@@ -134,8 +137,7 @@ _OWN_ROWS: tuple[tuple[Any, Any], ...] = (
     (MentorProfileVisit, MentorProfileVisit.mentor_user_id),
     (MentorProfileShare, MentorProfileShare.mentor_user_id),
     # A purged mentee's thank-you invites, and those naming a purged mentor
-    # (decision 372). The clip on the video host goes with them once the host
-    # adapter lands; until then no invite holds a clip.
+    # (decision 372); `purge_due_accounts` deleted their clips at the host first.
     (ThankYouVideoInvite, ThankYouVideoInvite.mentee_id),
     (ThankYouVideoInvite, ThankYouVideoInvite.mentor_id),
 )
@@ -276,6 +278,7 @@ async def purge_due_accounts(
     admin: AuthAccounts,
     contacts: Contacts | None,
     audiences: AudiencesPort,
+    video_host: VideoHostPort,
     storage: Images,
     now: dt.datetime,
     analytics: AnalyticsSink | None = None,
@@ -290,7 +293,10 @@ async def purge_due_accounts(
     died between a provider and our commit simply finishes next time. The
     analytics person (by `users.id`, which stays) is erased the same way, so a
     refusal there defers the account like the others: an erase repeated for a
-    person already gone finds nobody and is accepted.
+    person already gone finds nobody and is accepted. Thank-you clips are found
+    through the invites the purge deletes, so a host refusal defers the account
+    too; the invites stay locked until the commit, so a clip the webhook records
+    meanwhile waits, then finds its invite gone and is deleted by the webhook.
 
     **One account's failure is that account's.** A database error rolls its
     transaction back, counts it failed and moves on: the earliest-due account is
@@ -301,6 +307,8 @@ async def purge_due_accounts(
     ``None`` where Loops is not configured, and the contact is then kept;
     ``audiences`` is `NullAudiences` where Emailit is not, which deletes nothing;
     ``analytics`` is ``None`` while analytics is off, and nothing is erased;
+    ``video_host`` is `NullVideoHost` where Mux is not, which refuses, so an
+    account holding a clip waits until the host is set (none can hold one then);
     on without the erase's settings, every account is deferred until they are set.
     """
     async with factory() as session:
@@ -331,6 +339,8 @@ async def purge_due_accounts(
                     if contacts is not None:
                         await asyncio.to_thread(contacts.delete, address)
                     await asyncio.to_thread(audiences.delete_contact, address)
+                for asset_id in await lock_clip_assets(session, user_id):
+                    await asyncio.to_thread(video_host.delete_asset, asset_id)
                 if analytics is not None:
                     await asyncio.to_thread(analytics.delete_person, user_id)
                 if auth_id is not None:

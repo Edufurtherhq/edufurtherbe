@@ -5,7 +5,8 @@ The link's token is the only credential, so every link that opens nothing must
 answer one `404` with one body; the webhook's signature is the only
 authorization, so a forged ready event must change nothing. Mux is the real
 adapter over an `httpx.MockTransport`, signed as in `test_video_host`; the
-marketing provider is a recorder.
+marketing provider is a recorder. Both, and the invite rows, are shared in
+`thank_you_fakes`.
 """
 
 from __future__ import annotations
@@ -16,28 +17,26 @@ import json
 import logging
 import secrets
 import time
-from collections.abc import AsyncIterator, Sequence
-from dataclasses import dataclass, field
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import httpx
 import pytest
-import pytest_asyncio
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.unit.test_video_host import (
-    KEY_ID,
-    PRIVATE_KEY_B64,
-    SECRET,
-    TOKEN_ID,
-    TOKEN_SECRET,
-    ready_body,
-    sign,
+from tests.integration.thank_you_fakes import (  # noqa: F401 - wired_fixture is a fixture
+    APP,
+    Invite,
+    Mux,
+    Wired,
+    an_invite,
+    mux_host,
+    row,
+    wired_fixture,
 )
+from tests.unit.test_video_host import SECRET, ready_body, sign
 
 from app.core.config import Settings
-from app.core.errors import UpstreamError
 from app.domain.enums import VideoProvider
 from app.domain.thank_you_videos import (
     LENGTH_SLACK_SECONDS,
@@ -45,15 +44,12 @@ from app.domain.thank_you_videos import (
     RECEIVED_TAG,
     UPLOADS_PER_INVITE,
 )
-from app.infra.clients.emailit_audiences import AudienceContact, AudienceOutcome
-from app.infra.clients.video_host import MuxVideoHost
 from app.infra.db.engine import create_session_factory
 from app.infra.db.thank_you_video_store import find_open_invite, start_upload
-from conftest import add_user, build_api_app, client_for
+from conftest import build_api_app, client_for
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
-APP = "https://app.example.test"
 WEBHOOK = "/api/v1/callbacks/mux"
 CONSENT = {"consent": True, "consent_version": "2026-12-v1"}
 
@@ -64,145 +60,6 @@ def page(token: str) -> str:
 
 def upload(token: str) -> str:
     return f"{page(token)}/upload"
-
-
-@dataclass
-class Audiences:
-    """The marketing provider: records each tag, or raises while ``failing``."""
-
-    tagged: list[tuple[str, list[str]]] = field(default_factory=list)
-    failing: bool = False
-
-    def upsert_contact(self, contact: AudienceContact) -> None:
-        del contact
-
-    def add_to_audience(self, email: str, audience_id: str) -> AudienceOutcome:
-        del email, audience_id
-        return AudienceOutcome.ADDED
-
-    def add_tags(self, email: str, tags: Sequence[str]) -> None:
-        if self.failing:
-            raise UpstreamError("emailit answered 503")
-        self.tagged.append((email, list(tags)))
-
-    def delete_contact(self, email: str) -> None:
-        del email
-
-
-class Mux:
-    """Mux's API: each direct upload gets the next id, counted, with what it
-    was sent; each deletion is recorded, or refused while ``failing``."""
-
-    def __init__(self) -> None:
-        self.uploads = 0
-        self.sent: list[dict[str, Any]] = []
-        self.deleted: list[str] = []
-        self.failing = False
-
-    def __call__(self, request: httpx.Request) -> httpx.Response:
-        if request.method == "DELETE":
-            if self.failing:
-                return httpx.Response(503)
-            self.deleted.append(request.url.path.rsplit("/", 1)[1])
-            return httpx.Response(204)
-        assert request.url.path.endswith("/uploads")
-        self.uploads += 1
-        self.sent.append(json.loads(request.content))
-        return httpx.Response(
-            201,
-            json={
-                "data": {
-                    "id": f"upload-{self.uploads}",
-                    "url": f"https://up.example/{self.uploads}",
-                }
-            },
-        )
-
-
-@dataclass
-class Wired:
-    client: httpx.AsyncClient
-    mux: Mux
-    audiences: Audiences
-    app: Any
-
-
-@pytest_asyncio.fixture
-async def wired(db_engine: AsyncEngine) -> AsyncIterator[Wired]:
-    app = build_api_app(db_engine, None, Settings(_env_file=None, app_base_url=APP))
-    recorder, audiences = Mux(), Audiences()
-    app.state.video_host = MuxVideoHost(
-        token_id=TOKEN_ID,
-        token_secret=TOKEN_SECRET,
-        webhook_secret=SECRET,
-        signing_key_id=KEY_ID,
-        signing_private_key=PRIVATE_KEY_B64,
-        client=httpx.Client(transport=httpx.MockTransport(recorder)),
-    )
-    app.state.audiences = audiences
-    async with client_for(app) as client:
-        yield Wired(client, recorder, audiences, app)
-
-
-@dataclass
-class Invite:
-    id: UUID
-    token: str
-    mentee_email: str
-
-
-async def an_invite(
-    engine: AsyncEngine,
-    *,
-    status: str = "invited",
-    expires_in: dt.timedelta = dt.timedelta(days=30),
-    mentee_deleted: bool = False,
-) -> Invite:
-    token = secrets.token_urlsafe(32)
-    email = f"ty-{uuid4().hex[:8]}@example.test"
-    async with engine.begin() as conn:
-        mentee = await add_user(conn, email, first_name="Amaka")
-        mentor = await add_user(conn, f"m-{uuid4().hex[:8]}@example.test", first_name="Tunde")
-        extra = (
-            ", consent_at = now(), consent_version = 'v0', video_provider = 'mux', "
-            "video_upload_id = 'old-upload', video_asset_id = 'old-asset', reviewed_at = now()"
-            if status != "invited"
-            else ""
-        )
-        invite_id = (
-            await conn.execute(
-                text(
-                    "INSERT INTO thank_you_video_invites "
-                    "(campaign, mentee_id, mentor_id, token_hash, expires_at) "
-                    "VALUES ('thank-you-2026', :mentee, :mentor, :digest, now() + :ttl) "
-                    "RETURNING id"
-                ),
-                {
-                    "mentee": mentee,
-                    "mentor": mentor,
-                    "ttl": expires_in,
-                    "digest": hashlib.sha256(token.encode()).digest(),
-                },
-            )
-        ).scalar_one()
-        if extra:
-            await conn.execute(
-                text(f"UPDATE thank_you_video_invites SET status = :s{extra} WHERE id = :i"),  # noqa: S608
-                {"s": status, "i": invite_id},
-            )
-        if mentee_deleted:
-            await conn.execute(
-                text("UPDATE users SET deleted_at = now() WHERE id = :u"), {"u": mentee}
-            )
-    return Invite(invite_id, token, email)
-
-
-async def row(engine: AsyncEngine, invite_id: UUID) -> dict[str, Any]:
-    async with engine.connect() as conn:
-        found = await conn.execute(
-            text("SELECT * FROM thank_you_video_invites WHERE id = :i"), {"i": invite_id}
-        )
-        return dict(found.mappings().one())
 
 
 def delivery(body: bytes) -> dict[str, str]:
@@ -463,14 +320,7 @@ async def test_an_upload_is_labelled_with_its_invite_from_the_app_s_origin(
     scheme, host and port only, whatever path the base URL has."""
     app = build_api_app(db_engine, None, Settings(_env_file=None, app_base_url=f"{APP}/en/start/"))
     recorder = Mux()
-    app.state.video_host = MuxVideoHost(
-        token_id=TOKEN_ID,
-        token_secret=TOKEN_SECRET,
-        webhook_secret=SECRET,
-        signing_key_id=KEY_ID,
-        signing_private_key=PRIVATE_KEY_B64,
-        client=httpx.Client(transport=httpx.MockTransport(recorder)),
-    )
+    app.state.video_host = mux_host(recorder)
     invite = await an_invite(db_engine)
     async with client_for(app) as client:
         assert (await client.post(upload(invite.token), json=CONSENT)).status_code == 200
@@ -493,7 +343,7 @@ async def test_a_ready_clip_marks_the_invite_uploaded_and_tags_the_mentee(
     assert stored["status"] == "uploaded"
     assert (stored["video_asset_id"], stored["video_playback_id"]) == ("asset-9", "playback-1")
     assert stored["duration_seconds"] == 42
-    assert wired.audiences.tagged == [(invite.mentee_email, [RECEIVED_TAG])]
+    assert wired.audiences.tags == [(invite.mentee_email, (RECEIVED_TAG,))]
     assert wired.mux.deleted == []
 
 
@@ -517,20 +367,20 @@ async def test_a_failed_tag_is_a_5xx_and_the_redelivery_retries_only_the_tag(
 ) -> None:
     invite = await uploaded(wired, db_engine)
     body = ready(invite, "upload-1", "asset-9")
-    wired.audiences.failing = True
+    wired.audiences.fail_all = True
 
     failed = await send(wired, body)
 
     assert failed.status_code == 502, failed.text
     recorded = await row(db_engine, invite.id)
     assert recorded["status"] == "uploaded"
-    wired.audiences.failing = False
+    wired.audiences.fail_all = False
 
     retried = await send(wired, body)
 
     assert retried.status_code == 200, retried.text
     assert await row(db_engine, invite.id) == recorded
-    assert wired.audiences.tagged == [(invite.mentee_email, [RECEIVED_TAG])]
+    assert wired.audiences.tags == [(invite.mentee_email, (RECEIVED_TAG,))]
 
 
 async def test_a_superseded_upload_s_clip_is_deleted_and_the_retake_is_kept(
@@ -547,7 +397,7 @@ async def test_a_superseded_upload_s_clip_is_deleted_and_the_retake_is_kept(
     stored = await row(db_engine, invite.id)
     assert (stored["status"], stored["video_upload_id"]) == ("invited", "upload-2")
     assert stored["video_asset_id"] is None
-    assert wired.audiences.tagged == []
+    assert wired.audiences.tags == []
 
     kept = await send(wired, ready(invite, "upload-2", "asset-new"))
 
@@ -604,7 +454,7 @@ async def test_a_clip_after_the_recorded_one_is_deleted(
     assert answered.json() == {"recorded": False}
     assert (await row(db_engine, invite.id))["video_asset_id"] == "asset-9"
     assert wired.mux.deleted == ["asset-10"]
-    assert len(wired.audiences.tagged) == 1
+    assert len(wired.audiences.tags) == 1
 
 
 async def test_a_withdrawn_invite_s_clip_is_deleted_and_not_tagged(
@@ -618,7 +468,7 @@ async def test_a_withdrawn_invite_s_clip_is_deleted_and_not_tagged(
     stored = await row(db_engine, invite.id)
     assert (stored["status"], stored["video_asset_id"]) == ("withdrawn", "old-asset")
     assert wired.mux.deleted == ["asset-9"]
-    assert wired.audiences.tagged == []
+    assert wired.audiences.tags == []
 
 
 @pytest.mark.parametrize(
@@ -664,7 +514,7 @@ async def test_a_clip_longer_than_asked_is_deleted_and_the_invite_stays_open(
     stored = await row(db_engine, invite.id)
     assert (stored["status"], stored["video_asset_id"]) == ("invited", None)
     assert wired.mux.deleted == ["asset-9"]
-    assert wired.audiences.tagged == []
+    assert wired.audiences.tags == []
     # Within the slack is kept.
     assert (await wired.client.post(upload(invite.token), json=CONSENT)).status_code == 200
     near = MAX_CLIP_SECONDS + LENGTH_SLACK_SECONDS
@@ -706,7 +556,7 @@ async def test_a_delivery_that_is_not_mux_s_is_a_401_and_changes_nothing(
 
     assert answered.status_code == 401, answered.text
     assert (await row(db_engine, invite.id))["status"] == "invited"
-    assert wired.audiences.tagged == []
+    assert wired.audiences.tags == []
 
 
 async def test_with_no_video_host_every_delivery_is_refused(db_engine: AsyncEngine) -> None:
@@ -727,7 +577,7 @@ async def test_no_log_line_holds_the_token_or_the_address(
     wired: Wired, db_engine: AsyncEngine, caplog: pytest.LogCaptureFixture
 ) -> None:
     invite = await an_invite(db_engine)
-    wired.audiences.failing = True
+    wired.audiences.fail_all = True
     body = ready(invite, "upload-1", "asset-9")
 
     with caplog.at_level(logging.DEBUG):
