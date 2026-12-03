@@ -19,11 +19,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.errors import RateLimitedError
 from app.domain.enums import WritingAssistField
 from app.domain.writing_assist import DAILY_WINDOW, window_retry_after
-from app.infra.db.models.mentoring import MenteeGoal, MentorProfile
+from app.infra.db.models.mentoring import MentorProfile
 from app.infra.db.models.reference import Country
 from app.infra.db.models.user import UserProfile
 from app.infra.db.models.writing_assist import WritingAssistRequest
 from app.infra.db.offerings import offerings_for
+from app.infra.db.predicates import has_mentee_goal
 from app.infra.db.profile_store import get_goal
 
 __all__ = [
@@ -107,8 +108,7 @@ async def has_required_profile(
     found: Any = (
         exists().where(MentorProfile.user_id == user_id, MentorProfile.deleted_at.is_(None))
         if field is WritingAssistField.MENTOR_ABOUT
-        else exists().where(MenteeGoal.user_id == user_id)
-        | exists().where(UserProfile.user_id == user_id)
+        else has_mentee_goal(user_id) | exists().where(UserProfile.user_id == user_id)
     )
     return bool((await session.execute(select(found))).scalar())
 

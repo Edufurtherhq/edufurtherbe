@@ -7,8 +7,10 @@ from typing import Any
 
 from fastapi import APIRouter, Response, status
 
+from app.api.deps.admin_thank_you_reminders import RemindedThankYouVideosDep
 from app.api.deps.admin_thank_you_videos import (
     AdminThankYouPlaybackDep,
+    AdminThankYouVideoDep,
     AdminThankYouVideosDep,
     ApprovedThankYouVideoDep,
     RejectedThankYouVideoDep,
@@ -17,7 +19,12 @@ from app.api.deps.admin_thank_you_videos import (
 from app.api.deps.core import PRIVATE_NO_STORE
 from app.api.routes.admin import ADMIN_RESPONSES
 from app.api.schemas.common import MAX_PAGE_SIZE, Page
-from app.api.schemas.thank_you_videos import AdminThankYouPlaybackRead, AdminThankYouVideoRead
+from app.api.schemas.thank_you_videos import (
+    AdminThankYouPlaybackRead,
+    AdminThankYouVideoRead,
+    ThankYouRemindRead,
+)
+from app.domain.thank_you_reminders import MAX_REMIND_BATCH
 from app.domain.thank_you_videos import (
     ADMIN_PLAYBACK_LIFETIME,
     DEFAULT_CAMPAIGN,
@@ -72,6 +79,23 @@ async def list_thank_you_videos(
 ) -> Page[AdminThankYouVideoRead]:
     response.headers["Cache-Control"] = PRIVATE_NO_STORE
     return page
+
+
+@router.get(
+    "/{invite_id}",
+    response_model=AdminThankYouVideoRead,
+    summary="Read one thank-you video invite",
+    description=(
+        "The invite as it appears in the list, for a review opened from a link. "
+        "`404` if there is none, or its mentee or mentor has deleted their account. " + _GATE
+    ),
+    responses=ADMIN_RESPONSES,
+)
+async def read_thank_you_video(
+    invite: AdminThankYouVideoDep, response: Response
+) -> AdminThankYouVideoRead:
+    response.headers["Cache-Control"] = PRIVATE_NO_STORE
+    return invite
 
 
 @router.get(
@@ -147,3 +171,39 @@ async def withdraw_thank_you_video(
 ) -> AdminThankYouVideoRead:
     response.headers["Cache-Control"] = PRIVATE_NO_STORE
     return invite
+
+
+@router.post(
+    "/remind",
+    response_model=ThankYouRemindRead,
+    summary="Remind mentees to record their thank-you",
+    description=(
+        f"Body `{{invite_ids}}`: 1 to {MAX_REMIND_BATCH} invite ids. Each mentee whose "
+        "invite is `invited` and still open, with no reminder (by an admin, or the "
+        "campaign's automatic ones) sent in the last 24 hours or due in the next "
+        "24, is sent the reminder email with their own link, through the email "
+        "provider. Every other id is answered in `skipped` with a reason: "
+        "`not_found`, `not_invited`, `expired`, `reminded_recently`, `opted_out`, "
+        "`no_contact`, `send_failed` (nothing sent; may be retried) or "
+        "`send_unknown` (may have been sent; not retried for 24 hours). One id "
+        "failing never fails the rest; the ids are reminded one at a time. Two "
+        "admins reminding at once send one reminder. " + _GATE
+    ),
+    responses={
+        **ADMIN_RESPONSES,
+        status.HTTP_422_UNPROCESSABLE_CONTENT: {
+            "description": f"No ids, more than {MAX_REMIND_BATCH}, or an unknown key."
+        },
+        status.HTTP_503_SERVICE_UNAVAILABLE: {
+            "description": (
+                "`/problems/reminders-unavailable`: the email provider or the "
+                "campaign's audience is not set up here. Nothing was sent or recorded."
+            )
+        },
+    },
+)
+async def remind_thank_you_videos(
+    reminded: RemindedThankYouVideosDep, response: Response
+) -> ThankYouRemindRead:
+    response.headers["Cache-Control"] = PRIVATE_NO_STORE
+    return reminded

@@ -95,7 +95,7 @@ from app.infra.db.models.user import (
     UserProfile,
 )
 from app.infra.db.models.writing_assist import WritingAssistRequest
-from app.infra.db.outbox import forget_unsent_analytics
+from app.infra.db.outbox import forget_unsent_about
 from app.infra.db.predicates import LIVE, purge_passed, restorable
 from app.infra.db.slugs import give_slug
 from app.infra.db.thank_you_video_store import lock_clip_assets
@@ -210,7 +210,7 @@ async def purge_account(
     )
     for model, column in _OWN_ROWS:
         await session.execute(delete(model).where(column == user_id))
-    await forget_unsent_analytics(session, user_id)
+    await forget_unsent_about(session, user_id)
     # Why they missed a session stays, like the session; their own words go.
     await session.execute(
         update(SessionMissedReason).where(SessionMissedReason.user_id == user_id).values(note=None)

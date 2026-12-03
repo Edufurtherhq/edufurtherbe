@@ -22,6 +22,14 @@ account purge lock the invite rows (`FOR UPDATE`) before the host deletes the
 clip, and hold them through their write, so a webhook recording a clip waits
 and then finds the invite withdrawn or gone, and deletes that clip itself.
 
+**An admin's reminder claims one invite at a time** (`claim_reminder`): it
+locks the row, reads the 24-hour rule and stamps it, and the caller commits
+before the marketing provider is called. A second admin's claim waits on the
+lock, reads the first one's stamp and is refused, so a mentee is reminded
+once however many admins press at once; one row per transaction cannot
+deadlock. A reminder that surely did not go out puts the earlier stamp back
+(`unstamp`), only if nobody has stamped since.
+
 No admin read selects the token's digest or the upload and asset ids.
 
 Nothing here commits; the caller does.
@@ -29,6 +37,7 @@ Nothing here commits; the caller does.
 
 from __future__ import annotations
 
+import datetime as dt
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
@@ -38,15 +47,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.domain.enums import ThankYouInviteStatus, VideoProvider
+from app.domain.thank_you_reminders import RemindSkip, last_reminded_at, remind_skip
 from app.domain.thank_you_videos import CLOSED_STATUSES, REVIEWABLE_STATUSES
 from app.infra.db.models.thank_you_videos import ThankYouVideoInvite
 from app.infra.db.models.user import User
 from app.infra.db.predicates import live
 
 __all__ = [
+    "Claimed",
     "ClipState",
     "OpenInvite",
     "admin_invite",
+    "claim_reminder",
     "find_open_invite",
     "forget_asset",
     "list_invites",
@@ -58,6 +70,7 @@ __all__ = [
     "record_clip",
     "review",
     "start_upload",
+    "unstamp",
     "withdraw",
 ]
 
@@ -73,18 +86,22 @@ class OpenInvite:
     status: ThankYouInviteStatus
     mentee_first_name: str | None
     mentor_first_name: str | None
+    mentor_slug: str | None
+    expires_at: dt.datetime
 
 
 @dataclass(frozen=True, slots=True)
 class ClipState:
-    """What an asset's invite holds, and the address to tag (``None``: no
-    live mentee)."""
+    """What an asset's invite holds, the address to tag (``None``: no live
+    mentee), and whether both people are live (`_both_live`), which a
+    reviewer-facing step needs."""
 
     invite_id: UUID
     status: ThankYouInviteStatus
     video_upload_id: str | None
     video_asset_id: str | None
     mentee_email: str | None
+    both_live: bool
 
 
 def _open_invite(digest: bytes) -> list[Any]:
@@ -106,14 +123,26 @@ async def find_open_invite(session: AsyncSession, digest: bytes) -> OpenInvite |
     invite = ThankYouVideoInvite
     row = (
         await session.execute(
-            select(invite.id, invite.status, _MENTEE.first_name, _MENTOR.first_name).where(
-                *_open_invite(digest)
-            )
+            select(
+                invite.id,
+                invite.status,
+                _MENTEE.first_name,
+                _MENTOR.first_name,
+                _MENTOR.slug,
+                invite.expires_at,
+            ).where(*_open_invite(digest))
         )
     ).one_or_none()
     if row is None:
         return None
-    return OpenInvite(id=row[0], status=row[1], mentee_first_name=row[2], mentor_first_name=row[3])
+    return OpenInvite(
+        id=row[0],
+        status=row[1],
+        mentee_first_name=row[2],
+        mentor_first_name=row[3],
+        mentor_slug=row[4],
+        expires_at=row[5],
+    )
 
 
 async def start_upload(
@@ -161,6 +190,7 @@ async def lock_clip_state(session: AsyncSession, invite_id: UUID) -> ClipState |
                 invite.video_asset_id,
                 _MENTEE.email,
                 live(_MENTEE),
+                _both_live(),
             )
             .join(_MENTEE, _MENTEE.id == invite.mentee_id)
             .where(invite.id == invite_id)
@@ -169,13 +199,14 @@ async def lock_clip_state(session: AsyncSession, invite_id: UUID) -> ClipState |
     ).one_or_none()
     if row is None:
         return None
-    status, upload_id, asset_id, email, mentee_live = row
+    status, upload_id, asset_id, email, mentee_live, both_live = row
     return ClipState(
         invite_id=invite_id,
         status=status,
         video_upload_id=upload_id,
         video_asset_id=asset_id,
         mentee_email=email if mentee_live else None,
+        both_live=both_live,
     )
 
 
@@ -251,7 +282,22 @@ def _admin_columns() -> list[Any]:
         invite.reviewed_by,
         invite.reviewed_at,
         invite.review_reason,
+        invite.reminded_at,
+        func.now().label("read_at"),
     ]
+
+
+def _with_last_reminder(found: Any) -> dict[str, Any]:
+    """The row, with when the mentee was last reminded on the database's clock."""
+    read = dict(found)
+    read["last_reminded_at"] = last_reminded_at(
+        status=read["status"],
+        reminded_at=read["reminded_at"],
+        asked_at=read["created_at"],
+        consent_at=read["consent_at"],
+        now=read["read_at"],
+    )
+    return read
 
 
 def _both_live() -> Any:
@@ -293,7 +339,7 @@ async def list_invites(
     if after is not None:
         query = query.where(invite.id > after)
     rows = (await session.execute(query.order_by(invite.id).limit(limit + 1))).mappings().all()
-    return [dict(found) for found in rows[:limit]], len(rows) > limit
+    return [_with_last_reminder(found) for found in rows[:limit]], len(rows) > limit
 
 
 async def admin_invite(
@@ -303,7 +349,7 @@ async def admin_invite(
     the withdrawal's answer (``_both_live``)."""
     query = _admin_select(deleted_too=deleted_too).where(ThankYouVideoInvite.id == invite_id)
     found = (await session.execute(query)).mappings().one_or_none()
-    return None if found is None else dict(found)
+    return None if found is None else _with_last_reminder(found)
 
 
 async def review(
@@ -381,3 +427,62 @@ async def lock_clip_assets(session: AsyncSession, user_id: UUID) -> list[str]:
         .with_for_update()
     )
     return [asset for asset in found.all() if asset is not None]
+
+
+async def unstamp(
+    session: AsyncSession, invite_id: UUID, *, stamped: dt.datetime, previous: dt.datetime | None
+) -> None:
+    """Put back the stamp before ``stamped``, for a reminder that did not go
+    out, unless another reminder has been stamped since."""
+    invite = ThankYouVideoInvite
+    await session.execute(
+        update(invite)
+        .where(invite.id == invite_id, invite.reminded_at == stamped)
+        .values(reminded_at=previous)
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class Claimed:
+    """An invite claimed for one reminder: stamped at ``stamped`` (the
+    database's time), with what the send needs and the stamp it replaced."""
+
+    id: UUID
+    campaign: str
+    mentee_email: str
+    previous: dt.datetime | None
+    stamped: dt.datetime
+
+
+async def claim_reminder(session: AsyncSession, invite_id: UUID) -> Claimed | RemindSkip:
+    """Lock one invite, apply the 24-hour rule (`remind_skip`) and stamp it, or
+    say why not; the caller commits before sending. The row lock makes the
+    read and the stamp one step: a second claim waits, then reads the stamp."""
+    invite = ThankYouVideoInvite
+    found = (
+        await session.execute(
+            select(
+                invite.campaign,
+                invite.status,
+                invite.expires_at,
+                invite.created_at,
+                invite.reminded_at,
+                _MENTEE.email,
+                _both_live(),
+                func.now(),
+            )
+            .join(_MENTEE, _MENTEE.id == invite.mentee_id)
+            .where(invite.id == invite_id)
+            .with_for_update(of=invite)
+        )
+    ).one_or_none()
+    if found is None or not found[6]:
+        return RemindSkip.NOT_FOUND
+    campaign, status, expires_at, asked_at, previous, email, _, now = found
+    refused = remind_skip(
+        status=status, expires_at=expires_at, reminded_at=previous, asked_at=asked_at, now=now
+    )
+    if refused is not None:
+        return refused
+    await session.execute(update(invite).where(invite.id == invite_id).values(reminded_at=now))
+    return Claimed(invite_id, campaign, email, previous, now)

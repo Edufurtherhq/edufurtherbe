@@ -210,6 +210,12 @@ class Notification(StrEnum):
     #: how a queue grows quietly.
     MENTOR_APPLICATION_RECEIVED = "mentor_application_received"
 
+    #: **A mentee's thank-you clip is ready to review** (decision 372). To the
+    #: admins `THANK_YOU_REVIEW_EMAILS` names, not to every admin: marketing
+    #: reviews the clips. Queued with the clip, once, so a redelivered webhook
+    #: sends nothing more. About an invite, so not in `AUDIENCE`.
+    THANK_YOU_VIDEO_RECEIVED = "thank_you_video_received"
+
     #: And declined, carrying whatever note the reviewer gave: as `reason`
     #: (`declineReason`, empty when none) and as `team_note` (decision 350).
     MENTOR_DECLINED = "mentor_declined"
@@ -382,6 +388,9 @@ class Channel(StrEnum):
     #: A product analytics event (PRD 30), not a message to anybody: an
     #: `outbox_events.destination` only, sent by `drain_analytics`.
     ANALYTICS = "analytics"
+    #: A member's Emailit contact to bring up to date (decision 377), not a
+    #: message: an `outbox_events.destination` only, sent by `drain_member_sync`.
+    EMAILIT_MEMBER = "emailit_member"
 
 
 def unique(ids: Iterable[UUID]) -> tuple[UUID, ...]:

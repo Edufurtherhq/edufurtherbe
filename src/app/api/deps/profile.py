@@ -56,6 +56,7 @@ from app.core.errors import (
 )
 from app.domain.assets import AssetKind
 from app.domain.images import MAX_UPLOAD_BYTES
+from app.domain.member_sync import MEMBER_FIELDS
 from app.domain.referrals import claim_window
 from app.domain.writing_assist import provenance_problem
 from app.infra.db.application_guards import (
@@ -73,6 +74,7 @@ from app.infra.db.invite_links import (
     pick_handle,
     set_link_active,
 )
+from app.infra.db.member_sync import enqueue_member_sync
 from app.infra.db.mentor_application_store import (
     SubmittedApplication,
     mark_approved_seen,
@@ -423,6 +425,8 @@ async def completed_onboarding(
     the commit (decision 269); a failed publish does not fail this.
     """
     result = await complete_onboarding(session, user["id"], ladder=ladder)
+    # From "not complete" to "complete" at Emailit (decision 377), with it.
+    await enqueue_member_sync(session, (user["id"],), settings=_configured(request))
     await session.commit()
     if result.drafts_bio:
         await queue_bio_draft(request, user["id"])
@@ -460,7 +464,11 @@ async def deleted_education(entry_id: UUID, user_id: OwnerDep, session: SessionD
 
 
 async def upserted_goal(
-    payload: GoalWrite, user_id: OwnerDep, session: SessionDep, ladder: LadderDep
+    payload: GoalWrite,
+    user_id: OwnerDep,
+    session: SessionDep,
+    ladder: LadderDep,
+    request: Request,
 ) -> UUID:
     """One goal per user, so this replaces rather than appends. A save that
     completes an onboarded mentee's answers pays the starter credit at once
@@ -474,12 +482,15 @@ async def upserted_goal(
         ladder=ladder,
         now=dt.datetime.now(dt.UTC),
     )
+    # A goal makes a mentee: the contact's role (decision 377).
+    await enqueue_member_sync(session, (user_id,), settings=_configured(request))
     await session.commit()
     return goal_id
 
 
-async def deleted_goal(user_id: OwnerDep, session: SessionDep) -> bool:
+async def deleted_goal(user_id: OwnerDep, session: SessionDep, request: Request) -> bool:
     removed = await delete_goal(session, user_id)
+    await enqueue_member_sync(session, (user_id,), settings=_configured(request))
     await session.commit()
     return removed
 
@@ -505,7 +516,11 @@ async def deleted_award(award_id: UUID, user_id: OwnerDep, session: SessionDep) 
 
 
 async def created_mentor_profile(
-    payload: MentorProfileWrite, user_id: OwnerDep, session: SessionDep, window: BookingWindowDep
+    payload: MentorProfileWrite,
+    user_id: OwnerDep,
+    session: SessionDep,
+    window: BookingWindowDep,
+    request: Request,
 ) -> UUID:
     """A second application is a 409, not a second row.
 
@@ -524,6 +539,8 @@ async def created_mentor_profile(
     profile_id = await create_mentor_profile(
         session, user_id, payload.model_dump(exclude_unset=True)
     )
+    # `primary_role` is now mentor: the contact's role (decision 377).
+    await enqueue_member_sync(session, (user_id,), settings=_configured(request))
     await session.commit()
     return profile_id
 
@@ -546,7 +563,11 @@ async def updated_mentor_profile(
 
 
 async def upserted_profile(
-    payload: UserProfileWrite, user_id: OwnerDep, session: SessionDep, ladder: LadderDep
+    payload: UserProfileWrite,
+    user_id: OwnerDep,
+    session: SessionDep,
+    ladder: LadderDep,
+    request: Request,
 ) -> None:
     """The caller's profile. A save that completes an onboarded mentee's answers
     (origin lives here) pays the starter credit at once (decision 358)."""
@@ -563,6 +584,9 @@ async def upserted_profile(
         ladder=ladder,
         now=dt.datetime.now(dt.UTC),
     )
+    # A name or the chosen role is on the Emailit contact (decision 377).
+    if sent.keys() & MEMBER_FIELDS:
+        await enqueue_member_sync(session, (user_id,), settings=_configured(request))
     await session.commit()
 
 

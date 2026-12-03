@@ -4,15 +4,20 @@ seeding). The HTTP adapter itself is tested in `test_emailit_audiences.py`."""
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Mapping, Sequence
 
+from app.domain.member_sync import ObservedSubscriber
 from app.infra.clients.emailit_audiences import AudienceContact, AudienceOutcome, EmailitError
 
 
 class FakeAudiences:
     """Records each call, in order, in ``calls``. ``fail_for`` makes every call
-    for those addresses raise; ``fail_at_call`` makes only the nth call (from 1)
-    raise ``error``; ``outcome`` is what `add_to_audience` answers."""
+            for those addresses raise; ``fail_at_call`` makes only the nth call (from 1)
+            raise ``error``; ``outcome`` is what `add_to_audience` answers; ``listed`` is
+        what `subscribers` lists, by audience; ``standings`` what `standing`
+    answers, by ``(email, audience)`` (``None``, not a member, otherwise)."""
+
+    configured = True
 
     def __init__(
         self,
@@ -22,11 +27,19 @@ class FakeAudiences:
         fail_at_call: int | None = None,
         error: Exception | None = None,
         outcome: AudienceOutcome = AudienceOutcome.ADDED,
+        listed: Mapping[str, Sequence[tuple[str, ObservedSubscriber]]] | None = None,
+        standings: Mapping[tuple[str, str], AudienceOutcome] | None = None,
     ) -> None:
         self.contacts: list[AudienceContact] = []
         self.added: list[tuple[str, str]] = []
         self.tags: list[tuple[str, tuple[str, ...]]] = []
+        self.retagged: list[tuple[str, str]] = []
+        self.retag_audiences: list[str] = []
         self.deleted: list[str] = []
+        self.untagged: list[tuple[str, tuple[str, ...]]] = []
+        self.removed: list[tuple[str, str]] = []
+        self.listed = dict(listed or {})
+        self.standings = dict(standings or {})
         self.calls: list[str] = []
         self.fail_for = set(fail_for)
         self.fail_all = fail_all
@@ -52,6 +65,33 @@ class FakeAudiences:
         self._check("add_tags", email)
         self.tags.append((email, tuple(tags)))
 
+    def retag(self, email: str, tag: str, audience_id: str) -> AudienceOutcome:
+        """Answers ``outcome``; retagged only when that is ``ADDED``."""
+        self._check("retag", email)
+        if self.outcome is AudienceOutcome.ADDED:
+            self.retagged.append((email, tag))
+            self.retag_audiences.append(audience_id)
+        return self.outcome
+
     def delete_contact(self, email: str) -> None:
         self._check("delete_contact", email)
         self.deleted.append(email)
+
+    def remove_tags(self, email: str, tags: Sequence[str]) -> None:
+        self._check("remove_tags", email)
+        self.untagged.append((email, tuple(tags)))
+
+    def remove_from_audience(self, email: str, audience_id: str) -> bool:
+        self._check("remove_from_audience", email)
+        self.removed.append((email, audience_id))
+        return True
+
+    def standing(self, email: str, audience_id: str) -> AudienceOutcome | None:
+        self._check("standing", email)
+        return self.standings.get((email, audience_id))
+
+    def subscribers(self, audience_id: str) -> Iterator[tuple[str, ObservedSubscriber]]:
+        self.calls.append("subscribers")
+        if self.fail_all:
+            raise self.error
+        return iter(self.listed.get(audience_id, ()))

@@ -151,13 +151,13 @@ never changes QStash.
 1. Set the GitHub `production` variable `QSTASH_SCHEDULE_OVERRIDES` to a JSON
    object keyed by job name. Only `enabled` (boolean) and `cron` (string) are
    accepted; anything else fails the run (`_validated_overrides`,
-   `src/app/infra/jobs/manifest.py`; ADR 0028 Decision 5). To enable all nine:
+   `src/app/infra/jobs/manifest.py`; ADR 0028 Decision 5). To enable all eleven:
 
    ```json
-   {"settle-sessions":{"enabled":true},"credit-reminders":{"enabled":true},"monthly-credits":{"enabled":true},"expire-credits":{"enabled":true},"sync-institutions":{"enabled":true},"refresh-next-available":{"enabled":true},"sweep-intake-files":{"enabled":true},"purge-deleted-users":{"enabled":true},"sync-posthog-dashboards":{"enabled":true}}
+   {"settle-sessions":{"enabled":true},"credit-reminders":{"enabled":true},"monthly-credits":{"enabled":true},"expire-credits":{"enabled":true},"sync-institutions":{"enabled":true},"refresh-next-available":{"enabled":true},"sweep-intake-files":{"enabled":true},"purge-deleted-users":{"enabled":true},"sync-posthog-dashboards":{"enabled":true},"reconcile-emailit-members":{"enabled":true},"sync-emailit-members":{"enabled":true}}
    ```
 
-   **Owner to confirm:** that all nine go live at cutover. Enable `sync-posthog-dashboards` (decision 344) only once `ANALYTICS_API_HOST`, `ANALYTICS_PROJECT_ID` and `ANALYTICS_API_KEY` are set on production: without them a production run fails, by design.
+   **Owner to confirm:** that all eleven go live at cutover. **Production is already live, so the two Emailit member jobs (decision 377) need adding to production's `QSTASH_SCHEDULE_OVERRIDES` now**, then steps 2-3 below: `sync-emailit-members` (hourly) sends what is queued and `reconcile-emailit-members` (nightly) catches any change no writer queued. Both do nothing while `EMAILIT_MEMBER_SYNC_ENABLED` is off, so they are safe on before the sync is, and should be on before it is. Enable `sync-posthog-dashboards` (decision 344) only once `ANALYTICS_API_HOST`, `ANALYTICS_PROJECT_ID` and `ANALYTICS_API_KEY` are set on production: without them a production run fails, by design.
 2. Dispatch **Reconcile QStash runtime schedules** with
    `environment=production`, `apply=false`. Read the printed diff: schedule ids
    are `edufurther-production-<job>` and destinations start with

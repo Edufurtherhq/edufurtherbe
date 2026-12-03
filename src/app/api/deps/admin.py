@@ -8,7 +8,7 @@ import uuid
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import Body, Depends, Query
+from fastapi import Body, Depends, Query, Request
 from pydantic import AwareDatetime
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -23,6 +23,7 @@ from app.api.deps.core import (
     OwnerDep,
     QueueViewerDep,
     SessionDep,
+    _configured,
     claim_idempotency_key,
 )
 from app.api.schemas.admin import (
@@ -64,6 +65,7 @@ from app.infra.db.featured_store import (
     set_featured,
 )
 from app.infra.db.idempotency import Replayed, record_response
+from app.infra.db.member_sync import enqueue_member_sync
 from app.infra.db.mentor_status_store import (
     approve_application,
     decide,
@@ -234,6 +236,7 @@ async def decided_mentor(
     payload: MentorDecisionWrite,
     admin_id: MentorAdminDep,
     session: SessionDep,
+    request: Request,
     approve: Annotated[bool, Query(description="True to approve, false to decline.")] = True,
 ) -> bool:
     changed = await decide(
@@ -243,6 +246,9 @@ async def decided_mentor(
         approved=approve,
         note=payload.note(approve=approve),
     )
+    # An approval makes a mentor: the contact's role (decision 377).
+    if changed:
+        await enqueue_member_sync(session, (user_id,), settings=_configured(request))
     await session.commit()
     return changed
 
@@ -384,7 +390,9 @@ async def resumed_self(user_id: OwnerDep, session: SessionDep) -> bool:
     return resumed
 
 
-async def restored_account(user_id: UUID, _: CatalogueAdminDep, session: SessionDep) -> bool:
+async def restored_account(
+    user_id: UUID, _: CatalogueAdminDep, session: SessionDep, request: Request
+) -> bool:
     """A super admin restoring a self-deleted account inside its 30 days.
 
     **Super admin only** (`CatalogueAdminDep` is `require_admin()`, which admits
@@ -393,6 +401,9 @@ async def restored_account(user_id: UUID, _: CatalogueAdminDep, session: Session
     carry it.
     """
     restored = await restore_account(session, user_id, now=dt.datetime.now(dt.UTC))
+    # Back in their audience at Emailit (decision 377).
+    if restored:
+        await enqueue_member_sync(session, (user_id,), settings=_configured(request))
     await session.commit()
     return restored
 
@@ -450,7 +461,7 @@ async def added_note(
 
 
 async def bulk_decided(
-    payload: BulkDecisionWrite, admin_id: MentorAdminDep, session: SessionDep
+    payload: BulkDecisionWrite, admin_id: MentorAdminDep, session: SessionDep, request: Request
 ) -> tuple[list[UUID], list[UUID]]:
     """Approve each checked application, **each in its own transaction**.
 
@@ -466,6 +477,8 @@ async def bulk_decided(
             done = await approve_application(
                 session, user_id=user_id, admin_id=admin_id, note=payload.message
             )
+            if done:
+                await enqueue_member_sync(session, (user_id,), settings=_configured(request))
             await session.commit()
         except SQLAlchemyError:
             await session.rollback()

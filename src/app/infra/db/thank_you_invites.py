@@ -75,6 +75,7 @@ from app.infra.clients.emailit_audiences import (
     AudienceOutcome,
     AudiencesPort,
     OptOutRestoreFailedError,
+    TriggerUnknownError,
 )
 from app.infra.clients.notifications import escaped_variables
 from app.infra.db.analytics_scope import sendable
@@ -150,11 +151,6 @@ class SeedReport:
     #: Invites whose trigger tag failed, so the email may or may not have
     #: started: kept, and checked in Emailit by hand.
     trigger_unknown: list[UUID] = field(default_factory=list)
-
-
-class TriggerUnknownError(Exception):
-    """The trigger tag failed: whether Emailit applied it is unknown. Not an
-    `UpstreamError`, so it can never reach the compensating delete."""
 
 
 async def invite_candidates(

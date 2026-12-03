@@ -143,7 +143,7 @@ async def run(args: argparse.Namespace) -> int:
 
     engine = create_async_engine(resolve_async_dsn(settings))
     try:
-        user = await find(ProvisioningStore(engine), args)
+        user = await find(ProvisioningStore(engine, settings=settings), args)
     except ConfigurationError as exc:
         print(exc, file=sys.stderr)
         return 1

@@ -15,14 +15,15 @@ import httpx
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import Settings, get_settings
+from app.core.config import Settings, get_settings, member_sync_gaps
 from app.core.errors import ConfigurationError, ValidationError
 from app.domain.activity import activity_day
 from app.domain.availability import booking_window
 from app.domain.credits import credit_ladder
 from app.domain.institutions import CatalogueError, CatalogueRow, to_catalogue_row
+from app.domain.member_sync import MemberAudiences
 from app.infra.auth.admin import auth_admin_for
-from app.infra.clients.emailit_audiences import audiences_for
+from app.infra.clients.emailit_audiences import AudiencesPort, NullAudiences, audiences_for
 from app.infra.clients.hipolabs import FileCatalogue, HipolabsCatalogue
 from app.infra.clients.loops_contacts import loops_contacts_for
 from app.infra.clients.meetings import (
@@ -51,10 +52,11 @@ from app.infra.db.credit_reminders import (
 from app.infra.db.engine import create_database_engine, create_session_factory
 from app.infra.db.idempotency import sweep_expired_keys
 from app.infra.db.intake_file_store import sweep_counts, sweep_intake_files
+from app.infra.db.member_sync import member_audiences, reconcile_members
 from app.infra.db.mentor_status_store import remind_returning_mentors
 from app.infra.db.message_file_store import message_sweep_counts, sweep_message_files
 from app.infra.db.next_available_store import refresh_next_available
-from app.infra.db.outbox import drain, drain_analytics, drain_push
+from app.infra.db.outbox import drain, drain_analytics, drain_member_sync, drain_push
 from app.infra.db.session_type_store import finalise_scheduled_deletions
 from app.infra.db.session_writer import (
     confirm_presence,
@@ -82,6 +84,9 @@ CATALOGUE_TIMEOUT = httpx.Timeout(60.0, connect=15.0)
 #: because the service may run without `config/`;
 #: `test_runtime_schedules` fails when the two diverge.
 SETTLE_SESSIONS_BUDGET = dt.timedelta(seconds=120)
+#: What `sync-emailit-members` may spend: under its 120s QStash timeout, with
+#: room for the member in flight when it runs out.
+MEMBER_SYNC_BUDGET = dt.timedelta(seconds=90)
 
 
 def retention_counts(
@@ -101,7 +106,11 @@ def retention_counts(
 
 #: Per job, the counts that describe a run rather than count work done: a
 #: run with only these is a no-op.
-NOT_WORK: dict[str, frozenset[str]] = {"sync-posthog-dashboards": DASHBOARD_NOT_WORK}
+NOT_WORK: dict[str, frozenset[str]] = {
+    "sync-posthog-dashboards": DASHBOARD_NOT_WORK,
+    # Members read and strangers listed are not work; only who drifted is.
+    "reconcile-emailit-members": frozenset({"members", "unknown"}),
+}
 
 
 class UnknownRuntimeJobError(ValueError):
@@ -166,6 +175,8 @@ class RuntimeJobs:
             "sweep-intake-files": self._sweep_intake_files,
             "purge-deleted-users": self._purge_deleted_users,
             "sync-posthog-dashboards": self._sync_posthog_dashboards,
+            "reconcile-emailit-members": self._reconcile_emailit_members,
+            "sync-emailit-members": self._sync_emailit_members,
         }
         counts = await methods[name](dry_run=dry_run)
         described = NOT_WORK.get(name, frozenset())
@@ -203,6 +214,23 @@ class RuntimeJobs:
             notifier_for(self.settings), NullNotifier, "LOOPS_API_KEY"
         )
         return notifier
+
+    def _audiences(self) -> AudiencesPort:
+        audiences: AudiencesPort = self._live_in_production(
+            audiences_for(self.settings), NullAudiences, "EMAILIT_API_KEY"
+        )
+        return audiences
+
+    def _member_audiences(self) -> MemberAudiences | None:
+        """This environment's member audiences, or ``None`` while the sync is
+        off. On but unready is logged and skipped: the web app refuses to start
+        that way (`member_sync_gaps`), so only a script meets it."""
+        targets = member_audiences(self.settings)
+        if targets is None and self.settings.emailit_member_sync_enabled:
+            logger.warning(
+                "emailit member sync skipped: %s", "; ".join(member_sync_gaps(self.settings))
+            )
+        return targets
 
     def _calendar(self) -> CalendarPort:
         calendar: CalendarPort = self._live_in_production(
@@ -340,6 +368,8 @@ class RuntimeJobs:
                 # analytics off they wait.
                 sink = None if dry_run else live_analytics_sink(self.settings)
                 tracked = {} if sink is None else await drain_analytics(session, sink=sink, now=now)
+                if not dry_run:
+                    await session.commit()
                 if dry_run:
                     await session.rollback()
                 else:
@@ -504,6 +534,54 @@ class RuntimeJobs:
             logger.info("another PostHog dashboard sync is running; this run did nothing")
             return Plan().counts()
         return plan.counts()
+
+    async def _sync_emailit_members(self, *, dry_run: bool) -> dict[str, int]:
+        """Send the queued Emailit member syncs (decision 377). **Its own job**,
+        on its own budget, so an Emailit outage never eats settlement's. A dry
+        run sends none, and with the sync off they wait."""
+        targets = None if dry_run else self._member_audiences()
+        if targets is None:
+            return {"members_synced": 0, "members_failed": 0}
+        deadline = time.monotonic() + MEMBER_SYNC_BUDGET.total_seconds()
+        engine = create_database_engine(self.settings)
+        try:
+            async with create_session_factory(engine)() as session:
+                counts = await drain_member_sync(
+                    session,
+                    audiences=self._audiences(),
+                    targets=targets,
+                    now=dt.datetime.now(dt.UTC),
+                    deadline=deadline,
+                )
+                await session.commit()
+        finally:
+            await engine.dispose()
+        return {
+            "members_synced": counts["synced"] + counts["removed"],
+            "members_failed": counts["failed"],
+        }
+
+    async def _reconcile_emailit_members(self, *, dry_run: bool) -> dict[str, int]:
+        """Queue a sync for every member Emailit disagrees with (decision 377);
+        the hourly sweep sends them. A dry run counts and queues nothing.
+        **Skipped while the sync is off**, so the schedule can be on first."""
+        targets = self._member_audiences()
+        if targets is None:
+            logger.info("emailit member reconcile skipped: the sync is off")
+            return {"members": 0, "drifted": 0, "unknown": 0}
+        engine = create_database_engine(self.settings)
+        try:
+            async with AsyncSession(engine) as session:
+                counts = await reconcile_members(
+                    session, audiences=self._audiences(), targets=targets, settings=self.settings
+                )
+                if dry_run:
+                    await session.rollback()
+                else:
+                    await session.commit()
+                return counts
+        finally:
+            await engine.dispose()
 
     async def _credit_reminders(self, *, dry_run: bool) -> dict[str, int]:
         engine = create_database_engine(self.settings)

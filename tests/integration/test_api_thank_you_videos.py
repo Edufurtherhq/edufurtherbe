@@ -43,6 +43,7 @@ from app.domain.thank_you_videos import (
     MAX_CLIP_SECONDS,
     RECEIVED_TAG,
     UPLOADS_PER_INVITE,
+    send_by,
 )
 from app.infra.db.engine import create_session_factory
 from app.infra.db.thank_you_video_store import find_open_invite, start_upload
@@ -78,6 +79,11 @@ async def test_an_open_link_shows_both_first_names_and_the_clip_limit(
     wired: Wired, db_engine: AsyncEngine
 ) -> None:
     invite = await an_invite(db_engine)
+    async with db_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE users SET slug = 'tunde-bello' WHERE id = :m"), {"m": invite.mentor_id}
+        )
+    expires_at = (await row(db_engine, invite.id))["expires_at"]
 
     answered = await wired.client.get(page(invite.token))
 
@@ -85,11 +91,35 @@ async def test_an_open_link_shows_both_first_names_and_the_clip_limit(
     assert answered.json() == {
         "mentee_first_name": "Amaka",
         "mentor_first_name": "Tunde",
+        "mentor_slug": "tunde-bello",
         "status": "invited",
         "max_seconds": MAX_CLIP_SECONDS,
+        "send_by": send_by(expires_at).isoformat(),
     }
     assert answered.headers["Cache-Control"] == "private, no-store"
     assert invite.token not in answered.text
+
+
+async def test_a_mentor_without_a_handle_reads_as_null_and_send_by_is_the_expiry_day(
+    wired: Wired, db_engine: AsyncEngine
+) -> None:
+    invite = await an_invite(db_engine)
+    async with db_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "UPDATE thank_you_video_invites SET expires_at = '2030-02-01T00:00:00Z' "
+                "WHERE id = :i"
+            ),
+            {"i": invite.id},
+        )
+        await conn.execute(
+            text("UPDATE users SET slug = NULL WHERE id = :m"), {"m": invite.mentor_id}
+        )
+
+    found = (await wired.client.get(page(invite.token))).json()
+
+    assert found["mentor_slug"] is None
+    assert found["send_by"] == "2030-01-31"
 
 
 async def test_every_link_that_opens_nothing_is_one_byte_identical_404(

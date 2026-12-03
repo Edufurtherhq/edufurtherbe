@@ -41,9 +41,11 @@ from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import Settings
 from app.core.errors import AccountExistsError
 from app.domain.emails import normalise_email
 from app.domain.enums import AuthMethod
+from app.infra.db.member_sync import enqueue_member_sync
 from app.infra.db.models.user import User
 from app.infra.db.predicates import LIVE
 from app.infra.db.slugs import give_placeholder
@@ -54,7 +56,12 @@ logger = logging.getLogger(__name__)
 
 
 async def provision_first_sign_in(
-    session: AsyncSession, *, auth_id: UUID, email: str, auth_method: AuthMethod | None = None
+    session: AsyncSession,
+    *,
+    auth_id: UUID,
+    email: str,
+    settings: Settings,
+    auth_method: AuthMethod | None = None,
 ) -> None:
     """Create the account for a sign-in that has none, or refuse.
 
@@ -90,6 +97,8 @@ async def provision_first_sign_in(
     if user_id is not None:
         # No name yet: a placeholder handle, replaced once when one is saved.
         await give_placeholder(session, user_id)
+        # Their Emailit contact, in "not complete" (decision 377), with the account.
+        await enqueue_member_sync(session, (user_id,), settings=settings)
         await session.commit()
         # The id, never the address: an email in a log line is PII in a place
         # nobody governs.

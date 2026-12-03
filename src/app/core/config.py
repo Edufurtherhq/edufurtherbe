@@ -34,7 +34,7 @@ from urllib.parse import urlsplit
 
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
-from pydantic import Field, SecretStr, ValidationInfo, field_validator, model_validator
+from pydantic import EmailStr, Field, SecretStr, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 ENV_PREFIX = "EDUFURTHER_"
@@ -552,7 +552,7 @@ class Settings(BaseSettings):
             raise ValueError(f"{name} must not carry a query or fragment")
         return value
 
-    @field_validator("cors_origins", mode="before")
+    @field_validator("cors_origins", "thank_you_review_emails", mode="before")
     @classmethod
     def accept_json_or_a_comma_separated_list(cls, value: object) -> object:
         """Take either spelling, because both have a legitimate author.
@@ -663,6 +663,20 @@ class Settings(BaseSettings):
     #: Emailit's API root, path included. Blank falls back to the default.
     emailit_api_base: str | None = Field(
         default=EMAILIT_API, validation_alias=env_key("emailit_api_base")
+    )
+    #: Every member mirrored as an Emailit contact (decision 377). **Off by
+    #: default**, and off nothing is queued. On, the key and both audiences are
+    #: required (`member_sync_gaps`).
+    emailit_member_sync_enabled: bool = Field(
+        default=False, validation_alias=env_key("emailit_member_sync_enabled")
+    )
+    #: The audiences of members who finished onboarding and who have not.
+    #: **This environment's own**: staging and production share one workspace.
+    emailit_member_audience_complete_id: str | None = Field(
+        default=None, validation_alias=env_key("emailit_member_audience_complete_id")
+    )
+    emailit_member_audience_incomplete_id: str | None = Field(
+        default=None, validation_alias=env_key("emailit_member_audience_incomplete_id")
     )
 
     #: The platform's own Google account, which creates every session's calendar
@@ -1012,6 +1026,19 @@ class Settings(BaseSettings):
     thank_you_team_playback_id: str | None = Field(
         default=None, validation_alias=env_key("thank_you_team_playback_id")
     )
+    #: Who is emailed when a thank-you clip is ready to review (decision 372):
+    #: comma-separated addresses, each an admin account with a live grant (an
+    #: address that is not one is skipped and counted in the log). Blank sends
+    #: nothing. Not every admin: marketing reviews the clips.
+    thank_you_review_emails: Annotated[list[EmailStr], NoDecode] = Field(
+        default_factory=list, validation_alias=env_key("thank_you_review_emails")
+    )
+    #: The thank-you campaign's Emailit audience (``aud_...``, decision 372):
+    #: where the seed subscribes each mentee, and whose opt-outs an admin's
+    #: reminder honours. Unset, reminders answer `503`.
+    thank_you_audience_id: str | None = Field(
+        default=None, validation_alias=env_key("thank_you_audience_id")
+    )
 
     @field_validator(
         "mux_token_id",
@@ -1134,7 +1161,10 @@ class Settings(BaseSettings):
         "analytics_api_host",
         "analytics_project_id",
         "emailit_api_base",
+        "emailit_member_audience_complete_id",
+        "emailit_member_audience_incomplete_id",
         "thank_you_team_playback_id",
+        "thank_you_audience_id",
         mode="before",
     )
     @classmethod
@@ -1375,6 +1405,33 @@ def analytics_gaps(settings: Settings, *, erase: bool = False) -> list[str]:
     return _unset(settings, ANALYTICS_REQUIRED + (ANALYTICS_ERASE_REQUIRED if erase else ()))
 
 
+#: What mirroring members to Emailit needs once it is on (decision 377).
+MEMBER_SYNC_REQUIRED = (
+    "emailit_api_key",
+    "emailit_member_audience_complete_id",
+    "emailit_member_audience_incomplete_id",
+)
+
+
+def member_sync_gaps(settings: Settings) -> list[str]:
+    """Why the member sync, switched on, cannot run; empty when off or ready.
+
+    **Checked by the web app at startup in every environment**, as analytics
+    is: on but unconfigured would queue every member and send none. One
+    audience for both would move each member out of the audience just joined.
+    """
+    if not settings.emailit_member_sync_enabled:
+        return []
+    gaps = _unset(settings, MEMBER_SYNC_REQUIRED)
+    complete = settings.emailit_member_audience_complete_id
+    if complete and complete == settings.emailit_member_audience_incomplete_id:
+        gaps.append(
+            f"{env_key('emailit_member_audience_complete_id')} and "
+            f"{env_key('emailit_member_audience_incomplete_id')} are the same audience"
+        )
+    return gaps
+
+
 def production_gaps(settings: Settings) -> list[str]:
     """Every reason ``settings`` is unfit for production, empty when it is fit.
 
@@ -1410,6 +1467,7 @@ def production_gaps(settings: Settings) -> list[str]:
         gaps += _unset(settings, WRITING_ASSIST_REQUIRED)
     if settings.thank_you_reveal_enabled:
         gaps += _unset(settings, THANK_YOU_REVEAL_REQUIRED)
+    gaps += member_sync_gaps(settings)
     return gaps
 
 

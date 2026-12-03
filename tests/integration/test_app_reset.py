@@ -18,6 +18,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
 from tests.integration.factories import add_session, make_bookable_mentor, make_institution
 
+from app.core.config import Settings
 from app.domain import app_reset
 from app.domain.app_reset import DEFAULT_REAL_DATA_FROM, Target
 from app.domain.enums import LinkVia, ShareMethod
@@ -316,7 +317,7 @@ async def test_a_reloaded_account_relinks_to_its_existing_sign_in(db_engine: Asy
     async with db_engine.begin() as conn:
         reloaded = await add_user(conn, "ada@example.test", legacy_bubble_id="b1")
 
-    store = ProvisioningStore(db_engine)
+    store = ProvisioningStore(db_engine, settings=Settings(_env_file=None))
     [candidate] = await store.candidates()
     plan = plan_for(candidate, lambda email: sign_in if email == "ada@example.test" else None)
     assert candidate == Candidate(user_id=reloaded, email="ada@example.test", auth_id=None)

@@ -294,6 +294,7 @@ async def test_provisioning_writes_how_it_signed_in_with_the_row(db_engine: Asyn
     """In the insert itself, so a new account needs no second write."""
     from sqlalchemy.ext.asyncio import AsyncSession
 
+    from app.core.config import Settings
     from app.domain.enums import AuthMethod
     from app.infra.db.first_sign_in import provision_first_sign_in
 
@@ -304,6 +305,7 @@ async def test_provisioning_writes_how_it_signed_in_with_the_row(db_engine: Asyn
             auth_id=auth_id,
             email=f"{auth_id}@example.com",
             auth_method=AuthMethod.EMAIL_CODE,
+            settings=Settings(_env_file=None),
         )
 
     assert await auth_method_of(db_engine, auth_id) == "email_code"

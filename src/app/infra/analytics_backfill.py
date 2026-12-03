@@ -10,7 +10,7 @@ same properties, at the fact's own time. Facts are read kind by kind
   events started being queued (the production deploy of the server-events
   PR). Only facts strictly before it are sent; from then on every fact has its
   live event. It is never derived from the outbox, whose analytics rows can be
-  purged (`forget_unsent_analytics`): that would move the cutoff and send
+  purged (`forget_unsent_about`): that would move the cutoff and send
   facts twice under different ids. The same ``until`` on every run keeps a
   rerun's ids identical. **It stays the first live deploy's instant for
   ever** (decision 330): a rerun with a later ``until`` also sends the facts
