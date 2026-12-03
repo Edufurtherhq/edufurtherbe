@@ -1117,6 +1117,15 @@ class ThankYouInviteStatus(StrEnum):
     WITHDRAWN = "withdrawn"
 
 
+class UploadRefusal(StrEnum):
+    """Why a mentee's last thank-you upload was refused (decision 372), for the
+    invite page to say so: ``too_long`` past the clip limit and its slack;
+    ``failed`` the host could not process it. Either clip is deleted at the host."""
+
+    TOO_LONG = "too_long"
+    FAILED = "failed"
+
+
 class VideoProvider(StrEnum):
     """Which host a thank-you clip's ``video_*`` ids belong to (decision 372), so
     a later move to another host needs no rename and old and new clips can sit

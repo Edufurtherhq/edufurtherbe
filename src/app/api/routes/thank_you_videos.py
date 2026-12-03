@@ -41,8 +41,8 @@ _NOT_FOUND = {
     description=(
         "For the invite page, before sign-in: no bearer token, the link's token "
         "is the credential. Returns both first names, the mentor's profile handle, "
-        "the invite's status, the longest clip to record and the last day to send "
-        "it.\n\n"
+        "the invite's status, the longest clip to record, the last day to send "
+        "it, and why the last upload was refused (`upload_refusal`), if it was.\n\n"
         "`Cache-Control: private, no-store`: the answer changes once a clip is in."
     ),
     responses={status.HTTP_404_NOT_FOUND: _NOT_FOUND},
@@ -56,6 +56,7 @@ async def read_invite(invite: OpenInviteDep, response: Response) -> ThankYouInvi
         status=invite.status,
         max_seconds=MAX_CLIP_SECONDS,
         send_by=send_by(invite.expires_at),
+        upload_refusal=invite.upload_refusal,
     )
 
 
@@ -71,7 +72,8 @@ async def read_invite(invite: OpenInviteDep, response: Response) -> ThankYouInvi
         f"At most {UPLOADS_PER_INVITE} per invite in {UPLOAD_WINDOW_SECONDS / 60:g} minutes, "
         "then `429` with "
         "`Retry-After`. The clip is received once the host has processed it; poll "
-        "the read until `status` is `uploaded`."
+        "the read until `status` is `uploaded`, or `upload_refusal` is set (the "
+        "clip was refused and deleted: record again)."
     ),
     responses={
         status.HTTP_404_NOT_FOUND: _NOT_FOUND,

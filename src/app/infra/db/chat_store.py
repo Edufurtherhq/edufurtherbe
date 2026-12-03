@@ -45,6 +45,7 @@ from app.domain.chats import (
     SESSION_WINDOW,
     SESSION_WINDOW_STATUSES,
     ChatRole,
+    UnreadTotals,
 )
 from app.infra.db.models.mentoring import MentorProfile
 from app.infra.db.models.messaging import (
@@ -75,7 +76,7 @@ __all__ = [
     "thread_page",
     "unread",
     "unread_count",
-    "unread_total",
+    "unread_totals",
 ]
 
 _MINE = aliased(ConversationParticipant, name="mine")
@@ -333,17 +334,24 @@ async def people(
     return [dict(row) for row in (await session.execute(statement)).mappings()]
 
 
-async def unread_total(session: AsyncSession, me: UUID) -> int:
-    """The badge: unread across every chat ``me`` may read. The same
-    connections and the same count as the inbox's rows, so it is their sum."""
+async def unread_totals(session: AsyncSession, me: UUID) -> UnreadTotals:
+    """**The one statement of the badge**: unread messages, and the chats
+    holding any, across every chat ``me`` may read. The same connections and
+    the same count as the inbox's rows; the inbox and the badge both read it."""
     link = connections(me)
-    statement = (
-        select(func.coalesce(func.sum(unread_count(me, Conversation.id, _MINE.last_read_at)), 0))
+    per_chat = (
+        select(unread_count(me, Conversation.id, _MINE.last_read_at).label("unread"))
         .select_from(link)
         .join(Conversation, pair(me, link.c.other_id))
         .outerjoin(_MINE, and_(_MINE.conversation_id == Conversation.id, _MINE.user_id == me))
+        .subquery("per_chat")
     )
-    return int((await session.execute(statement)).scalar_one())
+    statement = select(
+        func.coalesce(func.sum(per_chat.c.unread), 0),
+        func.count().filter(per_chat.c.unread > 0),
+    )
+    total, chats = (await session.execute(statement)).one()
+    return UnreadTotals(total=int(total), chats=int(chats))
 
 
 async def _position(

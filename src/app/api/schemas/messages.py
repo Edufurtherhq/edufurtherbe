@@ -192,13 +192,30 @@ class ChatRead(BaseModel):
 class ChatPage(Page[ChatRead]):
     """Your inbox. Not paged: every chat is here and `next_cursor` is `null`."""
 
-    total_unread: int = Field(description="The sum of `unread` over `data`: the nav badge.")
+    total_unread: int = Field(
+        description="Unread messages in every chat you can read: the sum of `unread` over `data`."
+    )
+    unread_chats: int = Field(
+        description=(
+            "Chats you can read with at least one unread message (those in `data` "
+            "with `unread` above 0): the nav badge, which counts chats, not "
+            "messages. 0 when nothing is unread."
+        )
+    )
 
 
 class UnreadRead(BaseModel):
-    """Your unread messages across every chat."""
+    """Your unread messages across every chat, and how many chats hold them."""
 
-    total: int = Field(description="Equal to `total_unread` on `GET /me/messages`.")
+    total: int = Field(
+        description="Unread messages in every chat: equal to `total_unread` on `GET /me/messages`."
+    )
+    chats: int = Field(
+        description=(
+            "Chats with at least one unread message, the nav badge: equal to "
+            "`unread_chats` on `GET /me/messages`. 0 when nothing is unread."
+        )
+    )
 
 
 class MessageRead(BaseModel):

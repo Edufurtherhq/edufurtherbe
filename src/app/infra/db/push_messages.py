@@ -14,7 +14,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.infra.db.chat_store import other_party, unread, unread_total
+from app.infra.db.chat_store import other_party, unread, unread_totals
 from app.infra.db.message_emails import messages_to
 from app.infra.db.models.messaging import Conversation, ConversationParticipant, Message
 from app.infra.db.models.user import User
@@ -73,5 +73,5 @@ async def message_push_facts(session: AsyncSession, message_id: UUID) -> Message
         sender_id=sender,
         first_name=names.first_name,
         last_name=names.last_name,
-        unread=await unread_total(session, recipient),
+        unread=(await unread_totals(session, recipient)).total,
     )

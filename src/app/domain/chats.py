@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import datetime as dt
 from enum import StrEnum
+from typing import NamedTuple
 from uuid import UUID
 
 from app.domain.enums import SessionStatus
@@ -28,6 +29,7 @@ __all__ = [
     "ChatLock",
     "ChatRole",
     "LastKind",
+    "UnreadTotals",
     "chat_lock",
     "file_storage_key",
     "preview",
@@ -89,6 +91,13 @@ class LastKind(StrEnum):
 
     TEXT = "text"
     FILE = "file"
+
+
+class UnreadTotals(NamedTuple):
+    """Unread across a person's chats: ``total`` messages, in ``chats`` chats."""
+
+    total: int
+    chats: int
 
 
 def chat_lock(*, closed: bool, paused: bool) -> ChatLock | None:

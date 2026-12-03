@@ -25,7 +25,7 @@ from tests.integration.message_helpers import (
 )
 
 from app.domain.chats import ELLIPSIS, PREVIEW_LENGTH
-from app.infra.db.chat_store import thread_page, unread_total
+from app.infra.db.chat_store import thread_page, unread_totals
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
@@ -168,18 +168,24 @@ async def test_unread_counts_their_messages_and_the_badge_is_the_sum(
     me = await person(db_engine, "unread-me")
     first = await person(db_engine, "unread-1", mentor="listed")
     second = await person(db_engine, "unread-2", mentor="listed")
+    read = await person(db_engine, "unread-3", mentor="listed")
     await book(db_engine, first, me, starts_in=2 * DAY)
     await book(db_engine, second, me, starts_in=3 * DAY)
+    await book(db_engine, read, me, starts_in=4 * DAY)
     await say(api_client, first, me, "a", "b")
     await say(api_client, second, me, "c")
+    (seen,) = await say(api_client, read, me, "read already")
+    assert (await mark(api_client, me, read, seen)).status_code == 204
     await say(api_client, me, first, "mine does not count")
 
     inbox = (await api_client.get(ROOT, headers=me.headers)).json()
     badge = (await api_client.get(f"{ROOT}/unread", headers=me.headers)).json()
 
-    assert sorted(row["unread"] for row in inbox["data"]) == [1, 2]
+    assert sorted(row["unread"] for row in inbox["data"]) == [0, 1, 2]
     assert inbox["total_unread"] == 3
-    assert badge == {"total": 3}
+    # Chats with anything unread: the nav badge counts chats, not messages.
+    assert inbox["unread_chats"] == 2
+    assert badge == {"total": 3, "chats": 2}
 
 
 async def test_reading_moves_forward_only(
@@ -247,13 +253,21 @@ async def test_a_chat_without_a_connection_is_stored_and_counted_nowhere(
             {"c": chat, "m": mentor.id},
         )
 
-    assert (await api_client.get(f"{ROOT}/unread", headers=mentee.headers)).json() == {"total": 0}
-    assert (await api_client.get(ROOT, headers=mentee.headers)).json()["data"] == []
+    assert (await api_client.get(f"{ROOT}/unread", headers=mentee.headers)).json() == {
+        "total": 0,
+        "chats": 0,
+    }
+    hidden = (await api_client.get(ROOT, headers=mentee.headers)).json()
+    assert hidden["data"] == []
+    assert hidden["unread_chats"] == 0
     assert (await thread(api_client, mentee, mentor)).status_code == 404
 
     # Booking later shows the history they already had.
     await book(db_engine, mentor, mentee, starts_in=9 * DAY)
-    assert (await api_client.get(f"{ROOT}/unread", headers=mentee.headers)).json() == {"total": 1}
+    assert (await api_client.get(f"{ROOT}/unread", headers=mentee.headers)).json() == {
+        "total": 1,
+        "chats": 1,
+    }
 
 
 # --------------------------------------------------------------------------
@@ -441,7 +455,7 @@ async def test_a_page_and_the_badge_read_an_index(db_engine: AsyncEngine) -> Non
     try:
         async with async_sessionmaker(db_engine)() as session:
             await thread_page(session, chat, before=None, after=None, limit=50)
-            await unread_total(session, UUID(str(mentee.id)))
+            await unread_totals(session, UUID(str(mentee.id)))
     finally:
         event.remove(db_engine.sync_engine, "before_cursor_execute", capture)
 

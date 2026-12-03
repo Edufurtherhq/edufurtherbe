@@ -18,7 +18,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StrictBool
 
 from app.api.schemas.common import Normalised
 from app.domain.consent import CONSENT_VERSION_MAX_LENGTH
-from app.domain.enums import ThankYouInviteStatus
+from app.domain.enums import ThankYouInviteStatus, UploadRefusal
 from app.domain.thank_you_reminders import MAX_REMIND_BATCH, RemindSkip
 from app.domain.thank_you_videos import REVIEW_REASON_MAX_LENGTH
 
@@ -54,6 +54,16 @@ class ThankYouInviteRead(BaseModel):
     max_seconds: int = Field(description="The longest clip to record, in seconds.")
     send_by: date = Field(
         description="The last day the link takes a clip (UTC); it opens nothing after."
+    )
+    upload_refusal: UploadRefusal | None = Field(
+        default=None,
+        description=(
+            "Why the last upload was refused, while `status` is `invited`: `too_long` "
+            "(past `max_seconds`; ask for a shorter clip) or `failed` (the video host "
+            "could not process it; ask to try again). The clip was deleted and a new "
+            "upload is welcome. Null when nothing was refused, and once a new upload "
+            "starts."
+        ),
     )
 
 

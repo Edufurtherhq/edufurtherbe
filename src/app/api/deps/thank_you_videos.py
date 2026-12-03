@@ -8,7 +8,10 @@ account closed. The token is never logged; only invite and upload ids are.
 **The webhook's signature is the whole authorization**, checked against the
 raw body before anything is read, as Daily's is. Each upload labels its asset
 with its invite (`invite_passthrough`), so a clip is matched to its invite by
-primary key and every clip no invite wants is deleted at the host. A ready
+primary key and every clip no invite wants is deleted at the host. The
+current upload's clip is refused, deleted and named on the invite for its page
+(`clip_refusal`) when the host failed it (``errored``) or it runs too long; the
+invite stays open for another upload. A ready
 clip is committed before the mentee is tagged at the marketing provider, and a
 failed tag or deletion answers `502` so the host redelivers: the redelivery
 changes nothing and only retries what failed. The reviewers'
@@ -38,19 +41,19 @@ from app.core.errors import (
     VideoAlreadyReceivedError,
     VideoUploadUnavailableError,
 )
-from app.domain.enums import VideoProvider
+from app.domain.enums import UploadRefusal, VideoProvider
 from app.domain.notifications import Notification
 from app.domain.rate_limits import KeyedSlidingWindows
 from app.domain.thank_you_videos import (
     RECEIVED_TAG,
     ClipAction,
     accepts_upload,
+    clip_refusal,
     invite_passthrough,
     is_invite_passthrough,
     on_clip,
     passthrough_invite,
     token_digest,
-    too_long,
     upload_origin,
 )
 from app.infra.clients.emailit_audiences import AudiencesPort, audiences_for
@@ -67,10 +70,10 @@ from app.infra.db.outbox import THANK_YOU_INVITE, enqueue
 from app.infra.db.thank_you_video_store import (
     OpenInvite,
     find_open_invite,
-    forget_asset,
     lock_clip_state,
     note_asset,
     record_clip,
+    refuse_clip,
     start_upload,
 )
 
@@ -235,14 +238,19 @@ async def _on_invite_asset(
     unwanted = [asset_id] if action is ClipAction.DELETE else []
     ready = event.kind is VideoEventKind.READY
     kept = action is not ClipAction.DELETE
+    refusal: UploadRefusal | None = None
     if state is not None and action is ClipAction.RECORD:
+        refusal = clip_refusal(
+            errored=event.kind is VideoEventKind.ERRORED, duration_seconds=event.duration_seconds
+        )
         if state.video_asset_id not in (None, asset_id):
             unwanted.append(state.video_asset_id)
-        if not ready:
+        if event.kind is VideoEventKind.ASSET_CREATED:
             await note_asset(session, state.invite_id, asset_id)
-        elif too_long(event.duration_seconds):
-            # Longer than asked for: refused, and the mentee may record again.
-            await forget_asset(session, state.invite_id, asset_id)
+        elif refusal is not None:
+            # Failed or longer than asked for: deleted, the page told why, and
+            # the mentee may record again.
+            await refuse_clip(session, state.invite_id, refusal)
             unwanted.append(asset_id)
             kept = False
         else:
@@ -266,6 +274,7 @@ async def _on_invite_asset(
             "kind": event.kind,
             "action": action,
             "kept": kept,
+            "refusal": refusal,
             "video_asset_id": asset_id,
         },
     )
@@ -291,8 +300,8 @@ async def video_host_callback(request: Request, session: SessionDep) -> bool:
         raise AuthenticationError(str(exc)) from exc
     if isinstance(event, IgnoredVideoEvent):
         return False
-    acted = event.kind in (VideoEventKind.READY, VideoEventKind.ASSET_CREATED)
-    if not acted or event.video_asset_id is None or not is_invite_passthrough(event.passthrough):
+    # Every kind is acted on: created notes, ready records, errored refuses.
+    if event.video_asset_id is None or not is_invite_passthrough(event.passthrough):
         logger.info(
             "video host event not acted on",
             extra={"kind": event.kind, "video_asset_id": event.video_asset_id},
