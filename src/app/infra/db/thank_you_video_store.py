@@ -93,7 +93,7 @@ class OpenInvite:
 
 @dataclass(frozen=True, slots=True)
 class ClipState:
-    """What an asset's invite holds, the address to tag (``None``: no live
+    """What an asset's invite holds, the mentee to tag (``None``: no live
     mentee), and whether both people are live (`_both_live`), which a
     reviewer-facing step needs."""
 
@@ -101,7 +101,7 @@ class ClipState:
     status: ThankYouInviteStatus
     video_upload_id: str | None
     video_asset_id: str | None
-    mentee_email: str | None
+    mentee_id: UUID | None
     both_live: bool
 
 
@@ -193,7 +193,7 @@ async def lock_clip_state(session: AsyncSession, invite_id: UUID) -> ClipState |
                 invite.status,
                 invite.video_upload_id,
                 invite.video_asset_id,
-                _MENTEE.email,
+                invite.mentee_id,
                 live(_MENTEE),
                 _both_live(),
             )
@@ -204,13 +204,13 @@ async def lock_clip_state(session: AsyncSession, invite_id: UUID) -> ClipState |
     ).one_or_none()
     if row is None:
         return None
-    status, upload_id, asset_id, email, mentee_live, both_live = row
+    status, upload_id, asset_id, mentee_id, mentee_live, both_live = row
     return ClipState(
         invite_id=invite_id,
         status=status,
         video_upload_id=upload_id,
         video_asset_id=asset_id,
-        mentee_email=email if mentee_live else None,
+        mentee_id=mentee_id if mentee_live else None,
         both_live=both_live,
     )
 

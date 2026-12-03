@@ -391,6 +391,9 @@ class Channel(StrEnum):
     #: A member's Emailit contact to bring up to date (decision 377), not a
     #: message: an `outbox_events.destination` only, sent by `drain_member_sync`.
     EMAILIT_MEMBER = "emailit_member"
+    #: A tag to add to a person's Emailit contact (decision 372), not a
+    #: message: an `outbox_events.destination` only, sent by `drain_emailit_tags`.
+    EMAILIT_TAG = "emailit_tag"
 
 
 def unique(ids: Iterable[UUID]) -> tuple[UUID, ...]:

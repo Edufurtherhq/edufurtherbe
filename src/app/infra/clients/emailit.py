@@ -25,7 +25,13 @@ TIMEOUT = httpx.Timeout(15.0)
 
 class EmailitError(UpstreamError):
     """Emailit refused, or was unreachable. Names the status or the error's type
-    only: never the address, the body or the key."""
+    only: never the address, the body or the key. ``status`` is Emailit's answer
+    when it refused (``None``: unreachable or unreadable), so a caller can tell
+    a contact it does not hold (`404`) from a refusal worth retrying."""
+
+    def __init__(self, message: str, *, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
 
 
 class EmailitApi:
@@ -75,7 +81,10 @@ class EmailitApi:
         except httpx.HTTPError as exc:
             raise EmailitError(f"emailit {method} failed: {type(exc).__name__}") from None
         if response.status_code >= httpx.codes.BAD_REQUEST and response.status_code not in allow:
-            raise EmailitError(f"emailit {method} failed with {response.status_code}")
+            raise EmailitError(
+                f"emailit {method} failed with {response.status_code}",
+                status=response.status_code,
+            )
         return response
 
     @staticmethod

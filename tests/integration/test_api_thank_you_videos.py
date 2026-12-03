@@ -24,6 +24,7 @@ import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
+from tests.integration.test_outbox_emailit_tags import tag_rows
 from tests.integration.thank_you_fakes import (  # noqa: F401 - wired_fixture is a fixture
     APP,
     Invite,
@@ -45,7 +46,9 @@ from app.domain.thank_you_videos import (
     UPLOADS_PER_INVITE,
     send_by,
 )
+from app.infra.clients.emailit import EmailitError
 from app.infra.db.engine import create_session_factory
+from app.infra.db.outbox import NO_CONTACT
 from app.infra.db.thank_you_video_store import find_open_invite, start_upload
 from conftest import build_api_app, client_for
 
@@ -391,6 +394,8 @@ async def test_a_ready_clip_marks_the_invite_uploaded_and_tags_the_mentee(
     assert (stored["video_asset_id"], stored["video_playback_id"]) == ("asset-9", "playback-1")
     assert stored["duration_seconds"] == 42
     assert wired.audiences.tags == [(invite.mentee_email, (RECEIVED_TAG,))]
+    (tag,) = await tag_rows(db_engine)
+    assert (tag["entity_id"], tag["status"]) == (invite.id, "sent")
     assert wired.mux.deleted == []
 
 
@@ -406,28 +411,60 @@ async def test_a_redelivered_ready_clip_changes_nothing(
 
     assert again.status_code == 200, again.text
     assert await row(db_engine, invite.id) == before
+    assert len(await tag_rows(db_engine)) == 1
+    assert len(wired.audiences.tags) == 1
     assert wired.mux.deleted == []
 
 
-async def test_a_failed_tag_is_a_5xx_and_the_redelivery_retries_only_the_tag(
+async def test_a_failed_tag_still_records_the_clip_and_leaves_one_tag_queued(
     wired: Wired, db_engine: AsyncEngine
 ) -> None:
+    """Emailit down is the outbox's to retry, never Mux's: Mux stops after
+    24 hours and the tag would be lost with nothing recording it was owed."""
     invite = await uploaded(wired, db_engine)
     body = ready(invite, "upload-1", "asset-9")
     wired.audiences.fail_all = True
 
-    failed = await send(wired, body)
+    answered = await send(wired, body)
+    again = await send(wired, body)
 
-    assert failed.status_code == 502, failed.text
-    recorded = await row(db_engine, invite.id)
-    assert recorded["status"] == "uploaded"
-    wired.audiences.fail_all = False
+    assert (answered.status_code, again.status_code) == (200, 200), answered.text
+    assert answered.json() == {"recorded": True}
+    assert (await row(db_engine, invite.id))["status"] == "uploaded"
+    (tag,) = await tag_rows(db_engine)
+    assert tag["payload"] == {"recipient_id": str(invite.mentee_id), "tag": RECEIVED_TAG}
+    assert (tag["status"], tag["attempts"]) == ("pending", 1)
 
-    retried = await send(wired, body)
 
-    assert retried.status_code == 200, retried.text
-    assert await row(db_engine, invite.id) == recorded
-    assert wired.audiences.tags == [(invite.mentee_email, (RECEIVED_TAG,))]
+async def test_a_clip_of_a_closed_mentee_account_queues_no_tag(
+    wired: Wired, db_engine: AsyncEngine
+) -> None:
+    invite = await uploaded(wired, db_engine)
+    async with db_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE users SET deleted_at = now() WHERE id = :u"), {"u": invite.mentee_id}
+        )
+
+    answered = await send(wired, ready(invite, "upload-1", "asset-9"))
+
+    assert answered.status_code == 200, answered.text
+    assert (await row(db_engine, invite.id))["status"] == "uploaded"
+    assert await tag_rows(db_engine) == []
+
+
+async def test_a_mentee_emailit_does_not_hold_is_skipped_and_the_clip_kept(
+    wired: Wired, db_engine: AsyncEngine
+) -> None:
+    invite = await uploaded(wired, db_engine)
+    wired.audiences.fail_all = True
+    wired.audiences.error = EmailitError("emailit POST failed with 404", status=404)
+
+    answered = await send(wired, ready(invite, "upload-1", "asset-9"))
+
+    assert answered.status_code == 200, answered.text
+    assert (await row(db_engine, invite.id))["status"] == "uploaded"
+    (tag,) = await tag_rows(db_engine)
+    assert (tag["status"], tag["error_detail"]) == ("skipped", NO_CONTACT)
 
 
 async def test_a_superseded_upload_s_clip_is_deleted_and_the_retake_is_kept(
@@ -790,6 +827,6 @@ async def test_no_log_line_holds_the_token_or_the_address(
         str(record.__dict__) for record in caplog.records if record.name.startswith("app.")
     )
     assert "thank-you upload started" in logged
-    assert "thank-you video tag failed" in logged
+    assert "emailit tag not added" in logged
     for secret in (invite.token, invite.mentee_email, SECRET, "https://up.example/"):
         assert secret not in logged

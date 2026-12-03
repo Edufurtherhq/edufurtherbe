@@ -23,6 +23,7 @@ import logging
 import time
 from collections.abc import Mapping, Sequence
 from contextvars import ContextVar, Token
+from http import HTTPStatus
 from typing import Any
 from uuid import UUID
 
@@ -41,7 +42,11 @@ from app.domain.names import addressed_by, joined_name
 from app.domain.notifications import Channel, Notification
 from app.domain.ports import AnalyticsSink
 from app.domain.push import SESSION_PUSHES, session_push, session_push_spec
-from app.infra.clients.emailit_audiences import AudiencesPort, OptOutRestoreFailedError
+from app.infra.clients.emailit_audiences import (
+    AudiencesPort,
+    EmailitError,
+    OptOutRestoreFailedError,
+)
 from app.infra.clients.web_push import PushOutcome, PushTarget, WebPushPort, fan_out
 from app.infra.db.analytics_persons import with_person_properties
 from app.infra.db.analytics_scope import sendable
@@ -66,17 +71,20 @@ from app.infra.db.session_store import is_a_party
 
 __all__ = [
     "MAX_ATTEMPTS",
+    "NO_CONTACT",
     "THANK_YOU_INVITE",
     "collect_queued",
     "deliver",
     "drain",
     "drain_analytics",
+    "drain_emailit_tags",
     "drain_member_sync",
     "drain_push",
     "enqueue",
     "enqueue_analytics",
     "enqueue_analytics_each",
     "enqueue_session_analytics",
+    "enqueue_tag",
     "forget_unsent_about",
     "stop_collecting",
 ]
@@ -107,6 +115,12 @@ MESSAGE_CHANNELS = (Channel.EMAIL, Channel.WHATSAPP)
 PUSH_CHANNELS = (Channel.PUSH,)
 ANALYTICS_CHANNELS = (Channel.ANALYTICS,)
 MEMBER_CHANNELS = (Channel.EMAILIT_MEMBER,)
+TAG_CHANNELS = (Channel.EMAILIT_TAG,)
+
+#: The `outbox_events.event_type` of a contact tag (`enqueue_tag`).
+EMAILIT_TAG_EVENT = "emailit_tag"
+#: The `error_detail` of a tag Emailit has no contact for: final, not retried.
+NO_CONTACT = "no contact"
 
 #: Members synced per hourly `sync-emailit-members` run: each is about six
 #: Emailit calls, and the run's deadline stops it sooner if they are slow. 24
@@ -169,6 +183,36 @@ async def enqueue(
     ]
     if channel is Channel.EMAIL and notification in SESSION_PUSHES:
         rows += await _push_rows(session, notification, entity_id, rows, recipient_ids)
+    await _insert(session, rows)
+
+
+async def enqueue_tag(
+    session: AsyncSession,
+    *,
+    entity_type: str,
+    entity_id: UUID,
+    recipient_id: UUID,
+    tag: str,
+) -> None:
+    """Record that this person's Emailit contact is owed ``tag`` (decision
+    372). Does not commit: queued in the transaction of the fact that earns
+    it, so it is owed once. The recipient is an id, as in `enqueue`."""
+    await _insert(
+        session,
+        [
+            {
+                "event_type": EMAILIT_TAG_EVENT,
+                "entity_type": entity_type,
+                "entity_id": entity_id,
+                "destination": Channel.EMAILIT_TAG,
+                "payload": {"recipient_id": str(recipient_id), "tag": tag},
+            }
+        ],
+    )
+
+
+async def _insert(session: AsyncSession, rows: list[dict[str, Any]]) -> None:
+    """Write ``rows``, and hand their ids to the request collecting them."""
     statement = insert(OutboxEvent).values(rows)
     # **A reminder queued twice is an identical email a mentor did not need**,
     # and QStash retries by design — so a second enqueue for the same session
@@ -553,6 +597,45 @@ async def drain_member_sync(
         # straight back: what is left waits for the next sweep.
         if len(rows) < BATCH or counts["failed"]:
             break
+    return counts
+
+
+async def drain_emailit_tags(
+    session: AsyncSession,
+    *,
+    audiences: AudiencesPort,
+    now: dt.datetime,
+    ids: Sequence[UUID] | None = None,
+) -> dict[str, int]:
+    """Add the queued contact tags (decision 372). Counts by outcome. Does not
+    commit. Narrowed to ``ids`` like `drain`; only `TAG_CHANNELS` rows.
+
+    **A refusal is retried** by the next sweep under `MAX_ATTEMPTS`, as a
+    message is. **No contact at Emailit is final** (`NO_CONTACT`, `skipped`):
+    no retry can create the contact, and a tag only matters to an automation
+    the contact is in. A recipient no longer live is skipped like a message's.
+    Logs carry the row's entity id, never the address.
+    """
+    counts = {"sent": 0, "skipped": 0, "failed": 0}
+    for row in await _pending(session, TAG_CHANNELS, entity_id=None, kind=None, ids=ids):
+        recipient = UUID(str(row["payload"]["recipient_id"]))
+        address = await _address_for(session, recipient, Channel.EMAIL)
+        status, why = ("skipped", "no address") if address is None else ("sent", None)
+        if address is not None:
+            try:
+                await asyncio.to_thread(audiences.add_tags, address, [row["payload"]["tag"]])
+            except UpstreamError as exc:
+                missing = isinstance(exc, EmailitError) and exc.status == HTTPStatus.NOT_FOUND
+                status, why = ("skipped", NO_CONTACT) if missing else ("failed", str(exc)[:500])
+        if status != "sent":
+            logger.warning(
+                "emailit tag not added",
+                extra={"entity_id": str(row["entity_id"]), "outcome": status, "reason": why},
+            )
+        await _finish(
+            session, row["id"], status, row["attempts"], why, sent_at=now if why is None else None
+        )
+        counts[status] += 1
     return counts
 
 
@@ -965,10 +1048,12 @@ async def deliver(
     web_push: WebPushPort | None,
     settings: Settings,
     ids: Sequence[UUID],
+    audiences: AudiencesPort | None = None,
 ) -> None:
     """Send these rows now, in a session of their own, after the request that
     queued them has committed and responded: the emails through `notifier`,
-    the pushes through `web_push`, each only when there is one.
+    the pushes through `web_push`, the contact tags through `audiences`, each
+    only when there is one.
 
     **Only these rows**: anything else pending is the sweep's. A row whose
     request rolled back never existed, so there is nothing to send. A failure is
@@ -983,6 +1068,8 @@ async def deliver(
                 await drain(session, notifier=notifier, now=now, settings=settings, ids=ids)
             if web_push is not None:
                 await drain_push(session, web_push=web_push, now=now, ids=ids)
+            if audiences is not None:
+                await drain_emailit_tags(session, audiences=audiences, now=now, ids=ids)
             await session.commit()
     except Exception:
         logger.exception("could not send %d queued message(s) now; the sweep will retry", len(ids))

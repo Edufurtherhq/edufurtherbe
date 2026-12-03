@@ -56,7 +56,13 @@ from app.infra.db.member_sync import member_audiences, reconcile_members
 from app.infra.db.mentor_status_store import remind_returning_mentors
 from app.infra.db.message_file_store import message_sweep_counts, sweep_message_files
 from app.infra.db.next_available_store import refresh_next_available
-from app.infra.db.outbox import drain, drain_analytics, drain_member_sync, drain_push
+from app.infra.db.outbox import (
+    drain,
+    drain_analytics,
+    drain_emailit_tags,
+    drain_member_sync,
+    drain_push,
+)
 from app.infra.db.session_type_store import finalise_scheduled_deletions
 from app.infra.db.session_writer import (
     confirm_presence,
@@ -360,6 +366,14 @@ class RuntimeJobs:
                     if web_push is None
                     else await drain_push(session, web_push=web_push, now=now)
                 )
+                # Contact tags a request did not add (decision 372); a dry run
+                # adds none, and with Emailit off they wait.
+                audiences = None if dry_run else audiences_for(self.settings)
+                tagged = (
+                    await drain_emailit_tags(session, audiences=audiences, now=now)
+                    if audiences is not None and audiences.configured
+                    else {}
+                )
                 # Email and push marks are committed before analytics, so a
                 # failure there cannot roll them back and resend them.
                 if not dry_run:
@@ -397,6 +411,8 @@ class RuntimeJobs:
                     # Pushes taken, and refused by every browser (decision 312).
                     "pushes_sent": pushed.get("sent", 0),
                     "pushes_failed": pushed.get("failed", 0),
+                    "tags_sent": tagged.get("sent", 0),
+                    "tags_failed": tagged.get("failed", 0),
                     "analytics_sent": tracked.get("sent", 0),
                     "analytics_failed": tracked.get("failed", 0),
                     "released_calendar_events": released,

@@ -404,6 +404,20 @@ def test_tags_are_added_to_the_contact_by_email() -> None:
     assert body(request) == {"tags": ["ty-mentor-goodness", "video-received"]}
 
 
+@pytest.mark.parametrize("status", [404, 500])
+def test_a_refused_tag_names_emailit_s_status_for_the_outbox(status: int) -> None:
+    """The outbox reads `404` as no contact, final, and anything else as worth
+    a retry (decision 372)."""
+    client = emailit(
+        {("POST", f"/v2/contacts/{ENCODED}/tags"): httpx.Response(status, json={})}, []
+    )
+
+    with pytest.raises(EmailitError) as raised:
+        client.add_tags(EMAIL, ["video-received"])
+
+    assert raised.value.status == status
+
+
 TAGS = f"/v2/contacts/{ENCODED}/tags"
 CONTACT = f"/v2/contacts/{ENCODED}"
 MEMBER = f"/v2/audiences/{AUDIENCE}/subscribers/{ENCODED}"

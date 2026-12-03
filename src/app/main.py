@@ -495,7 +495,10 @@ class SendWhatWasQueued:
         notifier = getattr(state, "notifier", None) or live_notifier(settings)
         # The same for pushes (decision 312): none while push is off.
         web_push = sender_for(state, settings)
-        if notifier is None and web_push is None:
+        # And contact tags (decision 372): none without an Emailit key.
+        audiences = getattr(state, "audiences", None)
+        tagger = audiences if audiences is not None and audiences.configured else None
+        if notifier is None and web_push is None and tagger is None:
             return
         # The app has returned, so the response is already with the client.
         await deliver(
@@ -504,6 +507,7 @@ class SendWhatWasQueued:
             web_push=web_push,
             settings=settings,
             ids=list(rows),
+            audiences=tagger,
         )
 
 
