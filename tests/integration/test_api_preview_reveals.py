@@ -333,6 +333,7 @@ async def test_a_preview_hides_message_contents_until_revealed(
     assert inbox["data"][0]["last"]["kind"] == "file"
     assert without(inbox["data"][0], "last") == without(own_inbox["data"][0], "last")
     assert inbox["total_unread"] == own_inbox["total_unread"]
+    assert inbox["unread_chats"] == own_inbox["unread_chats"] == 1
 
     assert (await reveal(client, admin, preview)).status_code == 200
     shown_thread = (await thread(client, as_previewed, mentor)).json()
@@ -432,4 +433,4 @@ async def test_reading_chats_in_a_preview_marks_nothing_read(
 
     assert_read_only(marked)
     assert await read_state() == before
-    assert unread_before["total"] == 1
+    assert unread_before == {"total": 1, "chats": 1}

@@ -56,7 +56,8 @@ NOT_CONNECTED_READ: dict[int | str, dict[str, str]] = {
         f"{PREVIEW_LENGTH} characters at a word), your unread count and your next "
         "confirmed session with them.\n\n"
         "**Not paged**: every chat is in `data` and `next_cursor` is `null`. "
-        "`total_unread` is the sum of `unread`. Reading this marks nothing read."
+        "`total_unread` is the sum of `unread`; `unread_chats` counts the chats whose "
+        "`unread` is above 0 (the nav badge). Reading this marks nothing read."
     ),
     responses=UNAUTHORISED,
 )
@@ -68,16 +69,17 @@ async def list_chats(chats: OwnChatsDep, response: Response) -> ChatPage:
 @router.get(
     "/unread",
     response_model=UnreadRead,
-    summary="Your unread count, for the badge",
+    summary="Your unread counts, for the badge",
     description=(
-        "Unread messages across every chat you can read: the same count as the "
-        "inbox's `total_unread`. Cheap enough to poll every 30 seconds."
+        "Unread messages across every chat you can read (`total`, the inbox's "
+        "`total_unread`) and the chats holding any (`chats`, the inbox's "
+        "`unread_chats`: the nav badge). Cheap enough to poll every 30 seconds."
     ),
     responses=UNAUTHORISED,
 )
-async def unread(total: OwnUnreadDep, response: Response) -> UnreadRead:
+async def unread(totals: OwnUnreadDep, response: Response) -> UnreadRead:
     response.headers["Cache-Control"] = PRIVATE_NO_STORE
-    return UnreadRead(total=total)
+    return UnreadRead(total=totals.total, chats=totals.chats)
 
 
 @router.get(
