@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Collection, Iterator
+from collections.abc import Collection, Iterator, Sequence
 from typing import Any
 from uuid import UUID
 
@@ -55,6 +55,7 @@ from app.domain.notifications import Channel
 from app.infra.clients.emailit_audiences import AudienceContact, AudienceOutcome, AudiencesPort
 from app.infra.clients.notifications import escaped_variables
 from app.infra.db.analytics_scope import sendable
+from app.infra.db.chunks import chunked
 from app.infra.db.models.mentoring import MentorProfile
 from app.infra.db.models.platform import OutboxEvent
 from app.infra.db.models.user import User
@@ -122,7 +123,14 @@ async def enqueue_member_sync(
     """
     if not settings.emailit_member_sync_enabled or not user_ids:
         return
-    wanted = set(user_ids)
+    for chunk in chunked(list(set(user_ids))):
+        await _enqueue_chunk(session, chunk)
+
+
+async def _enqueue_chunk(session: AsyncSession | AsyncConnection, chunk: Sequence[UUID]) -> None:
+    """`enqueue_member_sync` for one chunk: a backfill passes every member,
+    and one statement past asyncpg's 32,767 parameters is refused."""
+    wanted = set(chunk)
     covered = await session.execute(
         select(OutboxEvent.entity_id)
         .where(

@@ -189,6 +189,20 @@ async def test_a_change_while_a_drain_holds_the_row_gets_a_fresh_row(
     assert [r["status"] for r in await rows_of(db_engine, user_id)] == ["pending", "pending"]
 
 
+async def test_more_ids_than_one_statement_takes_still_queue_each_member_once(
+    db_engine: AsyncEngine,
+) -> None:
+    """A first backfill passes every member at once: past asyncpg's 32,767
+    bind parameters a single statement is refused, so the ids go in chunks."""
+    queued, fresh = (await member(db_engine))[0], (await member(db_engine))[0]
+    await queue(db_engine, queued)
+
+    await queue(db_engine, *[uuid4() for _ in range(40_000)], queued, fresh)
+
+    assert [r["status"] for r in await rows_of(db_engine, queued)] == ["pending"]
+    assert [r["status"] for r in await rows_of(db_engine, fresh)] == ["pending"]
+
+
 async def test_an_id_that_is_nobody_queues_nothing(db_engine: AsyncEngine) -> None:
     nobody = uuid4()
 

@@ -46,6 +46,7 @@ from app.infra.clients.web_push import PushOutcome, PushTarget, WebPushPort, fan
 from app.infra.db.analytics_persons import with_person_properties
 from app.infra.db.analytics_scope import sendable
 from app.infra.db.chat_store import unread_total
+from app.infra.db.chunks import chunked
 from app.infra.db.credit_store import expiring_on
 from app.infra.db.email_lines import LineOverrides, load_line_overrides
 from app.infra.db.holds import suggestion_reminder_state
@@ -197,10 +198,6 @@ async def enqueue_analytics(
     await enqueue_analytics_each(session, event, [(user_id, properties)], at=at)
 
 
-#: Events per statement: two parameters each, well inside asyncpg's 32,767.
-ANALYTICS_CHUNK = 1000
-
-
 async def enqueue_analytics_each(
     session: AsyncSession,
     event: AnalyticsEvent,
@@ -219,8 +216,7 @@ async def enqueue_analytics_each(
     backfill reads too, so the two can never disagree about who is left out. A statement per chunk,
     not per event, so the 1st's grant to every mentee stays a few round trips.
     """
-    for start in range(0, len(facts), ANALYTICS_CHUNK):
-        chunk = facts[start : start + ANALYTICS_CHUNK]
+    for chunk in chunked(facts):
         rows = values(column("user_id", Uuid), column("payload", JSONB), name="facts").data(
             [
                 (user_id, analytics_event(event, user_id=user_id, at=at, properties=properties))
