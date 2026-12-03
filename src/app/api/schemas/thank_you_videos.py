@@ -1,20 +1,35 @@
-"""Thank-you videos: what the invite page reads and sends, and what the video
-host's webhook is answered with (decision 372).
+"""Thank-you videos: what the invite page reads and sends, what the video
+host's webhook is answered with, and marketing's review (decision 372).
 
-No body carries the link's token, an upload id or an address: the page already
-holds its token, and a response is one more place to leak one from.
+No body carries the link's token or its digest, an upload or asset id, or an
+address: the page already holds its token, and a response is one more place to
+leak one from. Only a reviewer's playback answer names the clip, signed for
+minutes.
 """
 
 from __future__ import annotations
 
-from typing import Annotated
+from collections.abc import Mapping
+from datetime import datetime
+from typing import Annotated, Any, Self
+from uuid import UUID
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StrictBool
 
+from app.api.schemas.common import Normalised
+from app.domain.consent import CONSENT_VERSION_MAX_LENGTH
 from app.domain.enums import ThankYouInviteStatus
-from app.domain.thank_you_videos import CONSENT_VERSION_MAX_LENGTH
+from app.domain.thank_you_videos import REVIEW_REASON_MAX_LENGTH
 
-__all__ = ["ThankYouInviteRead", "ThankYouUploadRead", "ThankYouUploadWrite", "VideoEventRead"]
+__all__ = [
+    "AdminThankYouPlaybackRead",
+    "AdminThankYouVideoRead",
+    "ThankYouInviteRead",
+    "ThankYouReviewWrite",
+    "ThankYouUploadRead",
+    "ThankYouUploadWrite",
+    "VideoEventRead",
+]
 
 
 class ThankYouInviteRead(BaseModel):
@@ -70,3 +85,72 @@ class VideoEventRead(BaseModel):
     """A video host's webhook delivery was handled."""
 
     recorded: bool = Field(description="Whether the delivery changed or confirmed an invite.")
+
+
+class AdminThankYouVideoRead(BaseModel):
+    """One invite as marketing reviews it. Either person's names may be null:
+    a migrated account may have none, and a purged one has none."""
+
+    id: UUID
+    campaign: str
+    status: ThankYouInviteStatus = Field(
+        description=(
+            "`invited` (no clip yet), `uploaded` (waiting for review), `approved` "
+            "(only these ever reach the mentor), `rejected`, or `withdrawn` (the "
+            "clip was deleted from the host on request)."
+        )
+    )
+    mentee_first_name: str | None
+    mentee_last_name: str | None
+    mentor_id: UUID
+    mentor_first_name: str | None
+    mentor_last_name: str | None
+    consent_at: datetime | None = Field(description="When the mentee ticked the consent box.")
+    consent_version: str | None = Field(description="The consent wording's version they saw.")
+    duration_seconds: int | None = Field(description="The clip's length, once received.")
+    has_clip: bool = Field(
+        description="Whether there is a clip to watch: received, and not withdrawn."
+    )
+    created_at: datetime
+    updated_at: datetime
+    reviewed_by: UUID | None = Field(
+        description="The admin who gave the current verdict; null before one, or if removed."
+    )
+    reviewed_at: datetime | None
+    review_reason: str | None = Field(
+        description="The reviewer's reason for the current verdict, if they gave one."
+    )
+
+    @classmethod
+    def from_row(cls, row: Mapping[str, Any]) -> Self:
+        return cls(**{name: row[name] for name in cls.model_fields})
+
+
+class ThankYouReviewWrite(Normalised):
+    """An approval or a rejection, with an optional reason. **Optional body.**"""
+
+    # A misspelt key must be a `422`, never a silent "no reason" that wipes one.
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str | None = Field(
+        default=None,
+        max_length=REVIEW_REASON_MAX_LENGTH,
+        description=(
+            f"Why, for other reviewers; never shown to the mentee or the mentor. "
+            f"Trimmed; blank is `null`; 1 to {REVIEW_REASON_MAX_LENGTH} characters. "
+            "Replaces any earlier reason, so it always explains the current verdict."
+        ),
+    )
+
+
+class AdminThankYouPlaybackRead(BaseModel):
+    """A signed playback of one clip, for a reviewer to watch it."""
+
+    playback_id: str = Field(description="The host's playback id: give it to the player.")
+    token: str = Field(
+        description=(
+            "The signed playback token for that id: give it to the player. A "
+            "credential until it expires: never store, log or share it."
+        )
+    )
+    expires_at: datetime = Field(description="When the token stops playing; ask again after.")

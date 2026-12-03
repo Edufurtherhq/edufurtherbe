@@ -24,7 +24,7 @@ from sqlalchemy import TIMESTAMP, Boolean, CheckConstraint, ForeignKey, Index, T
 from sqlalchemy.dialects.postgresql import INET
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.domain.attribution import CONSENT_VERSION_MAX_LENGTH
+from app.domain.consent import CONSENT_VERSION_MAX_LENGTH
 from app.domain.enums import ConsentMethod, LegalDocumentType
 from app.infra.db.base import Base, TimestampMixin
 from app.infra.db.types import check_is_known, str_enum

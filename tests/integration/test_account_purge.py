@@ -23,6 +23,7 @@ from tests.integration.factories import (
     token_for,
 )
 from tests.integration.test_api_session_transitions import a_booking
+from tests.integration.thank_you_fakes import Mux, an_invite, mux_host
 
 from app.domain.analytics_events import AnalyticsEvent
 from app.infra.auth.admin import AdminApiError
@@ -184,6 +185,7 @@ async def purge(
     storage: FakeStorage,
     contacts: FakeContacts | None = None,
     audiences: FakeAudiences | None = None,
+    mux: Mux | None = None,
     **kw: Any,
 ) -> Any:
     return await purge_due_accounts(
@@ -191,6 +193,7 @@ async def purge(
         admin=admin,
         contacts=contacts or FakeContacts(),
         audiences=audiences or FakeAudiences(),
+        video_host=mux_host(mux or Mux()),
         storage=storage,
         now=dt.datetime.now(dt.UTC),
         **kw,
@@ -278,6 +281,63 @@ async def test_a_purged_mentor_takes_the_invites_naming_them(db_engine: AsyncEng
     assert counts["purged"] == 1
     assert await count(db_engine, "thank_you_video_invites", "mentor_id", mentor) == 0
     assert await count(db_engine, "thank_you_video_invites", "mentor_id", other) == 1
+
+
+async def test_a_purged_mentee_s_clip_is_deleted_at_the_host(db_engine: AsyncEngine) -> None:
+    """Decision 372: the clip goes from the video host before the row that
+    names it, whatever its status."""
+    clip = await an_invite(db_engine, status="approved")
+    await deleted(db_engine, clip.mentee_id, purge_in=-DAY)
+    mux = Mux()
+
+    counts = await purge(db_engine, FakeAdmin(), FakeStorage(), mux=mux)
+
+    assert counts == {"due": 1, "purged": 1, "failed": 0}
+    assert mux.deleted == ["old-asset"]
+    assert await count(db_engine, "thank_you_video_invites", "mentee_id", clip.mentee_id) == 0
+
+
+async def test_a_purged_mentor_s_clips_from_their_mentees_are_deleted_at_the_host(
+    db_engine: AsyncEngine,
+) -> None:
+    """Every clip addressed to a purged mentor goes; another mentor's stays,
+    and an invite with no clip calls nobody."""
+    first = await an_invite(db_engine, status="uploaded")
+    await an_invite(db_engine, mentor_id=first.mentor_id)
+    other = await an_invite(db_engine, status="approved")
+    async with db_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE thank_you_video_invites SET video_asset_id = 'other-asset' WHERE id = :i"),
+            {"i": other.id},
+        )
+    await deleted(db_engine, first.mentor_id, purge_in=-DAY)
+    mux = Mux()
+
+    counts = await purge(db_engine, FakeAdmin(), FakeStorage(), mux=mux)
+
+    assert counts["purged"] == 1
+    assert mux.deleted == ["old-asset"]
+    assert await count(db_engine, "thank_you_video_invites", "mentor_id", first.mentor_id) == 0
+    assert await count(db_engine, "thank_you_video_invites", "mentor_id", other.mentor_id) == 1
+
+
+async def test_a_video_host_failure_leaves_the_account_for_the_next_run(
+    db_engine: AsyncEngine,
+) -> None:
+    """Like the other providers: the clip is found through the row the purge
+    deletes, so a failed deletion must leave the account and the row."""
+    clip = await an_invite(db_engine, status="uploaded")
+    await deleted(db_engine, clip.mentee_id, purge_in=-DAY)
+    failing = Mux()
+    failing.failing = True
+
+    counts = await purge(db_engine, FakeAdmin(), FakeStorage(), mux=failing)
+
+    assert counts == {"due": 1, "purged": 0, "failed": 1}
+    assert await count(db_engine, "thank_you_video_invites", "mentee_id", clip.mentee_id) == 1
+    mux = Mux()
+    assert (await purge(db_engine, FakeAdmin(), FakeStorage(), mux=mux))["purged"] == 1
+    assert mux.deleted == ["old-asset"]
 
 
 async def test_only_accounts_past_their_purge_date_are_touched(

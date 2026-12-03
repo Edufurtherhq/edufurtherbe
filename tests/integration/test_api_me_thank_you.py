@@ -22,10 +22,10 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.factories import add_session, token_for
 from tests.integration.test_api_preview_sessions import an_admin, start
 from tests.integration.test_api_preview_swap import assert_read_only, blocked, previewing
-from tests.integration.test_api_thank_you_videos import (  # noqa: F401 - `wired` is a fixture
+from tests.integration.thank_you_fakes import (  # noqa: F401 - wired_fixture is a fixture
     Wired,
     an_invite,
-    wired,
+    wired_fixture,
 )
 from tests.unit.test_video_host import PUBLIC_PEM
 
@@ -50,7 +50,7 @@ def switched(app: Any, **values: Any) -> None:
 
 
 @pytest_asyncio.fixture
-async def reveal(wired: Wired) -> AsyncIterator[Wired]:  # noqa: F811 - the imported fixture
+async def reveal(wired: Wired) -> AsyncIterator[Wired]:
     """`wired` with the reveal on and the team video set."""
     switched(wired.app, thank_you_reveal_enabled=True, thank_you_team_playback_id=TEAM)
     yield wired
@@ -117,7 +117,7 @@ def assert_absent(answer: httpx.Response) -> None:
 
 
 async def test_switched_off_it_is_404_for_everyone_before_the_token_is_read(
-    wired: Wired,  # noqa: F811 - the imported fixture
+    wired: Wired,
     db_engine: AsyncEngine,
 ) -> None:
     switched(wired.app, thank_you_team_playback_id=TEAM)

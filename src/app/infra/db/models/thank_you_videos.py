@@ -3,9 +3,8 @@
 The row is the mentee's one-time link, their consent, the clip on the video host
 and marketing's review. The link's token is never stored, only its digest. The
 clip's ids are named for no provider; ``video_provider`` says which host they
-belong to. Deleting either person deletes the row, and so does account purge;
-the clip on the host is deleted by the purge once the host adapter is wired,
-which must read the clip ids before the row goes.
+belong to. Deleting either person deletes the row, and so does account purge,
+which deletes the clip on the host first (`account_purge`).
 """
 
 import datetime
@@ -26,7 +25,7 @@ from sqlalchemy.dialects.postgresql import BYTEA
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.domain.enums import ThankYouInviteStatus, VideoProvider
-from app.domain.thank_you_videos import TOKEN_HASH_BYTES
+from app.domain.thank_you_videos import REVIEW_REASON_MAX_LENGTH, TOKEN_HASH_BYTES
 from app.infra.db.base import Base, TimestampMixin
 from app.infra.db.types import check_is_known, str_enum
 
@@ -66,6 +65,9 @@ class ThankYouVideoInvite(TimestampMixin, Base):
         Uuid, ForeignKey("users.id", ondelete="SET NULL")
     )
     reviewed_at: Mapped[datetime.datetime | None] = mapped_column(TIMESTAMP(timezone=True))
+    #: The reviewer's optional reason for the current verdict; may name people,
+    #: so never logged.
+    review_reason: Mapped[str | None] = mapped_column(Text)
 
     __table_args__ = (
         # Mentee first, so the purge's and the cascade's deletes by mentee use it.
@@ -103,6 +105,11 @@ class ThankYouVideoInvite(TimestampMixin, Base):
         CheckConstraint(
             "status NOT IN ('approved', 'rejected') OR reviewed_at IS NOT NULL",
             name="review_has_time",
+        ),
+        CheckConstraint(
+            "review_reason IS NULL OR char_length(review_reason) "
+            f"BETWEEN 1 AND {REVIEW_REASON_MAX_LENGTH}",
+            name="review_reason_length",
         ),
         # Reviewers list one mentor's clips by status.
         Index("ix_thank_you_video_invites_mentor_status", "mentor_id", "status"),

@@ -37,8 +37,8 @@ from app.domain.enums import ThankYouInviteStatus
 from app.domain.messages import app_url
 
 __all__ = [
+    "ADMIN_PLAYBACK_LIFETIME",
     "CLOSED_STATUSES",
-    "CONSENT_VERSION_MAX_LENGTH",
     "DEFAULT_CAMPAIGN",
     "DEFAULT_EXPIRES_ON",
     "DEFAULT_TOP",
@@ -47,6 +47,8 @@ __all__ = [
     "MAX_CLIP_SECONDS",
     "PASSTHROUGH_PREFIX",
     "RECEIVED_TAG",
+    "REVIEWABLE_STATUSES",
+    "REVIEW_REASON_MAX_LENGTH",
     "TOKEN_BYTES",
     "TOKEN_HASH_BYTES",
     "UPLOADS_PER_INVITE",
@@ -230,8 +232,24 @@ _TOKEN = re.compile(f"[{URL_SAFE_CHARACTERS}]{{16,128}}")
 #: exactly as an unknown link is.
 CLOSED_STATUSES = frozenset({ThankYouInviteStatus.WITHDRAWN})
 
-#: The consent wording's version, as the page sends it.
-CONSENT_VERSION_MAX_LENGTH = 64
+#: A clip marketing may watch, approve or reject: received, and not withdrawn.
+#: A verdict may be changed, so both verdicts are reviewable again.
+REVIEWABLE_STATUSES = frozenset(
+    {
+        ThankYouInviteStatus.UPLOADED,
+        ThankYouInviteStatus.APPROVED,
+        ThankYouInviteStatus.REJECTED,
+    }
+)
+
+#: The longest reason a reviewer may give with a verdict; never shown to the mentee.
+REVIEW_REASON_MAX_LENGTH = 1000
+
+#: How long a reviewer's signed playback lasts: a clip is at most
+#: `MAX_CLIP_SECONDS` long, and minutes rather than the host's hour keeps a
+#: copied link short-lived.
+ADMIN_PLAYBACK_LIFETIME = dt.timedelta(minutes=10)
+
 
 #: Upload URLs one invite may ask for in `UPLOAD_WINDOW_SECONDS`: enough for a
 #: mentee who re-records, too few to spend the host's quota.
