@@ -446,6 +446,39 @@ async def test_a_review_is_conditional_in_the_statement(db_engine: AsyncEngine) 
 # --------------------------------------------------------------------------
 
 
+async def soft_delete(engine: AsyncEngine, user_id: UUID) -> None:
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE users SET deleted_at = now() WHERE id = :u"), {"u": user_id}
+        )
+
+
+@pytest.mark.parametrize("gone", ["mentee", "mentor"])
+async def test_a_deleted_persons_clip_is_not_listed_watched_or_judged(
+    wired: Wired, db_engine: AsyncEngine, gone: str
+) -> None:
+    headers = await an_admin(db_engine)
+    kept = await an_invite(db_engine, status="uploaded", campaign="ty-live-check")
+    hidden = await an_invite(db_engine, status="uploaded", campaign="ty-live-check")
+    await soft_delete(db_engine, hidden.mentee_id if gone == "mentee" else hidden.mentor_id)
+
+    page = await listed(wired, headers, campaign="ty-live-check")
+    assert [item["id"] for item in page["data"]] == [str(kept.id)]
+    assert (await wired.client.get(at(hidden, "playback"), headers=headers)).status_code == 404
+    assert (await wired.client.get(at(kept, "playback"), headers=headers)).status_code == 200
+    for action in ("approve", "reject"):
+        response = await wired.client.post(at(hidden, action), headers=headers)
+        assert response.status_code == 404, response.text
+    assert (await row(db_engine, hidden.id))["status"] == "uploaded"
+    assert (await wired.client.post(at(kept, "approve"), headers=headers)).status_code == 200
+
+    # Withdrawal still reaches the deleted person's clip, so it can be removed.
+    response = await wired.client.post(at(hidden, "withdraw"), headers=headers)
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "withdrawn"
+    assert wired.mux.deleted == ["old-asset"]
+
+
 @pytest.mark.parametrize("status", ["uploaded", "approved", "rejected"])
 async def test_a_withdrawal_deletes_the_clip_at_the_host_then_closes_the_invite(
     wired: Wired, db_engine: AsyncEngine, status: str

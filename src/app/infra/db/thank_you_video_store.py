@@ -33,7 +33,7 @@ from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import case, func, or_, select, update
+from sqlalchemy import and_, case, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -254,13 +254,26 @@ def _admin_columns() -> list[Any]:
     ]
 
 
-def _admin_select() -> Any:
+def _both_live() -> Any:
+    """Both people on the invite still live. A reviewer never lists, watches
+    or judges a soft-deleted account's clip; only withdrawal reaches it, so it
+    can be removed before the purge."""
     invite = ThankYouVideoInvite
-    return (
+    mentee, mentor = aliased(User), aliased(User)
+    return and_(
+        select(mentee.id).where(mentee.id == invite.mentee_id, live(mentee)).exists(),
+        select(mentor.id).where(mentor.id == invite.mentor_id, live(mentor)).exists(),
+    )
+
+
+def _admin_select(*, deleted_too: bool = False) -> Any:
+    invite = ThankYouVideoInvite
+    query = (
         select(*_admin_columns())
         .join(_MENTEE, _MENTEE.id == invite.mentee_id)
         .join(_MENTOR, _MENTOR.id == invite.mentor_id)
     )
+    return query if deleted_too else query.where(_both_live())
 
 
 async def list_invites(
@@ -283,13 +296,13 @@ async def list_invites(
     return [dict(found) for found in rows[:limit]], len(rows) > limit
 
 
-async def admin_invite(session: AsyncSession, invite_id: UUID) -> dict[str, Any] | None:
-    """One invite as a reviewer sees it, or ``None``."""
-    found = (
-        (await session.execute(_admin_select().where(ThankYouVideoInvite.id == invite_id)))
-        .mappings()
-        .one_or_none()
-    )
+async def admin_invite(
+    session: AsyncSession, invite_id: UUID, *, deleted_too: bool = False
+) -> dict[str, Any] | None:
+    """One invite as a reviewer sees it, or ``None``; ``deleted_too`` only for
+    the withdrawal's answer (``_both_live``)."""
+    query = _admin_select(deleted_too=deleted_too).where(ThankYouVideoInvite.id == invite_id)
+    found = (await session.execute(query)).mappings().one_or_none()
     return None if found is None else dict(found)
 
 
@@ -307,7 +320,7 @@ async def review(
     invite = ThankYouVideoInvite
     written = await session.execute(
         update(invite)
-        .where(invite.id == invite_id, invite.status.in_(_REVIEWABLE))
+        .where(invite.id == invite_id, invite.status.in_(_REVIEWABLE), _both_live())
         .values(status=verdict, reviewed_by=reviewer, reviewed_at=func.now(), review_reason=reason)
         .returning(invite.id)
     )
@@ -318,7 +331,7 @@ async def playable(session: AsyncSession, invite_id: UUID) -> str | None:
     """The playback id of an invite's clip a reviewer may watch, or ``None``."""
     invite = ThankYouVideoInvite
     found = await session.execute(
-        select(invite.video_playback_id).where(invite.id == invite_id, _watchable())
+        select(invite.video_playback_id).where(invite.id == invite_id, _watchable(), _both_live())
     )
     return found.scalar_one_or_none()
 

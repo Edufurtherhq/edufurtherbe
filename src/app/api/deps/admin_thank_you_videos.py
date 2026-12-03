@@ -64,8 +64,10 @@ ThankYouReviewerDep = Annotated[UUID, Depends(require_admin(*THANK_YOU_REVIEW))]
 NO_SUCH_INVITE = "no such invite"
 
 
-async def _read(session: SessionDep, invite_id: UUID) -> AdminThankYouVideoRead:
-    found = await admin_invite(session, invite_id)
+async def _read(
+    session: SessionDep, invite_id: UUID, *, deleted_too: bool = False
+) -> AdminThankYouVideoRead:
+    found = await admin_invite(session, invite_id, deleted_too=deleted_too)
     if found is None:
         raise NotFoundError(NO_SUCH_INVITE)
     return AdminThankYouVideoRead.from_row(found)
@@ -188,7 +190,7 @@ async def withdrawn_thank_you_video(
                 "had_clip": asset_id is not None,
             },
         )
-    return await _read(session, invite_id)
+    return await _read(session, invite_id, deleted_too=True)
 
 
 AdminThankYouVideosDep = Annotated[Page[AdminThankYouVideoRead], Depends(admin_thank_you_videos)]
