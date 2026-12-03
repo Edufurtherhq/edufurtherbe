@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import logging
+import time
 from collections.abc import Mapping, Sequence
 from contextvars import ContextVar, Token
 from typing import Any
@@ -30,22 +31,26 @@ from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import Settings, get_settings
-from app.core.errors import ConfigurationError
+from app.core.errors import ConfigurationError, UpstreamError
 from app.domain.analytics_events import MENTOR_COUNTERPARTS, AnalyticsEvent, analytics_event
 from app.domain.email_lines import OWNED_BY
+from app.domain.member_sync import MemberAudiences
 from app.domain.message_emails import MESSAGE_EMAILS
 from app.domain.messages import DELETED_PARTY_LABELS, MessageContext
 from app.domain.names import addressed_by, joined_name
 from app.domain.notifications import Channel, Notification
 from app.domain.ports import AnalyticsSink
 from app.domain.push import SESSION_PUSHES, session_push, session_push_spec
+from app.infra.clients.emailit_audiences import AudiencesPort, OptOutRestoreFailedError
 from app.infra.clients.web_push import PushOutcome, PushTarget, WebPushPort, fan_out
 from app.infra.db.analytics_persons import with_person_properties
 from app.infra.db.analytics_scope import sendable
 from app.infra.db.chat_store import unread_total
+from app.infra.db.chunks import chunked
 from app.infra.db.credit_store import expiring_on
 from app.infra.db.email_lines import LineOverrides, load_line_overrides
 from app.infra.db.holds import suggestion_reminder_state
+from app.infra.db.member_sync import OPTED_OUT, SyncOutcome, sync_member
 from app.infra.db.mentor_listing import return_reminder_state
 from app.infra.db.message_email_content import message_email_values
 from app.infra.db.models.platform import OutboxEvent
@@ -66,12 +71,13 @@ __all__ = [
     "deliver",
     "drain",
     "drain_analytics",
+    "drain_member_sync",
     "drain_push",
     "enqueue",
     "enqueue_analytics",
     "enqueue_analytics_each",
     "enqueue_session_analytics",
-    "forget_unsent_analytics",
+    "forget_unsent_about",
     "stop_collecting",
 ]
 
@@ -100,6 +106,12 @@ BATCH = 100
 MESSAGE_CHANNELS = (Channel.EMAIL, Channel.WHATSAPP)
 PUSH_CHANNELS = (Channel.PUSH,)
 ANALYTICS_CHANNELS = (Channel.ANALYTICS,)
+MEMBER_CHANNELS = (Channel.EMAILIT_MEMBER,)
+
+#: Members synced per hourly `sync-emailit-members` run: each is about six
+#: Emailit calls, and the run's deadline stops it sooner if they are slow. 24
+#: runs a day are 2,400 members; the backfill's script passes its own limit.
+MEMBER_SWEEP = 100
 
 #: The rows this request has queued, when a request is collecting them.
 #:
@@ -186,10 +198,6 @@ async def enqueue_analytics(
     await enqueue_analytics_each(session, event, [(user_id, properties)], at=at)
 
 
-#: Events per statement: two parameters each, well inside asyncpg's 32,767.
-ANALYTICS_CHUNK = 1000
-
-
 async def enqueue_analytics_each(
     session: AsyncSession,
     event: AnalyticsEvent,
@@ -208,8 +216,7 @@ async def enqueue_analytics_each(
     backfill reads too, so the two can never disagree about who is left out. A statement per chunk,
     not per event, so the 1st's grant to every mentee stays a few round trips.
     """
-    for start in range(0, len(facts), ANALYTICS_CHUNK):
-        chunk = facts[start : start + ANALYTICS_CHUNK]
+    for chunk in chunked(facts):
         rows = values(column("user_id", Uuid), column("payload", JSONB), name="facts").data(
             [
                 (user_id, analytics_event(event, user_id=user_id, at=at, properties=properties))
@@ -252,15 +259,16 @@ async def enqueue_session_analytics(
         )
 
 
-async def forget_unsent_analytics(session: AsyncSession, user_id: UUID) -> None:
-    """Drop this person's analytics events not yet sent (decision 328). Does not
-    commit. The account purge's, so nothing about an erased person leaves later;
-    what was sent already is the vendor's to erase."""
+async def forget_unsent_about(session: AsyncSession, user_id: UUID) -> None:
+    """Drop what is queued about this person and not yet sent: analytics
+    events (decision 328) and Emailit member syncs (decision 377). Does not
+    commit. The account purge's, so nothing about an erased person leaves
+    later; what was sent already is the vendor's to erase."""
     await session.execute(
         delete(OutboxEvent).where(
             OutboxEvent.entity_type == "user",
             OutboxEvent.entity_id == user_id,
-            OutboxEvent.destination == Channel.ANALYTICS,
+            OutboxEvent.destination.in_(ANALYTICS_CHANNELS + MEMBER_CHANNELS),
             OutboxEvent.status == "pending",
         )
     )
@@ -495,6 +503,59 @@ async def drain_analytics(
     return counts
 
 
+async def drain_member_sync(
+    session: AsyncSession,
+    *,
+    audiences: AudiencesPort,
+    targets: MemberAudiences,
+    now: dt.datetime,
+    limit: int = MEMBER_SWEEP,
+    deadline: float | None = None,
+) -> dict[str, int]:
+    """Bring each queued member's Emailit contact up to date (decision 377),
+    oldest first. Counts by outcome. Does not commit.
+
+    **One member at a time**, each its own row, so a refusal is retried for
+    that member under `MAX_ATTEMPTS` and the rest go on. An opt-out Emailit
+    undid and that could not be put back is **final, not retried**: a retry
+    would read the member as subscribed and never know; a person restores it.
+
+    At most ``limit`` members, and none started after ``deadline`` (a
+    `time.monotonic` instant): what is left waits for the next sweep.
+    """
+    counts = {"synced": 0, "removed": 0, "skipped": 0, "opted_out": 0, "failed": 0}
+    while limit > 0:
+        rows = await _pending(
+            session, MEMBER_CHANNELS, entity_id=None, kind=None, ids=None, limit=min(limit, BATCH)
+        )
+        limit -= len(rows)
+        for row in rows:
+            if deadline is not None and time.monotonic() >= deadline:
+                return counts
+            user_id = row["entity_id"]
+            try:
+                outcome = await sync_member(session, user_id, audiences=audiences, targets=targets)
+            except OptOutRestoreFailedError as exc:
+                logger.error("emailit opt-out to restore by hand for user %s", user_id)
+                await _finish(session, row["id"], "failed", row["attempts"], str(exc), final=True)
+                counts["failed"] += 1
+                continue
+            except UpstreamError as exc:
+                await _finish(session, row["id"], "failed", row["attempts"], str(exc)[:500])
+                counts["failed"] += 1
+                continue
+            # An opt-out is recorded, so the reconcile reads it as settled.
+            status = "sent" if outcome in (SyncOutcome.SYNCED, SyncOutcome.REMOVED) else "skipped"
+            detail = OPTED_OUT if outcome == SyncOutcome.OPTED_OUT else None
+            await _finish(session, row["id"], status, row["attempts"], detail, sent_at=now)
+            counts[outcome] += 1
+        # A refused row is pending again, and the next read would take it
+        # straight back: what is left waits for the next sweep.
+        if len(rows) < BATCH or counts["failed"]:
+            break
+    return counts
+
+
 async def _push(
     session: AsyncSession, row: Any, web_push: WebPushPort, now: dt.datetime
 ) -> tuple[str, str | None]:
@@ -561,6 +622,7 @@ async def _pending(
     entity_id: UUID | None,
     kind: str | None,
     ids: Sequence[UUID] | None,
+    limit: int = BATCH,
 ) -> Sequence[Any]:
     """The pending rows of one drain: those bound for its ``destinations``."""
     return (
@@ -589,7 +651,7 @@ async def _pending(
                     OutboxEvent.id.in_(ids) if ids is not None else true(),
                 )
                 .order_by(OutboxEvent.created_at)
-                .limit(BATCH)
+                .limit(limit)
                 # **Skip-locked**, so two sweeps overlapping send each message
                 # once between them rather than both sending all of them. The
                 # schedule makes that unlikely and a retry after a slow run

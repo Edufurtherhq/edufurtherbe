@@ -388,6 +388,9 @@ class Channel(StrEnum):
     #: A product analytics event (PRD 30), not a message to anybody: an
     #: `outbox_events.destination` only, sent by `drain_analytics`.
     ANALYTICS = "analytics"
+    #: A member's Emailit contact to bring up to date (decision 377), not a
+    #: message: an `outbox_events.destination` only, sent by `drain_member_sync`.
+    EMAILIT_MEMBER = "emailit_member"
 
 
 def unique(ids: Iterable[UUID]) -> tuple[UUID, ...]:

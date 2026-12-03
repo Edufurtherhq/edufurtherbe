@@ -16,6 +16,7 @@ from app.api.schemas.user import AccountDeletionWrite
 from app.core.errors import NotFoundError
 from app.infra.auth.admin import AdminApiError, SupabaseAdminClient, auth_admin_for
 from app.infra.db.account_deletion import delete_account
+from app.infra.db.member_sync import enqueue_member_sync
 from app.infra.db.session_writer import on_ended
 
 logger = logging.getLogger(__name__)
@@ -51,6 +52,8 @@ async def deleted_account(
         # A second request (a double click) waited on the first's lock and
         # found the account gone: the same answer as any later call.
         raise NotFoundError("no account is linked to this identity")
+    # Out of both Emailit audiences, the contact kept for the purge (decision 377).
+    await enqueue_member_sync(session, (user["id"],), settings=_configured(request))
     await session.commit()
     logger.info("account %s deleted by its owner", user["id"])
 

@@ -10,6 +10,8 @@ from pydantic import SecretStr
 
 from app.core.config import Settings, member_sync_gaps, production_gaps
 from app.core.errors import ConfigurationError
+from app.domain.member_sync import MemberAudiences
+from app.infra.db.member_sync import member_audiences
 from app.main import create_app
 
 READY: dict[str, Any] = {
@@ -28,6 +30,8 @@ def test_the_sync_ships_off_and_off_needs_nothing() -> None:
 
     assert off.emailit_member_sync_enabled is False
     assert member_sync_gaps(off) == []
+    assert member_audiences(off) is None
+    assert member_audiences(settings(**READY)) is None
 
 
 def test_on_it_needs_the_key_and_both_audiences() -> None:
@@ -38,8 +42,11 @@ def test_on_it_needs_the_key_and_both_audiences() -> None:
     ]
 
 
-def test_on_and_configured_it_has_no_gaps() -> None:
-    assert member_sync_gaps(settings(emailit_member_sync_enabled=True, **READY)) == []
+def test_on_and_configured_it_names_this_environments_audiences() -> None:
+    ready = settings(emailit_member_sync_enabled=True, **READY)
+
+    assert member_sync_gaps(ready) == []
+    assert member_audiences(ready) == MemberAudiences(complete="aud_done", incomplete="aud_todo")
 
 
 def test_one_audience_for_both_is_refused() -> None:
@@ -52,6 +59,7 @@ def test_one_audience_for_both_is_refused() -> None:
         "EMAILIT_MEMBER_AUDIENCE_COMPLETE_ID and EMAILIT_MEMBER_AUDIENCE_INCOMPLETE_ID "
         "are the same audience"
     ]
+    assert member_audiences(same) is None
 
 
 @pytest.mark.parametrize("blank", ["", "  "])

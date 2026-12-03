@@ -34,7 +34,7 @@ from tests.integration.test_referral_unlock_attended import (
 
 from app.domain.analytics_events import GEOIP_DISABLE, AnalyticsEvent
 from app.domain.enums import MentorStatusType
-from app.infra.db import outbox
+from app.infra.db import chunks
 from app.infra.db.credit_grants import top_up_levels
 from app.infra.db.demo_seed import DEMO_DOMAIN
 from app.infra.db.mentor_status_store import decide, record
@@ -510,7 +510,7 @@ async def test_many_facts_span_chunks_without_losing_one(
     db_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Five facts in chunks of two: three statements, every row written."""
-    monkeypatch.setattr(outbox, "ANALYTICS_CHUNK", 2)
+    monkeypatch.setattr(chunks, "STATEMENT_CHUNK", 2)
     people = [await a_user(db_engine) for _ in range(5)]
     async with async_sessionmaker(db_engine)() as session:
         await enqueue_analytics_each(

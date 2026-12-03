@@ -10,7 +10,7 @@ sync (`sendable_persons`) reads the same statement a page at a time.
 deleted or made internal after their event was queued is sent bare, as the
 drain always sent it, never with properties read from a row that should no
 longer speak for them. The purge drops their unsent events anyway
-(`forget_unsent_analytics`).
+(`forget_unsent_about`).
 """
 
 from __future__ import annotations

@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = ROOT / "config" / "runtime-schedules.json"
 
 
-def test_the_manifest_declares_the_nine_runtime_jobs_in_utc() -> None:
+def test_the_manifest_declares_the_eleven_runtime_jobs_in_utc() -> None:
     manifest = load_manifest(MANIFEST)
 
     assert manifest.timezone == "UTC"
@@ -35,6 +35,8 @@ def test_the_manifest_declares_the_nine_runtime_jobs_in_utc() -> None:
         "sweep-intake-files",
         "purge-deleted-users",
         "sync-posthog-dashboards",
+        "reconcile-emailit-members",
+        "sync-emailit-members",
     }
     assert {job.name: job.cron for job in manifest.jobs} == {
         "settle-sessions": "30 * * * *",
@@ -54,6 +56,12 @@ def test_the_manifest_declares_the_nine_runtime_jobs_in_utc() -> None:
         # Daily, in the quiet hours: an account becomes internal rarely, and a
         # day's lag in PostHog's dashboards is fine (decision 344).
         "sync-posthog-dashboards": "0 2 * * *",
+        # Daily, after the purge: drift is rare and a day's lag in a marketing
+        # audience is fine; the hourly sweep sends what it queues (decision 377).
+        "reconcile-emailit-members": "15 4 * * *",
+        # Hourly, off settle-sessions' half hour: its own job so an Emailit
+        # outage never eats settlement's budget; 24 more QStash messages a day.
+        "sync-emailit-members": "45 * * * *",
     }
 
 

@@ -19,7 +19,7 @@ class RecordingJobs(RuntimeJobs):
 
 
 @pytest.mark.asyncio
-async def test_all_nine_names_dispatch_through_the_same_runner_surface() -> None:
+async def test_all_eleven_names_dispatch_through_the_same_runner_surface() -> None:
     jobs = RecordingJobs()
     names = (
         "settle-sessions",
@@ -31,6 +31,8 @@ async def test_all_nine_names_dispatch_through_the_same_runner_surface() -> None
         "sweep-intake-files",
         "purge-deleted-users",
         "sync-posthog-dashboards",
+        "reconcile-emailit-members",
+        "sync-emailit-members",
     )
 
     for name in names:
