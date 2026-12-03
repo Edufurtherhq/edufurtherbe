@@ -46,7 +46,7 @@ from sqlalchemy import and_, case, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from app.domain.enums import ThankYouInviteStatus, VideoProvider
+from app.domain.enums import ThankYouInviteStatus, UploadRefusal, VideoProvider
 from app.domain.thank_you_reminders import RemindSkip, last_reminded_at, remind_skip
 from app.domain.thank_you_videos import CLOSED_STATUSES, REVIEWABLE_STATUSES
 from app.infra.db.models.thank_you_videos import ThankYouVideoInvite
@@ -60,7 +60,6 @@ __all__ = [
     "admin_invite",
     "claim_reminder",
     "find_open_invite",
-    "forget_asset",
     "list_invites",
     "lock_clip_assets",
     "lock_clip_state",
@@ -68,6 +67,7 @@ __all__ = [
     "note_asset",
     "playable",
     "record_clip",
+    "refuse_clip",
     "review",
     "start_upload",
     "unstamp",
@@ -88,6 +88,7 @@ class OpenInvite:
     mentor_first_name: str | None
     mentor_slug: str | None
     expires_at: dt.datetime
+    upload_refusal: UploadRefusal | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -130,6 +131,7 @@ async def find_open_invite(session: AsyncSession, digest: bytes) -> OpenInvite |
                 _MENTOR.first_name,
                 _MENTOR.slug,
                 invite.expires_at,
+                invite.upload_refusal,
             ).where(*_open_invite(digest))
         )
     ).one_or_none()
@@ -142,6 +144,7 @@ async def find_open_invite(session: AsyncSession, digest: bytes) -> OpenInvite |
         mentor_first_name=row[3],
         mentor_slug=row[4],
         expires_at=row[5],
+        upload_refusal=row[6],
     )
 
 
@@ -159,7 +162,8 @@ async def start_upload(
     The first consent stands: its time and its wording's version are kept
     together, so they always describe one agreement. An earlier upload id is
     replaced, since that upload never finished (the status says so), and so is
-    any asset it noted: that asset's clip will be deleted when it arrives.
+    any asset it noted: that asset's clip will be deleted when it arrives. An
+    earlier upload's refusal is cleared: this one has not been judged.
     """
     invite = ThankYouVideoInvite
     first = invite.consent_at.is_(None)
@@ -172,6 +176,7 @@ async def start_upload(
             video_provider=video_provider,
             video_upload_id=video_upload_id,
             video_asset_id=None,
+            upload_refusal=None,
         )
         .returning(invite.id)
     )
@@ -219,13 +224,16 @@ async def note_asset(session: AsyncSession, invite_id: UUID, video_asset_id: str
     )
 
 
-async def forget_asset(session: AsyncSession, invite_id: UUID, video_asset_id: str) -> None:
-    """Drop a refused clip's asset id, leaving the invite ``invited``."""
+async def refuse_clip(session: AsyncSession, invite_id: UUID, reason: UploadRefusal) -> None:
+    """The current upload's clip is refused (the caller deletes it at the
+    host): its asset id dropped, whether or not it was noted, and ``reason``
+    kept for the page. The invite stays ``invited``, so the mentee may upload
+    again."""
     invite = ThankYouVideoInvite
     await session.execute(
         update(invite)
-        .where(invite.id == invite_id, invite.video_asset_id == video_asset_id)
-        .values(video_asset_id=None)
+        .where(invite.id == invite_id)
+        .values(video_asset_id=None, upload_refusal=reason)
     )
 
 
@@ -237,7 +245,8 @@ async def record_clip(
     video_playback_id: str,
     duration_seconds: int | None,
 ) -> None:
-    """The invite's clip is in: its ids stored, the invite ``uploaded``."""
+    """The invite's clip is in: its ids stored, the invite ``uploaded``, and
+    an earlier clip's refusal (another asset of the same upload) cleared."""
     invite = ThankYouVideoInvite
     await session.execute(
         update(invite)
@@ -247,6 +256,7 @@ async def record_clip(
             video_asset_id=video_asset_id,
             video_playback_id=video_playback_id,
             duration_seconds=duration_seconds,
+            upload_refusal=None,
         )
     )
 

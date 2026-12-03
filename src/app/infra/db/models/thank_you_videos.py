@@ -24,7 +24,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import BYTEA
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.domain.enums import ThankYouInviteStatus, VideoProvider
+from app.domain.enums import ThankYouInviteStatus, UploadRefusal, VideoProvider
 from app.domain.thank_you_videos import REVIEW_REASON_MAX_LENGTH, TOKEN_HASH_BYTES
 from app.infra.db.base import Base, TimestampMixin
 from app.infra.db.types import check_is_known, str_enum
@@ -71,6 +71,9 @@ class ThankYouVideoInvite(TimestampMixin, Base):
     #: When an admin last reminded the mentee; the automation's own reminders
     #: are derived (`domain.thank_you_reminders.last_reminded_at`).
     reminded_at: Mapped[datetime.datetime | None] = mapped_column(TIMESTAMP(timezone=True))
+    #: Why the last upload's clip was refused and deleted at the host, for the
+    #: invite page; cleared when a new upload starts or a clip is recorded.
+    upload_refusal: Mapped[UploadRefusal | None] = mapped_column(str_enum(UploadRefusal))
 
     __table_args__ = (
         # Mentee first, so the purge's and the cascade's deletes by mentee use it.
@@ -81,6 +84,9 @@ class ThankYouVideoInvite(TimestampMixin, Base):
         CheckConstraint(check_is_known("status", ThankYouInviteStatus), name="status_is_known"),
         CheckConstraint(
             check_is_known("video_provider", VideoProvider), name="video_provider_is_known"
+        ),
+        CheckConstraint(
+            check_is_known("upload_refusal", UploadRefusal), name="upload_refusal_is_known"
         ),
         CheckConstraint(f"octet_length(token_hash) = {TOKEN_HASH_BYTES}", name="token_hash_length"),
         CheckConstraint("campaign <> ''", name="campaign_not_empty"),

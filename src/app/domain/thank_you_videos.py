@@ -33,7 +33,7 @@ from urllib.parse import quote, urlsplit
 from uuid import UUID
 
 from app.core.config import URL_SAFE_CHARACTERS
-from app.domain.enums import ThankYouInviteStatus
+from app.domain.enums import ThankYouInviteStatus, UploadRefusal
 from app.domain.messages import app_url
 
 __all__ = [
@@ -61,6 +61,7 @@ __all__ = [
     "assign_mentors",
     "campaign_tag",
     "choose_invites",
+    "clip_refusal",
     "end_of_day",
     "invite_passthrough",
     "is_invite_passthrough",
@@ -324,6 +325,16 @@ def too_long(duration_seconds: float | None) -> bool:
     return duration_seconds is not None and duration_seconds > (
         MAX_CLIP_SECONDS + LENGTH_SLACK_SECONDS
     )
+
+
+def clip_refusal(*, errored: bool, duration_seconds: float | None) -> UploadRefusal | None:
+    """Why the current upload's clip is refused, or ``None`` to record it: the
+    host failed it, or it runs `too_long`."""
+    if errored:
+        return UploadRefusal.FAILED
+    if too_long(duration_seconds):
+        return UploadRefusal.TOO_LONG
+    return None
 
 
 def upload_origin(app_base_url: str) -> str:

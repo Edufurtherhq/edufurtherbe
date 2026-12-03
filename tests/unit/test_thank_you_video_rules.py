@@ -10,12 +10,14 @@ import uuid
 import pytest
 
 from app.domain.enums import ThankYouInviteStatus as S
+from app.domain.enums import UploadRefusal
 from app.domain.thank_you_videos import (
     LENGTH_SLACK_SECONDS,
     MAX_CLIP_SECONDS,
     TOKEN_HASH_BYTES,
     ClipAction,
     accepts_upload,
+    clip_refusal,
     invite_passthrough,
     is_invite_passthrough,
     on_clip,
@@ -110,6 +112,17 @@ def test_a_clip_is_too_long_only_past_the_slack() -> None:
     assert not too_long(None)
     assert not too_long(MAX_CLIP_SECONDS + LENGTH_SLACK_SECONDS)
     assert too_long(MAX_CLIP_SECONDS + LENGTH_SLACK_SECONDS + 0.5)
+
+
+def test_a_clip_is_refused_when_the_host_failed_it_or_it_runs_too_long() -> None:
+    over = MAX_CLIP_SECONDS + LENGTH_SLACK_SECONDS + 0.5
+    assert clip_refusal(errored=True, duration_seconds=None) is UploadRefusal.FAILED
+    # A failed clip has no length worth reading: failed wins.
+    assert clip_refusal(errored=True, duration_seconds=over) is UploadRefusal.FAILED
+    assert clip_refusal(errored=False, duration_seconds=over) is UploadRefusal.TOO_LONG
+    # The positive case: a ready clip within the slack, or of unknown length, is kept.
+    assert clip_refusal(errored=False, duration_seconds=MAX_CLIP_SECONDS) is None
+    assert clip_refusal(errored=False, duration_seconds=None) is None
 
 
 @pytest.mark.parametrize(
