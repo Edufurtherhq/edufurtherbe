@@ -17,7 +17,13 @@ from uuid import UUID
 
 from fastapi import Depends, Path, Query, Request
 
-from app.api.deps.core import BookingWindowDep, QueueViewerDep, SessionDep, _configured
+from app.api.deps.core import (
+    NO_SUCH_ENDPOINT,
+    BookingWindowDep,
+    QueueViewerDep,
+    SessionDep,
+    _configured,
+)
 from app.api.schemas.admin_analytics import (
     AnalyticsBehaviourRead,
     AnalyticsCreditsRead,
@@ -80,7 +86,7 @@ from app.infra.db.analytics_tabs import overview_tab, sessions_tab
 def require_analytics_on(request: Request) -> None:
     """Every analytics route is `404` while the page is switched off."""
     if not _configured(request).admin_analytics_enabled:
-        raise NotFoundError("no such endpoint")
+        raise NotFoundError(NO_SUCH_ENDPOINT)
 
 
 @dataclass(frozen=True, slots=True)

@@ -50,6 +50,7 @@ from app.api.routes import (
     me_referrals,
     me_reviews,
     me_session_types,
+    me_thank_you,
     me_writing_assist,
     mentor_schools,
     mentors,
@@ -332,7 +333,8 @@ OPENAPI_TAGS: list[dict[str, str]] = [
             "the invite link in an email. **No bearer token: the link's token is "
             "the credential**, and every link that opens nothing is one `404` "
             "with one body. The clip goes straight from the browser to the video "
-            "host; the host's webhook (`/callbacks/mux`) says when it is in."
+            "host; the host's webhook (`/callbacks/mux`) says when it is in. "
+            "A mentor watches theirs, signed in, at `/me/thank-you` (decision 373)."
         ),
     },
     {
@@ -653,6 +655,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(me_referrals.router)
     application.include_router(me_attribution.router)
     application.include_router(me_notices.router)
+    application.include_router(me_thank_you.router)
     application.include_router(invites.router)
     application.include_router(me_reviews.router)
     application.include_router(me_writing_assist.router)

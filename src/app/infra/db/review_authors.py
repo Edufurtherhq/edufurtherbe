@@ -33,7 +33,7 @@ from app.infra.db.models.user import User
 from app.infra.db.predicates import LIVE
 from app.infra.db.qualifications import top_qualification
 
-__all__ = ["author_columns", "author_session_id", "with_author"]
+__all__ = ["author_columns", "author_session_id", "last_initial", "with_author"]
 
 _QUALIFICATION = top_qualification(User.id, name="author_qualification")
 
@@ -44,15 +44,23 @@ def _author_gone() -> Any:
     return User.id.is_(None)
 
 
+def last_initial(last_name: Any) -> Any:
+    """**The one surname a mentee's words to a mentor carry**: its first
+    letter, or null. A review's byline and a thank-you clip (decision 373).
+
+    `nullif`, because `left('', 1)` is `''` rather than null and a client
+    concatenating renders "Fauziyah .". Both name columns are nullable, and
+    the migrated rows do not go through the boundary that turns an emptied
+    string into null.
+    """
+    return func.nullif(func.left(last_name, 1), "")
+
+
 def author_columns() -> tuple[Any, ...]:
     """The author's public attribution, null for a deleted author."""
     return (
         User.first_name.label("author_first_name"),
-        # `nullif`, because `left('', 1)` is `''` rather than null and a client
-        # concatenating renders "Fauziyah .". Both name columns are nullable,
-        # and the migrated rows do not go through the boundary that turns an
-        # emptied string into null.
-        func.nullif(func.left(User.last_name, 1), "").label("author_last_initial"),
+        last_initial(User.last_name).label("author_last_initial"),
         _QUALIFICATION.c.institution.label("author_institution"),
         # `reviewed_by` is NOT NULL and restricts, so the only way the join
         # finds no user is `LIVE` refusing one.

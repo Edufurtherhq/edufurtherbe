@@ -966,6 +966,18 @@ class Settings(BaseSettings):
         default=None, validation_alias=env_key("mux_signing_private_key")
     )
 
+    #: Mentors see their thank-you videos (decision 373). **Off by default**,
+    #: and off `GET /me/thank-you` answers `404` to everyone. On, production
+    #: also needs the team video and Mux (`production_gaps`).
+    thank_you_reveal_enabled: bool = Field(
+        default=False, validation_alias=env_key("thank_you_reveal_enabled")
+    )
+    #: The team's own thank-you video on Mux, a **signed** playback id. Unset,
+    #: the reveal is not ready and answers `404`, so no mentor sees half of it.
+    thank_you_team_playback_id: str | None = Field(
+        default=None, validation_alias=env_key("thank_you_team_playback_id")
+    )
+
     @field_validator(
         "mux_token_id",
         "mux_token_secret",
@@ -1087,6 +1099,7 @@ class Settings(BaseSettings):
         "analytics_api_host",
         "analytics_project_id",
         "emailit_api_base",
+        "thank_you_team_playback_id",
         mode="before",
     )
     @classmethod
@@ -1290,6 +1303,10 @@ PRODUCTION_REQUIRED = (
 #: What production needs once `WRITING_ASSIST_ENABLED` is on (decision 267).
 WRITING_ASSIST_REQUIRED = ("ai_router_url", "ai_router_private_key")
 
+#: What production needs once `THANK_YOU_REVEAL_ENABLED` is on (decision 373):
+#: the team video, and Mux to sign it (its five settings are all or none).
+THANK_YOU_REVEAL_REQUIRED = ("thank_you_team_playback_id", "mux_token_id")
+
 
 #: What analytics needs once `ANALYTICS_ENABLED` is on, in every environment.
 ANALYTICS_REQUIRED = ("analytics_host", "analytics_project_token")
@@ -1340,6 +1357,8 @@ def production_gaps(settings: Settings) -> list[str]:
     # Required only while the writing assistant is on: off, nothing calls it.
     if settings.writing_assist_enabled:
         gaps += _unset(settings, WRITING_ASSIST_REQUIRED)
+    if settings.thank_you_reveal_enabled:
+        gaps += _unset(settings, THANK_YOU_REVEAL_REQUIRED)
     return gaps
 
 
