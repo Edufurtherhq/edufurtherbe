@@ -128,6 +128,10 @@ subdomain.
   id and its variables, tracking off, the outbox row id as `Idempotency-Key`
   (Emailit replays the first answer for 24 hours, which covers the drain's five
   hourly attempts), and a 429 waited out. `loops:` or no prefix is Loops.
+  Only a success is replayed: a request that fails with any error stores
+  nothing and releases the key, so a retry after a 4xx or 5xx sends afresh
+  (<https://emailit.com/docs/api-reference/idempotency>). Only the key is
+  compared, never the body, which the row id being one message makes safe.
   An unknown prefix is refused, not stripped.
 - **A sender with no key fails the row, naming the key**; it never falls back
   to the other sender. Production refuses to start without `EMAILIT_API_KEY`
@@ -135,14 +139,21 @@ subdomain.
 - **Variables:** Emailit publishes no variable list, so every Temple
   placeholder in the template's subject, HTML and text is what it declares, and
   the same refusal as Loops applies (an unresolvable name fails the row; no
-  placeholder at all is refused). The template's `from` is the sender. Use an
+  placeholder at all is refused; Emailit's built-ins such as
+  `{{unsubscribe_url}}` and `{{cf.key}}` are not ours to fill). The template's
+  `from` is the sender, and the template is read once per request or sweep,
+  since an edit keeps its id. Use an
   id (`tem_...`), not an alias: Emailit reads templates by id only.
 - **Escaping:** Temple inserts values exactly as passed
   (<https://emailit.com/docs/templates/temple/>), so the backend escapes every
-  variable except `emailSubject` (use it only in the subject), and turns line
-  breaks into `<br>`.
+  variable except `emailSubject`, and turns line breaks into `<br>`. A
+  template showing `emailSubject` in its HTML or text is refused: it is sent
+  raw and carries names people chose.
+- **The thank-you contacts** (decision 372) are escaped by the same helper:
+  Emailit renders contact fields raw too.
 - `EMAIL_BCC` adds a BCC per email on Emailit (Loops keeps its BCC in the
-  template): `mentor_application_received` BCCs the mentor team.
+  template): `mentor_application_received` BCCs the mentor team. Only an email
+  only staff receive may carry one; start-up refuses any other key.
 
 ### 2. Sending subdomains, not just senders, separate the reputations
 

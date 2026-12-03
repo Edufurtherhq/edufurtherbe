@@ -478,7 +478,9 @@ class Settings(BaseSettings):
 
     #: Who is BCC'd on an email Emailit sends, as ``{notification: address}``
     #: (one address, or several comma-separated in the JSON spelling). Emailit
-    #: only: a Loops template carries its own BCC, set in Loops.
+    #: only: a Loops template carries its own BCC, set in Loops. Only an email
+    #: only staff receive may carry one, checked at start-up
+    #: (`notifications.email_bcc_gaps`; ``core`` cannot name the emails).
     email_bcc: Annotated[dict[str, str], NoDecode] = Field(
         default_factory=dict, validation_alias=env_key("email_bcc")
     )
@@ -1373,13 +1375,6 @@ def analytics_gaps(settings: Settings, *, erase: bool = False) -> list[str]:
     return _unset(settings, ANALYTICS_REQUIRED + (ANALYTICS_ERASE_REQUIRED if erase else ()))
 
 
-def _routes_to_emailit(value: str) -> bool:
-    try:
-        return split_template(value)[0] == EMAILIT
-    except ValueError:
-        return False
-
-
 def production_gaps(settings: Settings) -> list[str]:
     """Every reason ``settings`` is unfit for production, empty when it is fit.
 
@@ -1394,11 +1389,21 @@ def production_gaps(settings: Settings) -> list[str]:
         gaps.append("CORS_ORIGINS is empty")
     if settings.debug:
         gaps.append(f"{env_key('debug')} is on")
+    # Every template value's prefix is read here, so a typo such as
+    # ``emialit:`` stops the deploy rather than failing each send.
+    routed: list[str | None] = []
+    for name, templates in (
+        ("email_templates", settings.email_templates),
+        ("whatsapp_templates", settings.whatsapp_templates),
+    ):
+        for key, value in templates.items():
+            try:
+                routed.append(split_template(value)[0])
+            except ValueError as exc:
+                gaps.append(f"{env_key(name)} {key}: {exc}")
     # Required once any email is routed to Emailit: without the key each of
     # those sends fails, where Loops' key alone looks configured.
-    if not _is_set(settings.emailit_api_key) and any(
-        _routes_to_emailit(value) for value in settings.email_templates.values()
-    ):
+    if EMAILIT in routed and not _is_set(settings.emailit_api_key):
         gaps.append(f"{env_key('emailit_api_key')} is not set but an email template is emailit:")
     # Required only while the writing assistant is on: off, nothing calls it.
     if settings.writing_assist_enabled:

@@ -75,7 +75,7 @@ from app.domain.thank_you_videos import (
 )
 from app.infra.clients.ai_router import load_signing_key
 from app.infra.clients.emailit_audiences import audiences_for
-from app.infra.clients.notifications import live_notifier
+from app.infra.clients.notifications import email_bcc_gaps, live_notifier
 from app.infra.clients.posthog_errors import SHUTDOWN_DEADLINE, error_reporter_for
 from app.infra.clients.video_host import video_host_for
 from app.infra.clients.web_push import sender_for
@@ -525,6 +525,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Analytics on but unconfigured would queue every event and send none.
     if gaps := analytics_gaps(resolved):
         raise ConfigurationError("ANALYTICS_ENABLED is on but " + "; ".join(gaps) + ".")
+    # A BCC copies the team, so only on an email only staff receive.
+    if gaps := email_bcc_gaps(resolved):
+        raise ConfigurationError("; ".join(gaps) + ".")
     # The writing assistant's key is parsed at boot while it is on (decision 267).
     if resolved.writing_assist_enabled and resolved.ai_router_private_key is not None:
         load_signing_key(resolved.ai_router_private_key.get_secret_value())

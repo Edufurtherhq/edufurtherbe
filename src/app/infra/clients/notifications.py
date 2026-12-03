@@ -42,6 +42,7 @@ import httpx
 from app.core.config import EMAILIT, LOOPS, ZERNIO, Settings, env_key, split_template
 from app.core.errors import AppError, ConfigurationError
 from app.domain.email_lines import LINE_VARIABLES
+from app.domain.email_registry import READ_BY_ADMINS
 from app.domain.enums import EmailLine
 from app.domain.messages import LineNote, MessageContext, build_variables
 from app.domain.notifications import Channel, Notification
@@ -65,6 +66,7 @@ __all__ = [
     "ProviderTemplates",
     "TemplateRoute",
     "ZernioNotifier",
+    "email_bcc_gaps",
     "escaped_variables",
     "template_for",
     "template_route",
@@ -401,9 +403,9 @@ class EmailitNotifier:
                 "variables": escaped_variables(variables, line_breaks=True),
                 "tracking": False,
             }
-            bcc = self._settings.email_bcc.get(str(notification)) if self._settings else None
-            if bcc and bcc.strip():
-                payload["bcc"] = bcc.strip()
+            if bcc := _bcc(self._settings, notification):
+                # Emailit takes a list (Send an email: ``bcc`` string or string[]).
+                payload["bcc"] = bcc
             self._api.send(
                 "POST",
                 "/emails",
@@ -556,3 +558,27 @@ def notifier_for(settings: Settings) -> EmailNotifier | NullNotifier:
     `NullNotifier` that records what it would have sent. The one place either
     is built."""
     return live_notifier(settings) or NullNotifier()
+
+
+def email_bcc_gaps(settings: Settings) -> list[str]:
+    """Each ``EMAIL_BCC`` key that is not a staff-only email, as the operator
+    reads it; empty when every one is. Checked by the web app at start-up in
+    every environment: a BCC on a member's email copies the team on their mail.
+    """
+    allowed = {str(email) for email in READ_BY_ADMINS}
+    return [
+        f"{env_key('email_bcc')} names {key!r}, which is not an email only staff receive "
+        f"(allowed: {', '.join(sorted(allowed))})"
+        for key in settings.email_bcc
+        if key not in allowed
+    ]
+
+
+def _bcc(settings: Settings | None, notification: Notification) -> list[str]:
+    """The addresses ``EMAIL_BCC`` copies on this email, or a refusal for one
+    a member receives (the start-up check should have stopped it)."""
+    value = settings.email_bcc.get(str(notification), "") if settings else ""
+    addresses = [part.strip() for part in value.split(",") if part.strip()]
+    if addresses and notification not in READ_BY_ADMINS:
+        raise DeliveryError(f"EMAIL_BCC on {notification}, which a member receives")
+    return addresses

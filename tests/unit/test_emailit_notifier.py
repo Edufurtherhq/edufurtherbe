@@ -27,10 +27,12 @@ from app.infra.clients.notifications import (
     EmailitNotifier,
     EmailNotifier,
     LoopsNotifier,
+    email_bcc_gaps,
     live_notifier,
     template_route,
 )
-from app.infra.clients.templates import StaticTemplates
+from app.infra.clients.templates import EmailitTemplates, StaticTemplates
+from app.main import create_app
 
 RENEWED = Notification.CREDITS_RENEWED
 GRANTED = Notification.CREDITS_GRANTED
@@ -339,7 +341,7 @@ def test_the_bcc_is_configuration_and_only_on_its_own_email() -> None:
         context=sample_context(APPLICATION, "default"),
     )
 
-    assert json.loads(provider.sends[0].content)["bcc"] == "team@edufurther.example"
+    assert json.loads(provider.sends[0].content)["bcc"] == ["team@edufurther.example"]
 
     # Not on another email sent through the same notifier.
     renewed = Emailit({"tem_x": template()})
@@ -440,3 +442,146 @@ def test_a_template_is_read_once_per_process() -> None:
     send(notifier)
 
     assert len([r for r in provider.seen if r.method == "GET"]) == 1
+
+
+# --------------------------------------------------------------------------
+# Review fixes: the subject stays out of HTML, reads retry, built-ins, BCC
+# --------------------------------------------------------------------------
+
+WINDOW = Notification.MESSAGE_IN_SESSION_WINDOW
+
+
+@pytest.mark.parametrize("part", ["html", "text"])
+def test_a_template_showing_the_subject_outside_the_subject_is_refused(part: str) -> None:
+    """``emailSubject`` is sent unescaped (an inbox shows a header as text), and
+    it carries names people chose, so Temple must never put it in a body."""
+    found = template() | {part: "<title>{{ emailSubject }}</title>{{emailHeading}}"}
+    provider = Emailit({"tem_x": found})
+
+    with pytest.raises(DeliveryError, match="emailSubject"):
+        send(only_emailit(provider))
+    assert provider.sends == []
+
+
+def test_a_hostile_sender_reaches_the_subject_raw_and_the_body_escaped() -> None:
+    """The window email's subject names the sender: raw in ``emailSubject``,
+    which this template shows only as the subject, and escaped everywhere else."""
+    provider = Emailit(
+        {"tem_msg": template(html="{{emailHeading}} {{senderFirstName}} {{chatUrl}}")}
+    )
+    configured = settings(email_templates={str(WINDOW): "emailit:tem_msg"})
+    context = sample_context(WINDOW, "default")
+    context = dataclasses.replace(context, extras={**context.extras, "sender_first_name": HOSTILE})
+
+    send(emailit_notifier(provider, configured), WINDOW, context=context)
+
+    variables = sent_variables(provider)
+    assert variables["emailSubject"].startswith(HOSTILE)
+    assert variables["senderFirstName"] == HOSTILE_ESCAPED
+    assert variables["emailHeading"].startswith(HOSTILE_ESCAPED)
+
+
+def test_the_bcc_is_sent_as_a_list() -> None:
+    provider = Emailit({"tem_app": template(html="Hi {{recipientFirstName}} {{mentorName}}")})
+    configured = settings(
+        email_templates={str(APPLICATION): "emailit:tem_app"},
+        email_bcc={str(APPLICATION): "a@edufurther.example, b@edufurther.example"},
+    )
+    found = provider.templates["tem_app"]
+    provider.templates["tem_app"] = found | {"subject": "New mentor application"}
+
+    send(
+        emailit_notifier(provider, configured),
+        APPLICATION,
+        context=sample_context(APPLICATION, "default"),
+    )
+
+    assert json.loads(provider.sends[0].content)["bcc"] == [
+        "a@edufurther.example",
+        "b@edufurther.example",
+    ]
+
+
+def test_a_rate_limited_template_read_is_waited_out() -> None:
+    calls: list[int] = []
+    pauses: list[float] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            calls.append(1)
+            return httpx.Response(429 if len(calls) == 1 else 200, json=template())
+        return httpx.Response(200, json={"object": "email"})
+
+    api = EmailitApi(
+        "emailit-key", EMAILIT_API, httpx.Client(transport=httpx.MockTransport(handle))
+    )
+    configured = settings(email_templates={str(RENEWED): "emailit:tem_x"})
+    notifier = EmailitNotifier(
+        api, EmailitTemplates(api, sleep=pauses.append), sleep=pauses.append
+    ).with_settings(configured)
+
+    send(notifier)
+
+    assert len(calls) == 2
+    assert len(pauses) == 1
+
+
+def test_emailit_built_ins_are_not_template_variables() -> None:
+    """A built-in such as ``{{unsubscribe_url}}`` or ``{{cf.key}}`` is Emailit's,
+    so it must not fail every send as a variable nothing can produce."""
+    html = (
+        "{{emailHeading}} {{unsubscribe_url}} {{ manage_subscriptions_url }} {{cf.plan}}"
+        " {{custom_fields.x}} {{global.footer}} {{contact.first_name}} {{webview_url}}"
+        " {{#unless creditCount}}{{/unless}} {{#each buttonLabel}}{{/each}} {{else if buttonUrl}}"
+    )
+    provider = Emailit({"tem_x": template(html=html)})
+
+    send(only_emailit(provider))
+
+    assert set(sent_variables(provider)) >= {"emailHeading", "creditCount", "buttonUrl"}
+    assert not set(sent_variables(provider)) & {
+        "unsubscribe_url",
+        "manage_subscriptions_url",
+        "cf",
+        "custom_fields",
+        "global",
+        "contact",
+        "webview_url",
+        "else",
+    }
+
+
+def test_production_names_a_mistyped_template_prefix() -> None:
+    gaps = production_gaps(
+        settings(
+            email_templates={str(RENEWED): "emialit:tem_x"},
+            whatsapp_templates={str(RENEWED): "zernoi:wa_1"},
+        )
+    )
+
+    assert any("emialit" in gap and str(RENEWED) in gap for gap in gaps)
+    assert any("zernoi" in gap for gap in gaps)
+    assert not any(
+        "unknown provider" in gap
+        for gap in production_gaps(settings(email_templates={str(RENEWED): "emailit:tem_x"}))
+    )
+
+
+@pytest.mark.parametrize(
+    ("key", "named"),
+    [("credits_renewed", "credits_renewed"), ("not_an_email", "not_an_email")],
+)
+def test_a_bcc_on_anything_but_a_staff_email_is_refused_at_start_up(key: str, named: str) -> None:
+    """A BCC on a member's email would copy the team on somebody's private mail."""
+    refused = settings(email_bcc={key: "team@edufurther.example"})
+
+    assert any(named in gap for gap in email_bcc_gaps(refused))
+    with pytest.raises(ConfigurationError, match=named):
+        create_app(refused)
+
+
+def test_a_bcc_on_the_application_email_is_accepted() -> None:
+    fine = settings(email_bcc={str(APPLICATION): "team@edufurther.example"})
+
+    assert email_bcc_gaps(fine) == []
+    assert create_app(fine).state.settings is fine

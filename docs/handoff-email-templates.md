@@ -63,8 +63,13 @@ Emailit template:
   fails the send, as on Loops.
 - **Set the template's From address**: the backend sends from it.
 - **Hand over the id** (`tem_...`), not the alias.
-- `emailSubject` only in the subject: every other value arrives HTML-escaped,
-  with line breaks as `<br>`.
+- `emailSubject` only in the subject, never in the HTML or text (not in
+  `<mj-title>` or an `aria-label` either): a template that shows it there is
+  refused. Every other value arrives HTML-escaped, with line breaks as `<br>`.
+- **Double-quoted attributes only** (`href="{{buttonUrl}}"`): `'` is not
+  escaped, so a value in a single-quoted or unquoted attribute could break out.
+- Emailit built-ins (`{{unsubscribe_url}}`, `{{cf.key}}`, `{{global.key}}`)
+  are not filled by the backend; on an API send only `global.*` has a value.
 - A BCC is configuration (`EMAIL_BCC`), not part of the template.
 - The Messages template: `sessionName` is never empty (it falls back to
   "Mentorship session" on the unread emails). To show a block only on

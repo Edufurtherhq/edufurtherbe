@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import logging
 import re
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Protocol
 from urllib.parse import quote
@@ -23,10 +25,12 @@ from urllib.parse import quote
 import httpx
 
 from app.core.errors import UpstreamError
-from app.infra.clients.emailit import EmailitApi
+from app.infra.clients.emailit import EmailitApi, EmailitError
 from app.infra.http.client import shared
+from app.infra.http.retry import send_with_backoff
 
 __all__ = [
+    "EMAILIT_BUILT_INS",
     "LOOPS_TRANSACTIONAL_API",
     "PER_PAGE",
     "TEMPLE_NAME",
@@ -35,6 +39,7 @@ __all__ = [
     "LoopsTemplates",
     "StaticTemplates",
     "TemplateVariables",
+    "temple_names",
 ]
 
 logger = logging.getLogger(__name__)
@@ -157,18 +162,60 @@ class LoopsTemplates:
 
 
 #: A Temple placeholder's variable (Emailit's template language): ``{{ name }}``,
-#: ``{{name|"fallback"}}``, ``{{#if name}}``, or a dotted path whose first part is
-#: the variable. ``{{else}}`` and ``{{/if}}`` name none.
-TEMPLE_NAME = re.compile(r"\{\{\s*(?:#if\s+)?([A-Za-z_][A-Za-z0-9_]*)[^}]*\}\}")
+#: ``{{name|"fallback"}}``, a block helper's argument (``{{#if name}}``,
+#: ``{{#unless name}}``, ``{{else if name}}``), or a dotted path's first part.
+#: ``{{else}}`` and a closing ``{{/if}}`` name none.
+TEMPLE_NAME = re.compile(r"\{\{\s*(?:#\w+\s+|else\s+if\s+)?([A-Za-z_][A-Za-z0-9_]*)[^}]*\}\}")
 TEMPLE_KEYWORDS = frozenset({"else"})
+
+#: Names Emailit fills itself or reserves (Temple: "Built-in variables"),
+#: compared lower-case since its legacy merge tags match in any case. Not ours
+#: to produce, so never a reason to refuse a send. Only ``global`` is filled on
+#: an API send; the rest render empty there.
+EMAILIT_BUILT_INS = frozenset(
+    {
+        "global",
+        "cf",
+        "custom_fields",
+        "contact",
+        "email",
+        "first_name",
+        "last_name",
+        "tags",
+        "score",
+        "unsubscribe_url",
+        "manage_subscriptions_url",
+        "webview_url",
+        "payload",
+        "meta",
+        "run",
+        "automation",
+        "step",
+    }
+)
+
+#: Sent unescaped (`notifications.PLAIN_TEXT_VARIABLES`), so allowed only in a
+#: template's subject.
+SUBJECT_ONLY = "emailSubject"
+
+
+def temple_names(content: str) -> frozenset[str]:
+    """The variables ``content``'s placeholders name, built-ins left out."""
+    return frozenset(
+        name
+        for name in TEMPLE_NAME.findall(content)
+        if name not in TEMPLE_KEYWORDS and name.lower() not in EMAILIT_BUILT_INS
+    )
 
 
 @dataclass(frozen=True, slots=True)
 class EmailitTemplate:
-    """What a send needs from an Emailit template: its variables and sender."""
+    """What a send needs from an Emailit template: its variables, its sender,
+    and whether its body shows ``emailSubject`` (which refuses it)."""
 
     declared: frozenset[str]
     sender: str | None
+    subject_in_body: bool = False
 
 
 class EmailitTemplates:
@@ -178,34 +225,61 @@ class EmailitTemplates:
     provider stays the source of truth, as `LoopsTemplates` makes Loops, and a
     template edit is honoured without a deploy.
 
-    **One read per template per process**, by id: an Emailit id (``tem_...``)
-    is one exact version, so what it declares cannot change under it. Nothing
-    lists them all, unlike Loops: the list returns only published versions and
-    no content by default, and a send names one id.
+    **One read per template per instance**, which lives for one request's sends
+    or one sweep (`live_notifier` builds one each time). Not process-wide: an
+    update keeps the template's id (Update a template edits "one template
+    version" in place), so a cache that outlived the sweep would send an edited
+    template with the variables it used to declare. A 429 on the read is waited
+    out, as on the send.
 
     **A template with no placeholder declares nothing**, which `build_variables`
     refuses, as for an unpublished Loops template: every platform email has at
     least its subject and button link.
 
+    **A template showing ``emailSubject`` in its HTML or text is refused.** That
+    value is sent unescaped, because an inbox shows a subject as text, and it
+    carries names people chose; Temple escapes nothing, so in a body it would be
+    live markup.
+
     The template's ``from`` is its sender: Emailit's send requires one, and
     keeping it on the template is how a Loops template carries its own.
     """
 
-    def __init__(self, api: EmailitApi) -> None:
+    def __init__(self, api: EmailitApi, *, sleep: Callable[[float], None] = time.sleep) -> None:
         self._api = api
         self._cache: dict[str, EmailitTemplate] = {}
+        # Injected so a 429 test asserts the wait without spending it.
+        self._sleep = sleep
 
     def declared(self, template_id: str) -> frozenset[str]:
-        return self.template(template_id).declared
+        return self._read(template_id).declared
 
     def template(self, template_id: str) -> EmailitTemplate:
+        """The template to send, or `EmailitError` for one showing the subject
+        in its body."""
+        found = self._read(template_id)
+        if found.subject_in_body:
+            raise EmailitError(
+                f"template {template_id} shows {{{{{SUBJECT_ONLY}}}}} in its HTML or text; "
+                "it is sent unescaped, so it may appear only in the subject"
+            )
+        return found
+
+    def _read(self, template_id: str) -> EmailitTemplate:
         if template_id not in self._cache:
             self._cache[template_id] = self._fetch(template_id)
         return self._cache[template_id]
 
     def _fetch(self, template_id: str) -> EmailitTemplate:
-        found = self._api.json(self._api.send("GET", f"/templates/{quote(template_id, safe='')}"))
-        content = " ".join(str(found.get(part) or "") for part in ("subject", "html", "text"))
-        names = frozenset(TEMPLE_NAME.findall(content)) - TEMPLE_KEYWORDS
+        response = self._api.send(
+            "GET",
+            f"/templates/{quote(template_id, safe='')}",
+            attempt=lambda call: send_with_backoff(call, self._sleep),
+        )
+        found = self._api.json(response)
+        body = " ".join(str(found.get(part) or "") for part in ("html", "text"))
+        names = temple_names(f"{found.get('subject') or ''} {body}")
         sender = found.get("from")
-        return EmailitTemplate(names, str(sender) if sender else None)
+        return EmailitTemplate(
+            names, str(sender) if sender else None, SUBJECT_ONLY in temple_names(body)
+        )
