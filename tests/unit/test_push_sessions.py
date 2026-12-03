@@ -43,7 +43,7 @@ def push(
         notification=notification,
         session_id=SID,
         other_name="Ada",
-        unread=3,
+        badge=3,
         ttl=spec.ttl,
     )
 
@@ -166,7 +166,7 @@ def test_a_party_who_left_reads_with_a_capital() -> None:
         notification=Notification.SESSION_CANCELLED,
         session_id=SID,
         other_name="your mentor",
-        unread=0,
+        badge=0,
         ttl=spec.ttl,
     )
 
@@ -193,7 +193,7 @@ def test_ttl_and_urgency_stay_out_of_the_payload() -> None:
 
 
 def test_a_message_push_opens_the_chat_the_emails_link() -> None:
-    sent = message_push(SID, "Ada", None, unread=1)
+    sent = message_push(SID, "Ada", None, badge=1)
 
     assert opens(sent.url) == f"/messages?with={SID}"
 

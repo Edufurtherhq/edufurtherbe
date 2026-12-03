@@ -45,7 +45,7 @@ from app.infra.clients.emailit_audiences import AudiencesPort, OptOutRestoreFail
 from app.infra.clients.web_push import PushOutcome, PushTarget, WebPushPort, fan_out
 from app.infra.db.analytics_persons import with_person_properties
 from app.infra.db.analytics_scope import sendable
-from app.infra.db.chat_store import unread_totals
+from app.infra.db.chat_store import badge
 from app.infra.db.chunks import chunked
 from app.infra.db.credit_store import expiring_on
 from app.infra.db.email_lines import LineOverrides, load_line_overrides
@@ -602,7 +602,7 @@ async def _push(
             if named is not None
             else DELETED_PARTY_LABELS[other_role]
         ),
-        unread=(await unread_totals(session, recipient)).total,
+        badge=await badge(session, recipient),
         ttl=left,
     )
     targets = [PushTarget(b.endpoint, b.p256dh, b.auth) for b in browsers]

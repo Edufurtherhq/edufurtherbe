@@ -88,7 +88,7 @@ async def push_message_callback(request: Request, session: SessionDep) -> int:
     )
     outcomes: list[PushOutcome] = []
     if facts is not None and sender is not None and browsers:
-        push = message_push(facts.sender_id, facts.first_name, facts.last_name, unread=facts.unread)
+        push = message_push(facts.sender_id, facts.first_name, facts.last_name, badge=facts.badge)
         targets = [PushTarget(row.endpoint, row.p256dh, row.auth) for row in browsers]
         ids = [row.id for row in browsers]
         # **The read ends before any push goes out**: a slow push service must

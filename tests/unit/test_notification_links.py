@@ -84,7 +84,7 @@ def test_a_session_push_carries_its_kind() -> None:
         notification=Notification.REQUEST_ACCEPTED,
         session_id=SID,
         other_name="Ada",
-        unread=0,
+        badge=0,
         ttl=spec.ttl,
     )
 
@@ -94,7 +94,7 @@ def test_a_session_push_carries_its_kind() -> None:
 
 
 def test_a_message_push_is_the_message_campaign() -> None:
-    sent = message_push(SID, "Ada", None, unread=1)
+    sent = message_push(SID, "Ada", None, badge=1)
 
     assert sent.url == (
         f"/messages?with={SID}&utm_source=push&utm_medium=notification&utm_campaign=message"
