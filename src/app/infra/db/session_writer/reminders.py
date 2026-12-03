@@ -29,6 +29,7 @@ from app.infra.db.models.sessions import (
     Session,
 )
 from app.infra.db.outbox import enqueue
+from app.infra.db.pending_requests import upcoming_session
 from app.infra.db.review_eligibility import already_reviewed
 
 logger = logging.getLogger(__name__)
@@ -102,7 +103,7 @@ async def upcoming_confirmed(
     """
     rows = await session.execute(
         select(Session.id, Session.starts_at)
-        .where(Session.status == SessionStatus.CONFIRMED, Session.starts_at > now)
+        .where(*upcoming_session(now))
         .order_by(Session.starts_at, Session.id)
     )
     return [(row.id, row.starts_at) for row in rows]

@@ -52,8 +52,10 @@ async def test_only_upcoming_confirmed_sessions_are_listed(db_engine: AsyncEngin
     assert not {past, cancelled, pending} & found
 
 
-async def test_a_dry_run_publishes_nothing(db_engine: AsyncEngine) -> None:
-    await a_session(db_engine, status="confirmed", starts_at=NOW + dt.timedelta(days=2))
+async def test_a_dry_run_lists_the_session_and_publishes_nothing(
+    db_engine: AsyncEngine, capsys: pytest.CaptureFixture[str]
+) -> None:
+    ahead = await a_session(db_engine, status="confirmed", starts_at=NOW + dt.timedelta(days=2))
     scheduler = FakeScheduler()
 
     code = await run(
@@ -61,6 +63,7 @@ async def test_a_dry_run_publishes_nothing(db_engine: AsyncEngine) -> None:
     )
 
     assert code == 0
+    assert f"{ahead}  s24,s1,s30,s5" in capsys.readouterr().out
     assert scheduler.published == []
 
 
@@ -78,13 +81,16 @@ async def test_apply_publishes_each_reminder_still_ahead_to_the_reminder_callbac
     )
 
     assert code == 0
-    by_session: dict[str, list[str]] = {}
-    for message in scheduler.published:
-        assert message["url"] == CALLBACK
-        body = message["body"]
-        by_session.setdefault(body["session_id"], []).append(body["kind"])
-    assert sorted(by_session[str(far)]) == ["s1", "s24", "s30", "s5"]
-    assert sorted(by_session[str(near)]) == ["s30", "s5"]
+    assert {m["url"] for m in scheduler.published} == {CALLBACK}
+    mine = sorted(
+        (m["body"]["session_id"], m["body"]["kind"])
+        for m in scheduler.published
+        if m["body"]["session_id"] in {str(far), str(near)}
+    )
+    assert mine == sorted(
+        [(str(far), k) for k in ("s24", "s1", "s30", "s5")]
+        + [(str(near), k) for k in ("s30", "s5")]
+    )
 
 
 async def test_a_scheduler_that_refuses_exits_nonzero(db_engine: AsyncEngine) -> None:

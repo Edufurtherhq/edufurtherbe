@@ -35,6 +35,7 @@ from app.infra.clients.meetings import (
 )
 from app.infra.clients.scheduler import SchedulerPort
 from app.infra.db.models.sessions import FREES_THE_HOUR, Session
+from app.infra.db.pending_requests import upcoming_session
 from app.infra.db.predicates import session_ends
 from app.infra.db.session_writer.meetings import (
     ReleaseOutcome,
@@ -102,11 +103,10 @@ def _migrated_unconfirmed(now: dt.datetime) -> tuple[ColumnElement[bool], ...]:
     """A loaded session the new app has not confirmed: confirmed, from the
     legacy load, with an offering, still ahead, and no calendar event."""
     return (
-        Session.status == SessionStatus.CONFIRMED,
+        *upcoming_session(now),
         Session.legacy_bubble_id.is_not(None),
         Session.session_type_id.is_not(None),
         Session.external_calendar_event_id.is_(None),
-        Session.starts_at > now,
     )
 
 
