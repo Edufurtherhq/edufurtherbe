@@ -22,9 +22,9 @@ from app.domain.attendance import PRESENCE_REPORTING
 from app.domain.enums import ApprovalStatus, ListingStatus, PrimaryRole, SignupSource
 from app.infra.db.catalogue_store import LIKE_ESCAPE, escape_like
 from app.infra.db.models.admin import AdminUser
-from app.infra.db.models.mentoring import MentorProfile
+from app.infra.db.models.mentoring import MenteeGoal, MentorProfile
 from app.infra.db.models.sessions import Session
-from app.infra.db.models.user import User
+from app.infra.db.models.user import User, UserOnboarding
 
 
 def session_ends() -> Any:
@@ -95,6 +95,23 @@ def has_mentor_profile(user_id: Any) -> Any:
     """Whether `user_id` has a mentor profile at all, soft-deleted or not: the
     fact `finishes_as_mentee` reads, so onboarding and the bio draft agree."""
     return exists().where(MentorProfile.user_id == user_id)
+
+
+def onboarding_finished() -> Any:
+    """**The one statement of finished onboarding**: ``completed_at`` is set
+    (decision 261), whatever today's bar would ask of a migrated member. `/me`,
+    the booking gate, credits and the Emailit audiences all read it."""
+    return UserOnboarding.completed_at.is_not(None)
+
+
+def onboarded(user_id: Any) -> Any:
+    """`user_id` finished onboarding (`onboarding_finished`), as an ``EXISTS``."""
+    return exists().where(UserOnboarding.user_id == user_id, onboarding_finished())
+
+
+def has_mentee_goal(user_id: Any) -> Any:
+    """`user_id` has a mentee goal: what makes somebody a mentee (package D2)."""
+    return exists().where(MenteeGoal.user_id == user_id)
 
 
 def has_primary_role(role: PrimaryRole) -> Any:

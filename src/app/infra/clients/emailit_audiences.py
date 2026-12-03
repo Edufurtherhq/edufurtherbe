@@ -18,6 +18,14 @@ goes, so the address is the handle and no Emailit id is kept.
 
 `delete_contact` is account purge's, beside `LoopsContacts.delete`, so a purged
 account leaves nothing at Emailit either.
+
+**Leaving an audience keeps an opt-out.** `remove_from_audience` deletes only a
+subscribed membership: deleting an unsubscribed one would erase the only record
+that the person opted out of that audience (Remove a subscriber). A campaign's
+unsubscribe link turns off every audience the contact is on but not the
+contact's own flag (Unsubscribes), so `standing` lets a caller see an
+opt-out in another audience before adding, by `_standing`, the one opt-out
+rule `add_to_audience` and `retag` use too.
 """
 
 from __future__ import annotations
@@ -25,7 +33,7 @@ from __future__ import annotations
 import enum
 import logging
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 from urllib.parse import quote
@@ -34,6 +42,7 @@ import httpx
 
 from app.core.config import Settings
 from app.domain.emails import normalise_email
+from app.domain.member_sync import ROLE_FIELD, ObservedSubscriber
 from app.infra.clients.emailit import EmailitApi, EmailitError, emailit_api
 from app.infra.http.retry import backoff_for, doubling_backoff
 
@@ -50,6 +59,12 @@ __all__ = [
 ]
 
 logger = logging.getLogger(__name__)
+
+#: Subscribers per page when listing an audience: Emailit's maximum.
+PAGE_SIZE = 100
+#: Pages read from one audience before giving up: a guard against a pager that
+#: never ends, far above any audience this platform has (100,000 members).
+MAX_PAGES = 1000
 
 #: Tries at putting back an opt-out Emailit undid. Setting ``subscribed: false``
 #: is idempotent, so unlike `send_with_backoff` a 5xx or a timeout is retried too.
@@ -107,6 +122,14 @@ class AudiencesPort(Protocol):
 
     def retag(self, email: str, tag: str, audience_id: str) -> AudienceOutcome: ...
 
+    def remove_tags(self, email: str, tags: Sequence[str]) -> None: ...
+
+    def remove_from_audience(self, email: str, audience_id: str) -> bool: ...
+
+    def standing(self, email: str, audience_id: str) -> AudienceOutcome | None: ...
+
+    def subscribers(self, audience_id: str) -> Iterator[tuple[str, ObservedSubscriber]]: ...
+
     def delete_contact(self, email: str) -> None: ...
 
 
@@ -128,6 +151,21 @@ class NullAudiences:
     def retag(self, email: str, tag: str, audience_id: str) -> AudienceOutcome:
         del email, tag, audience_id
         return AudienceOutcome.NOT_CONFIGURED
+
+    def remove_tags(self, email: str, tags: Sequence[str]) -> None:
+        del email, tags
+
+    def remove_from_audience(self, email: str, audience_id: str) -> bool:
+        del email, audience_id
+        return False
+
+    def standing(self, email: str, audience_id: str) -> AudienceOutcome | None:
+        del email, audience_id
+        return None
+
+    def subscribers(self, audience_id: str) -> Iterator[tuple[str, ObservedSubscriber]]:
+        del audience_id
+        return iter(())
 
     def delete_contact(self, email: str) -> None:
         del email
@@ -238,15 +276,58 @@ class EmailitAudiences:
         """Where the contact ``found`` stands with the audience: opted out of
         all marketing or of the audience (`SKIPPED_UNSUBSCRIBED`), subscribed
         (`ALREADY_SUBSCRIBED`), or ``None`` when not in it. The one opt-out
-        check, for adding and for retagging."""
+        check, for adding, for retagging and for a member's move (`standing`)."""
         if found.status_code == httpx.codes.OK and _json(found).get("unsubscribed") is True:
             return AudienceOutcome.SKIPPED_UNSUBSCRIBED
+        subscribed = self._membership(email, audience_id)
+        if subscribed is None:
+            return None
+        if subscribed:
+            return AudienceOutcome.ALREADY_SUBSCRIBED
+        return AudienceOutcome.SKIPPED_UNSUBSCRIBED
+
+    def standing(self, email: str, audience_id: str) -> AudienceOutcome | None:
+        """`_standing` for a caller that has not read the contact: whether
+        adding them to ``audience_id`` would meet an opt-out."""
+        email = normalise_email(email)
+        return self._standing(self._send("GET", _contact(email), allow=(404,)), email, audience_id)
+
+    def _membership(self, email: str, audience_id: str) -> bool | None:
+        """The audience's record of the contact: subscribed, ``False`` for an
+        opt-out kept there, ``None`` for none. Read, never judged: whether
+        that is an opt-out is `_standing`'s call."""
         member = self._send("GET", _subscriber(audience_id, email), allow=(404,))
         if member.status_code != httpx.codes.OK:
             return None
-        if _json(member).get("subscribed") is True:
-            return AudienceOutcome.ALREADY_SUBSCRIBED
-        return AudienceOutcome.SKIPPED_UNSUBSCRIBED
+        return _json(member).get("subscribed") is True
+
+    def remove_tags(self, email: str, tags: Sequence[str]) -> None:
+        """Remove tags; one the contact does not have is ignored by Emailit."""
+        self._send("DELETE", f"{_contact(normalise_email(email))}/tags", {"tags": list(tags)})
+
+    def remove_from_audience(self, email: str, audience_id: str) -> bool:
+        """Take a **subscribed** contact out of the audience; whether it was.
+
+        Not a member, or unsubscribed, is left alone: the unsubscribed record is
+        the opt-out, and deleting it would let a later add subscribe them."""
+        email = normalise_email(email)
+        if self._membership(email, audience_id) is not True:
+            return False
+        self._send("DELETE", _subscriber(audience_id, email), allow=(404,))
+        return True
+
+    def subscribers(self, audience_id: str) -> Iterator[tuple[str, ObservedSubscriber]]:
+        """Every membership of the audience, subscribed or not, by address."""
+        for page in range(1, MAX_PAGES + 1):
+            path = f"/audiences/{_segment(audience_id)}/subscribers?page={page}&limit={PAGE_SIZE}"
+            found = _json(self._send("GET", path))
+            data = found.get("data")
+            for item in data if isinstance(data, list) else ():
+                if isinstance(item, dict) and isinstance(item.get("email"), str):
+                    yield normalise_email(item["email"]), _observed(audience_id, item)
+            if not found.get("next_page_url"):
+                return
+        raise EmailitError(f"emailit audience {audience_id} has more than {MAX_PAGES} pages")
 
     def delete_contact(self, email: str) -> None:
         """Delete the contact and its audience memberships. **None to delete is
@@ -303,6 +384,22 @@ def _subscriber(audience_id: str, email: str) -> str:
 
 
 _json = EmailitApi.json
+
+
+def _text(value: object) -> str | None:
+    """A field as text, blank as unset, so a missing name reads as ours does."""
+    return value if isinstance(value, str) and value else None
+
+
+def _observed(audience_id: str, item: Mapping[str, Any]) -> ObservedSubscriber:
+    fields = item.get("custom_fields")
+    return ObservedSubscriber(
+        audience=audience_id,
+        subscribed=item.get("subscribed") is True,
+        first_name=_text(item.get("first_name")),
+        last_name=_text(item.get("last_name")),
+        role=_text(fields.get(ROLE_FIELD)) if isinstance(fields, dict) else None,
+    )
 
 
 def audiences_for(settings: Settings) -> AudiencesPort:

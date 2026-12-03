@@ -40,6 +40,7 @@ from app.infra.db.credit_grants import top_up_and_tell
 from app.infra.db.models.referrals import Referral
 from app.infra.db.models.user import UserOnboarding
 from app.infra.db.onboarding_store import onboarding_state
+from app.infra.db.predicates import onboarding_finished
 from app.infra.db.referral_writer import qualify_invitee
 from app.infra.db.user_locks import lock_users
 
@@ -75,7 +76,7 @@ async def _finished(session: AsyncSession, user_id: UUID) -> Any | None:
     return (
         await session.execute(
             select(UserOnboarding.completed_at, UserOnboarding.last_step).where(
-                UserOnboarding.user_id == user_id, UserOnboarding.completed_at.is_not(None)
+                UserOnboarding.user_id == user_id, onboarding_finished()
             )
         )
     ).one_or_none()

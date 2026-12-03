@@ -46,8 +46,9 @@ from app.domain.referrals import NO_INVITE, make_code, may_qualify
 from app.infra.db.credit_grants import tell_paid, top_up_levels
 from app.infra.db.invite_links import ResolvedCode, resolve_code
 from app.infra.db.models.referrals import Referral, ReferralUnlock
-from app.infra.db.models.user import User, UserOnboarding
+from app.infra.db.models.user import User
 from app.infra.db.outbox import enqueue_analytics_each
+from app.infra.db.predicates import onboarded
 from app.infra.db.session_stats import has_attended
 from app.infra.db.user_locks import lock_users
 
@@ -286,12 +287,7 @@ async def _qualify_if_finished(
     Same transaction as the claim, for the same reason completion holds its own:
     the two halves commit together or neither does.
     """
-    if await session.scalar(
-        select(UserOnboarding.completed_at).where(
-            UserOnboarding.user_id == invitee_id,
-            UserOnboarding.completed_at.is_not(None),
-        )
-    ):
+    if await session.scalar(select(onboarded(invitee_id))):
         await qualify_invitee(session, invitee_id, ladder=ladder)
 
 

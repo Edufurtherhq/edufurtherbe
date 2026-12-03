@@ -66,7 +66,13 @@ from app.api.routes import (
     users,
 )
 from app.api.routes.sessions import REPLAYED_HEADER
-from app.core.config import Settings, analytics_gaps, get_settings, production_gaps
+from app.core.config import (
+    Settings,
+    analytics_gaps,
+    get_settings,
+    member_sync_gaps,
+    production_gaps,
+)
 from app.core.errors import ConfigurationError
 from app.domain.rate_limits import KeyedSlidingWindows, SlidingWindow
 from app.domain.thank_you_videos import (
@@ -526,6 +532,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Analytics on but unconfigured would queue every event and send none.
     if gaps := analytics_gaps(resolved):
         raise ConfigurationError("ANALYTICS_ENABLED is on but " + "; ".join(gaps) + ".")
+    # The member sync on but unconfigured would queue every member, send none.
+    if gaps := member_sync_gaps(resolved):
+        raise ConfigurationError("EMAILIT_MEMBER_SYNC_ENABLED is on but " + "; ".join(gaps) + ".")
     # A BCC copies the team, so only on an email only staff receive.
     if gaps := email_bcc_gaps(resolved):
         raise ConfigurationError("; ".join(gaps) + ".")

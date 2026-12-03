@@ -18,7 +18,7 @@ from app.domain.onboarding import ProfileEvidence, missing_codes
 from app.infra.db.models.mentoring import MenteeGoal
 from app.infra.db.models.user import UserOnboarding, UserProfile
 from app.infra.db.offerings import live_goal_exists
-from app.infra.db.predicates import has_mentor_profile
+from app.infra.db.predicates import has_mentee_goal, has_mentor_profile, onboarded
 
 __all__ = [
     "get_onboarding",
@@ -64,15 +64,13 @@ async def onboarding_state(
     row = (
         await session.execute(
             select(
-                exists()
-                .where(UserOnboarding.user_id == user_id, UserOnboarding.completed_at.is_not(None))
-                .label("completed"),
+                onboarded(user_id).label("completed"),
                 select(UserOnboarding.last_step)
                 .where(UserOnboarding.user_id == user_id)
                 .scalar_subquery()
                 .label("last_step"),
                 exists().where(UserProfile.user_id == user_id).label("profile"),
-                exists().where(MenteeGoal.user_id == user_id).label("goal"),
+                has_mentee_goal(user_id).label("goal"),
                 has_mentor_profile(user_id).label("mentor"),
                 live_goal_exists(user_id).label("need"),
                 exists()
@@ -107,10 +105,7 @@ async def require_finished_onboarding(session: AsyncSession, user_id: UUID) -> N
     migrated mentee carries Bubble's completion date and counts as finished
     even where today's bar names answers they never gave (decision 261).
     """
-    finished = exists().where(
-        UserOnboarding.user_id == user_id, UserOnboarding.completed_at.is_not(None)
-    )
-    if (await session.execute(select(finished))).scalar():
+    if (await session.execute(select(onboarded(user_id)))).scalar():
         return
     # Only a refusal pays for the full evidence, which names what is owed.
     evidence, _, _ = await onboarding_state(session, user_id)

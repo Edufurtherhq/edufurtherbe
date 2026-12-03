@@ -21,9 +21,8 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.writing_assist import AssistResult
-from app.infra.db.models.mentoring import MenteeGoal
-from app.infra.db.models.user import User, UserOnboarding, UserProfile
-from app.infra.db.predicates import LIVE, blank, has_mentor_profile
+from app.infra.db.models.user import User, UserProfile
+from app.infra.db.predicates import LIVE, blank, has_mentee_goal, has_mentor_profile, onboarded
 
 __all__ = ["bio_unwritten", "owed_bio_drafts", "save_bio_draft"]
 
@@ -54,10 +53,8 @@ async def owed_bio_drafts(session: AsyncSession) -> list[UUID]:
     rule and `bio_unwritten`, and the save guards again, so the list going stale
     costs nothing.
     """
-    finished = exists().where(
-        UserOnboarding.user_id == User.id, UserOnboarding.completed_at.is_not(None)
-    )
-    goal = exists().where(MenteeGoal.user_id == User.id)
+    finished = onboarded(User.id)
+    goal = has_mentee_goal(User.id)
     rows = await session.scalars(
         select(User.id)
         .where(LIVE, finished, goal, ~has_mentor_profile(User.id), _bio_unwritten_for(User.id))
