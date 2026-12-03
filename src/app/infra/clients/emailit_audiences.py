@@ -45,6 +45,7 @@ __all__ = [
     "EmailitError",
     "NullAudiences",
     "OptOutRestoreFailedError",
+    "TriggerUnknownError",
     "audiences_for",
 ]
 
@@ -53,6 +54,12 @@ logger = logging.getLogger(__name__)
 #: Tries at putting back an opt-out Emailit undid. Setting ``subscribed: false``
 #: is idempotent, so unlike `send_with_backoff` a 5xx or a timeout is retried too.
 RESTORE_ATTEMPTS = 3
+
+
+class TriggerUnknownError(Exception):
+    """A tag that starts an automation failed: whether Emailit applied it is
+    unknown. Not an `UpstreamError`, so a caller's "nothing was sent" handling
+    can never catch it."""
 
 
 class OptOutRestoreFailedError(EmailitError):
@@ -69,6 +76,8 @@ class AudienceOutcome(enum.StrEnum):
     SKIPPED_UNSUBSCRIBED = "skipped_unsubscribed"
     #: No Emailit key: nothing was sent.
     NOT_CONFIGURED = "not_configured"
+    #: `retag` only: no contact for the address, or not in the audience.
+    NO_CONTACT = "no_contact"
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,17 +96,24 @@ class AudiencesPort(Protocol):
     `NullAudiences` both satisfy it, and mypy holds them to it through
     `audiences_for`."""
 
+    #: Whether a provider is behind it: ``False`` sends nothing.
+    configured: bool
+
     def upsert_contact(self, contact: AudienceContact) -> None: ...
 
     def add_to_audience(self, email: str, audience_id: str) -> AudienceOutcome: ...
 
     def add_tags(self, email: str, tags: Sequence[str]) -> None: ...
 
+    def retag(self, email: str, tag: str, audience_id: str) -> AudienceOutcome: ...
+
     def delete_contact(self, email: str) -> None: ...
 
 
 class NullAudiences:
     """Sends nothing. The default, with no key configured."""
+
+    configured = False
 
     def upsert_contact(self, contact: AudienceContact) -> None:
         del contact
@@ -109,12 +125,18 @@ class NullAudiences:
     def add_tags(self, email: str, tags: Sequence[str]) -> None:
         del email, tags
 
+    def retag(self, email: str, tag: str, audience_id: str) -> AudienceOutcome:
+        del email, tag, audience_id
+        return AudienceOutcome.NOT_CONFIGURED
+
     def delete_contact(self, email: str) -> None:
         del email
 
 
 class EmailitAudiences:
     """Emailit's v2 API, through `EmailitApi`."""
+
+    configured = True
 
     def __init__(self, api: EmailitApi, *, sleep: Callable[[float], None] = time.sleep) -> None:
         self._api = api
@@ -154,13 +176,9 @@ class EmailitAudiences:
         """Subscribe the contact to the audience, unless they opted out."""
         email = normalise_email(email)
         found = self._send("GET", _contact(email), allow=(404,))
-        if found.status_code == httpx.codes.OK and _json(found).get("unsubscribed") is True:
-            return AudienceOutcome.SKIPPED_UNSUBSCRIBED
-        member = self._send("GET", _subscriber(audience_id, email), allow=(404,))
-        if member.status_code == httpx.codes.OK:
-            if _json(member).get("subscribed") is True:
-                return AudienceOutcome.ALREADY_SUBSCRIBED
-            return AudienceOutcome.SKIPPED_UNSUBSCRIBED
+        standing = self._standing(found, email, audience_id)
+        if standing is not None:
+            return standing
         # The address alone: names or fields here overwrite the contact's.
         added = self._send(
             "POST",
@@ -184,6 +202,51 @@ class EmailitAudiences:
     def add_tags(self, email: str, tags: Sequence[str]) -> None:
         """Add tags, keeping the contact's others. Emailit lower-cases them."""
         self._send("POST", f"{_contact(normalise_email(email))}/tags", {"tags": list(tags)})
+
+    def retag(self, email: str, tag: str, audience_id: str) -> AudienceOutcome:
+        """Remove ``tag`` and add it again, so a "tag added" automation starts
+        once more: re-adding a tag the contact holds starts nothing.
+
+        Read first, and touched only as a current subscriber of ``audience_id``:
+        an opt-out, of all marketing or of the audience, is skipped
+        (`_standing`, the same check as `add_to_audience`); no contact for the
+        address, or none in the audience, is `NO_CONTACT`, since the automation
+        would have no link (a mentee who changed their address since the ask is
+        one). The final add failing raises `TriggerUnknownError`: Emailit may
+        have applied it. Any earlier failure raises `EmailitError`: nothing
+        started."""
+        email = normalise_email(email)
+        found = self._send("GET", _contact(email), allow=(404,))
+        if found.status_code == httpx.codes.NOT_FOUND:
+            return AudienceOutcome.NO_CONTACT
+        standing = self._standing(found, email, audience_id)
+        if standing is None:
+            return AudienceOutcome.NO_CONTACT
+        if standing is not AudienceOutcome.ALREADY_SUBSCRIBED:
+            return standing
+        tags = f"{_contact(email)}/tags"
+        self._send("DELETE", tags, {"tags": [tag]}, allow=(404,))
+        try:
+            self._send("POST", tags, {"tags": [tag]})
+        except EmailitError as exc:
+            raise TriggerUnknownError(type(exc).__name__) from exc
+        return AudienceOutcome.ADDED
+
+    def _standing(
+        self, found: httpx.Response, email: str, audience_id: str
+    ) -> AudienceOutcome | None:
+        """Where the contact ``found`` stands with the audience: opted out of
+        all marketing or of the audience (`SKIPPED_UNSUBSCRIBED`), subscribed
+        (`ALREADY_SUBSCRIBED`), or ``None`` when not in it. The one opt-out
+        check, for adding and for retagging."""
+        if found.status_code == httpx.codes.OK and _json(found).get("unsubscribed") is True:
+            return AudienceOutcome.SKIPPED_UNSUBSCRIBED
+        member = self._send("GET", _subscriber(audience_id, email), allow=(404,))
+        if member.status_code != httpx.codes.OK:
+            return None
+        if _json(member).get("subscribed") is True:
+            return AudienceOutcome.ALREADY_SUBSCRIBED
+        return AudienceOutcome.SKIPPED_UNSUBSCRIBED
 
     def delete_contact(self, email: str) -> None:
         """Delete the contact and its audience memberships. **None to delete is

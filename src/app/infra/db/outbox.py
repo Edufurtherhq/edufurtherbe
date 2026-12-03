@@ -51,6 +51,7 @@ from app.infra.db.message_email_content import message_email_values
 from app.infra.db.models.platform import OutboxEvent
 from app.infra.db.models.push import PushSubscription
 from app.infra.db.models.sessions import Session, SessionType
+from app.infra.db.models.thank_you_videos import ThankYouVideoInvite
 from app.infra.db.models.user import User
 from app.infra.db.pending_requests import request_reminder_state
 from app.infra.db.predicates import LIVE
@@ -60,6 +61,7 @@ from app.infra.db.session_store import is_a_party
 
 __all__ = [
     "MAX_ATTEMPTS",
+    "THANK_YOU_INVITE",
     "collect_queued",
     "deliver",
     "drain",
@@ -720,6 +722,8 @@ async def _context_for(
         # the admins get.
         base["recipient_role"] = "mentor" if recipient == row["entity_id"] else ""
         return MessageContext(mentor_name=named, mentee_name="", **base)  # type: ignore[arg-type]
+    if str(row["entity_type"]) == THANK_YOU_INVITE:
+        return await _thank_you_context(session, row["entity_id"], base)
     if str(row["entity_type"]) != "session":
         if row["event_type"] == Notification.CREDITS_EXPIRING and extras.get("expires_at"):
             left = await expiring_on(
@@ -794,6 +798,36 @@ async def _context_for(
             if recipient == found["mentee_id"]
             else ""
         ),
+    )
+
+
+#: The outbox's name for a thank-you invite (decision 372).
+THANK_YOU_INVITE = "thank_you_video_invite"
+
+
+async def _thank_you_context(
+    session: AsyncSession, invite_id: UUID, base: dict[str, Any]
+) -> MessageContext:
+    """A thank-you clip as its reviewer reads about it: both names and the
+    clip's length, read at send time; the invite gone is `Superseded`."""
+    found = (
+        await session.execute(
+            select(
+                ThankYouVideoInvite.mentee_id,
+                ThankYouVideoInvite.mentor_id,
+                ThankYouVideoInvite.duration_seconds,
+            ).where(ThankYouVideoInvite.id == invite_id)
+        )
+    ).one_or_none()
+    if found is None:
+        raise Superseded
+    mentee_id, mentor_id, seconds = found
+    people = await _names_for(session, (mentee_id, mentor_id))
+    base["extras"] |= {"invite_id": str(invite_id), "clip_seconds": str(seconds or "")}
+    return MessageContext(
+        mentor_name=_party_name(people, mentor_id, "mentor"),
+        mentee_name=_party_name(people, mentee_id, "mentee"),
+        **base,
     )
 
 

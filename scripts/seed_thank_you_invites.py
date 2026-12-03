@@ -1,6 +1,7 @@
 """Create a thank-you campaign's invites and push each mentee to Emailit (decision 372).
 
     railway run uv run python scripts/seed_thank_you_invites.py            # dry run: counts
+    railway run uv run python scripts/seed_thank_you_invites.py --apply   # THANK_YOU_AUDIENCE_ID
     railway run uv run python scripts/seed_thank_you_invites.py --apply --audience-id aud_x
 
 Who is invited is `domain.thank_you_videos.choose_invites`; the read and the
@@ -108,9 +109,11 @@ async def run(
 async def _main(args: argparse.Namespace) -> int:
     settings = get_settings()
     audiences = audiences_for(settings)
+    # One audience for the seed and the reminders: the setting, unless named here.
+    audience_id = args.audience_id or settings.thank_you_audience_id
     if args.apply:
-        if not args.audience_id:
-            print("--apply needs --audience-id")
+        if not audience_id:
+            print("--apply needs --audience-id or THANK_YOU_AUDIENCE_ID")
             return EXIT_REFUSED
         if isinstance(audiences, NullAudiences):
             print("--apply needs EMAILIT_API_KEY: nothing would reach Emailit")
@@ -120,7 +123,7 @@ async def _main(args: argparse.Namespace) -> int:
             return EXIT_REFUSED
     campaign = SeedCampaign(
         name=args.campaign,
-        audience_id=args.audience_id or "",
+        audience_id=audience_id or "",
         expires_at=end_of_day(args.expires),
         app_base_url=settings.app_base_url or "",
     )
@@ -143,7 +146,10 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apply", action="store_true", help="Write and push; default dry run.")
     parser.add_argument("--campaign", default=DEFAULT_CAMPAIGN)
-    parser.add_argument("--audience-id", help="The Emailit audience; required with --apply.")
+    parser.add_argument(
+        "--audience-id",
+        help="The Emailit audience; THANK_YOU_AUDIENCE_ID if not given. Needed with --apply.",
+    )
     parser.add_argument("--window-months", type=int, default=DEFAULT_WINDOW_MONTHS)
     parser.add_argument("--top", type=int, default=DEFAULT_TOP, help="Mentees kept per mentor.")
     parser.add_argument(

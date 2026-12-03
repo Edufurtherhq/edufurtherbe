@@ -111,6 +111,8 @@ of that cost.
 | `sessionUrl` | the EduFurther **session page**. Never the meeting link |
 | `dashboardUrl` | the recipient's dashboard |
 | `adminMentorsUrl` | the admin app's Mentors page (`/admin/mentors` on the app's origin), where a new application is reviewed |
+| `reviewUrl` | the admin app's page for one thank-you clip (`/admin/thank-you-videos/{id}` on the app's origin) |
+| `clipLength` | a thank-you clip's length as a player shows it, `1:42`; empty when the host gave none |
 
 **Resolved per recipient, not per message.** `sessionDate` differs between a
 mentor in Lagos and a mentee in Toronto. The outbox already stores one row per
@@ -328,6 +330,7 @@ longer mapped.
 | `credits_renewed` | Emailit: Credits renewed | `emailit:tem_4MwMnyCGcJhemzdIyZhOSJcXVzJ` | the user | as `credits_granted` |
 | `credits_expiring` | Emailit: Credits expiring | `emailit:tem_4MwMo5zKeWy0sTJ4rOZToBzXFtQ` | the user | as `credits_granted` |
 | `mentor_application_received` | Emailit: New mentor application | `emailit:tem_4MwMoDmOgkEMxwyr5PJajlORzDe` | admins who can decide it, never the applicant | `adminMentorsUrl`, `mentorName`, `recipientFirstName` |
+| `thank_you_video_received` | Emailit: Thank-you video received | `emailit:tem_4MwUzAAyjkRKx3Tr1uvDl8yYj7c` | the admins `THANK_YOU_REVIEW_EMAILS` names | `clipLength`, `menteeName`, `mentorName`, `reviewUrl` |
 | `mentor_declined` | App: Mentor status | `cmw9sm2jj00bh0jx9f2vzhle3` | the applicant | as `mentor_approved` |
 | `mentor_paused_by_admin` | App: Mentor status | `cmw9sm2jj00bh0jx9f2vzhle3` | the paused mentor | as `mentor_approved` |
 | `mentor_response_reminder` | App: Request awaiting an answer | `cmw9t5xib012p0jx7a3hmthex` | mentor | as `session_requested` |
@@ -359,7 +362,7 @@ to keep the mentor team's copy. `EMAIL_TEMPLATES` **replaces the whole map**:
 there is no merge, so adding a message means re-stating them all.
 
 ```
-EMAIL_TEMPLATES={"calendar_disconnected":"cmw9un43803310jyhz2fbuswx","credits_expiring":"emailit:tem_4MwMo5zKeWy0sTJ4rOZToBzXFtQ","credits_granted":"emailit:tem_4MwPFeNpiX7O8cGmc6NQGRtMN5y","credits_renewed":"emailit:tem_4MwMnyCGcJhemzdIyZhOSJcXVzJ","mentee_request_reminder":"cmw9t5xib012p0jx7a3hmthex","mentor_application_received":"emailit:tem_4MwMoDmOgkEMxwyr5PJajlORzDe","mentor_approved":"cmw9sm2jj00bh0jx9f2vzhle3","mentor_declined":"cmw9sm2jj00bh0jx9f2vzhle3","mentor_paused_by_admin":"cmw9sm2jj00bh0jx9f2vzhle3","mentor_response_reminder":"cmw9t5xib012p0jx7a3hmthex","mentor_return_reminder":"cmwasg71800m80j0bq0mactem","message_in_session_window":"emailit:tem_4MwMs7JPnNPPhmrjLBDlDMBjJ7A","message_unread_few":"emailit:tem_4MwMs7JPnNPPhmrjLBDlDMBjJ7A","message_unread_many":"emailit:tem_4MwMs7JPnNPPhmrjLBDlDMBjJ7A","request_accepted":"cmw9tssbg01t20j028kz2wkl4","request_declined":"cmw9tu8od01w00j0unlhvxzt1","request_expired":"cmw9un3sx030c0jyo2stnkl1w","request_withdrawn":"cmw9tu8od01w00j0unlhvxzt1","review_received":"cmwasg80g00qh0j0k9fgsc884","review_requested":"cmwasg7ig00nm0j1t5n98vs6x","session_booked":"cmw9tssbg01t20j028kz2wkl4","session_cancelled":"cmwasg6h600ok0jwr274zn3pr","session_last_reminder":"cmw9tvg2n01xv0j0unltcedbe","session_reminder":"cmw9tvg2n01xv0j0unltcedbe","session_requested":"cmw9t5xib012p0jx7a3hmthex","session_suggestion_reminder":"cmw9snfwr00b60j1l5gbgmsku","session_time_suggested":"cmw9snfwr00b60j1l5gbgmsku"}
+EMAIL_TEMPLATES={"calendar_disconnected":"cmw9un43803310jyhz2fbuswx","credits_expiring":"emailit:tem_4MwMo5zKeWy0sTJ4rOZToBzXFtQ","credits_granted":"emailit:tem_4MwPFeNpiX7O8cGmc6NQGRtMN5y","credits_renewed":"emailit:tem_4MwMnyCGcJhemzdIyZhOSJcXVzJ","mentee_request_reminder":"cmw9t5xib012p0jx7a3hmthex","mentor_application_received":"emailit:tem_4MwMoDmOgkEMxwyr5PJajlORzDe","mentor_approved":"cmw9sm2jj00bh0jx9f2vzhle3","mentor_declined":"cmw9sm2jj00bh0jx9f2vzhle3","mentor_paused_by_admin":"cmw9sm2jj00bh0jx9f2vzhle3","mentor_response_reminder":"cmw9t5xib012p0jx7a3hmthex","mentor_return_reminder":"cmwasg71800m80j0bq0mactem","message_in_session_window":"emailit:tem_4MwMs7JPnNPPhmrjLBDlDMBjJ7A","message_unread_few":"emailit:tem_4MwMs7JPnNPPhmrjLBDlDMBjJ7A","message_unread_many":"emailit:tem_4MwMs7JPnNPPhmrjLBDlDMBjJ7A","request_accepted":"cmw9tssbg01t20j028kz2wkl4","request_declined":"cmw9tu8od01w00j0unlhvxzt1","request_expired":"cmw9un3sx030c0jyo2stnkl1w","request_withdrawn":"cmw9tu8od01w00j0unlhvxzt1","review_received":"cmwasg80g00qh0j0k9fgsc884","review_requested":"cmwasg7ig00nm0j1t5n98vs6x","session_booked":"cmw9tssbg01t20j028kz2wkl4","session_cancelled":"cmwasg6h600ok0jwr274zn3pr","session_last_reminder":"cmw9tvg2n01xv0j0unltcedbe","session_reminder":"cmw9tvg2n01xv0j0unltcedbe","session_requested":"cmw9t5xib012p0jx7a3hmthex","session_suggestion_reminder":"cmw9snfwr00b60j1l5gbgmsku","session_time_suggested":"cmw9snfwr00b60j1l5gbgmsku","thank_you_video_received":"emailit:tem_4MwUzAAyjkRKx3Tr1uvDl8yYj7c"}
 ```
 
 ### Values that may be absent

@@ -251,6 +251,7 @@ exempt = [
     "api/deps/admin_credits.py",
     "api/deps/admin_emails.py",
     "api/deps/admin_mentors.py",
+    "api/deps/admin_thank_you_reminders.py",
     "api/deps/admin_thank_you_videos.py",
     "api/deps/admin_users.py",
     "api/deps/attribution.py",

@@ -6,7 +6,8 @@ Split from `test_migrations.py` by area, as the file-size limit asks
 
 import asyncpg
 import pytest
-from tests.integration.test_migrations import MigrateTo, execute, scalar
+from alembic import command
+from tests.integration.test_migrations import ConfigFactory, MigrateTo, execute, scalar
 
 pytestmark = pytest.mark.db
 
@@ -269,3 +270,23 @@ def test_deleting_the_reviewer_keeps_the_review(
         )
         == 1
     )
+
+
+def test_an_existing_invite_reads_as_never_reminded_by_an_admin(
+    disposable_database: str, make_alembic_config: ConfigFactory, migrate_to: MigrateTo
+) -> None:
+    """Upgraded with a row in place: it reads as never reminded, and the
+    downgrade drops only the column."""
+    config = make_alembic_config(disposable_database)
+    migrate_to(disposable_database, "5e3b9c1d7a24")
+    execute(disposable_database, SEED)
+    execute(disposable_database, invite())
+
+    command.upgrade(config, "8c2d4f6a1b93")
+    never = "SELECT count(*) FROM thank_you_video_invites WHERE reminded_at IS NULL"
+    assert scalar(disposable_database, never) == 1
+    execute(disposable_database, "UPDATE thank_you_video_invites SET reminded_at = now()")
+    assert scalar(disposable_database, never) == 0
+
+    command.downgrade(config, "5e3b9c1d7a24")
+    assert scalar(disposable_database, COUNT) == 1

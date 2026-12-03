@@ -69,6 +69,7 @@ __all__ = [
     "new_invite_token",
     "on_clip",
     "passthrough_invite",
+    "send_by",
     "send_tag",
     "token_digest",
     "too_long",
@@ -201,6 +202,12 @@ def upload_link(app_base_url: str, token: str) -> str:
 def end_of_day(day: dt.date) -> dt.datetime:
     """The instant ``day`` ends in UTC: an invite expiring then works all that day."""
     return dt.datetime.combine(day + dt.timedelta(days=1), dt.time(), tzinfo=dt.UTC)
+
+
+def send_by(expires_at: dt.datetime) -> dt.date:
+    """The last day an invite expiring at ``expires_at`` takes a clip, in UTC:
+    `end_of_day` read backwards."""
+    return (expires_at.astimezone(dt.UTC) - dt.timedelta(microseconds=1)).date()
 
 
 def mentor_tag(slug: str | None, mentor_id: UUID) -> str:

@@ -71,6 +71,7 @@ from app.core.errors import (
     RecipientPausedError,
     ReminderAlreadySentError,
     ReminderMenteeOnlyError,
+    RemindersUnavailableError,
     RequestNotPendingError,
     ReviewIntervalError,
     SessionNotMissedError,
@@ -134,6 +135,8 @@ STATUS_BY_ERROR: dict[type[AppError], int] = {
     AnalyticsUpstreamError: status.HTTP_503_SERVICE_UNAVAILABLE,
     # 503 likewise: no video host is configured here (decision 372).
     VideoUploadUnavailableError: status.HTTP_503_SERVICE_UNAVAILABLE,
+    # 503 likewise: no marketing provider is configured here (decision 372).
+    RemindersUnavailableError: status.HTTP_503_SERVICE_UNAVAILABLE,
     # 423: the email exists, but its lines are locked until its template is
     # the shared one (PRD 28).
     EmailNotSetUpError: status.HTTP_423_LOCKED,
@@ -237,6 +240,7 @@ TYPE_BY_ERROR: dict[type[AppError], str] = {
     VideoAlreadyReceivedError: "/problems/video-already-received",
     VideoNotReviewableError: "/problems/video-not-reviewable",
     VideoUploadUnavailableError: "/problems/video-upload-unavailable",
+    RemindersUnavailableError: "/problems/reminders-unavailable",
 }
 
 # An operator fault, never a caller fault. Mapping a missing setting to a 4xx

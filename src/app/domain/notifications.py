@@ -210,6 +210,12 @@ class Notification(StrEnum):
     #: how a queue grows quietly.
     MENTOR_APPLICATION_RECEIVED = "mentor_application_received"
 
+    #: **A mentee's thank-you clip is ready to review** (decision 372). To the
+    #: admins `THANK_YOU_REVIEW_EMAILS` names, not to every admin: marketing
+    #: reviews the clips. Queued with the clip, once, so a redelivered webhook
+    #: sends nothing more. About an invite, so not in `AUDIENCE`.
+    THANK_YOU_VIDEO_RECEIVED = "thank_you_video_received"
+
     #: And declined, carrying whatever note the reviewer gave: as `reason`
     #: (`declineReason`, empty when none) and as `team_note` (decision 350).
     MENTOR_DECLINED = "mentor_declined"

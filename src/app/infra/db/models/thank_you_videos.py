@@ -68,6 +68,9 @@ class ThankYouVideoInvite(TimestampMixin, Base):
     #: The reviewer's optional reason for the current verdict; may name people,
     #: so never logged.
     review_reason: Mapped[str | None] = mapped_column(Text)
+    #: When an admin last reminded the mentee; the automation's own reminders
+    #: are derived (`domain.thank_you_reminders.last_reminded_at`).
+    reminded_at: Mapped[datetime.datetime | None] = mapped_column(TIMESTAMP(timezone=True))
 
     __table_args__ = (
         # Mentee first, so the purge's and the cascade's deletes by mentee use it.

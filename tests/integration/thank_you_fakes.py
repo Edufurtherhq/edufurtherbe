@@ -84,9 +84,14 @@ class Wired:
     app: Any
 
 
+#: The campaign audience the wired app is configured with.
+AUDIENCE_ID = "aud_thanks"
+
+
 @pytest_asyncio.fixture(name="wired")
 async def wired_fixture(db_engine: AsyncEngine) -> AsyncIterator[Wired]:
-    app = build_api_app(db_engine, None, Settings(_env_file=None, app_base_url=APP))
+    settings = Settings(_env_file=None, app_base_url=APP, thank_you_audience_id=AUDIENCE_ID)
+    app = build_api_app(db_engine, None, settings)
     recorder, audiences = Mux(), FakeAudiences()
     app.state.video_host = mux_host(recorder)
     app.state.audiences = audiences

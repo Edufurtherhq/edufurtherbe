@@ -157,6 +157,8 @@ def test_every_session_message_has_an_audience() -> None:
             Notification.MESSAGE_UNREAD_FEW,
             Notification.MESSAGE_UNREAD_MANY,
             Notification.MESSAGE_IN_SESSION_WINDOW,
+            # About a thank-you invite, to the admins the setting names.
+            Notification.THANK_YOU_VIDEO_RECEIVED,
         }
     }
 

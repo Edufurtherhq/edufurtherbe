@@ -469,6 +469,11 @@ class VideoUploadUnavailableError(AppError):
     A `503`: this service's own state, as push's is."""
 
 
+class RemindersUnavailableError(AppError):
+    """No marketing provider is configured here, so no thank-you reminder can
+    start (decision 372). A `503`: this service's own state, as uploads' is."""
+
+
 class EmailNotFoundError(NotFoundError):
     """No registered email has this key, or it has no such variant (PRD 28)."""
 

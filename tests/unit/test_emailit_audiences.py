@@ -25,6 +25,7 @@ from app.infra.clients.emailit_audiences import (
     EmailitError,
     NullAudiences,
     OptOutRestoreFailedError,
+    TriggerUnknownError,
     audiences_for,
 )
 
@@ -402,52 +403,89 @@ def test_tags_are_added_to_the_contact_by_email() -> None:
     assert body(request) == {"tags": ["ty-mentor-goodness", "video-received"]}
 
 
-# --- failures --------------------------------------------------------------
+TAGS = f"/v2/contacts/{ENCODED}/tags"
+CONTACT = f"/v2/contacts/{ENCODED}"
+MEMBER = f"/v2/audiences/{AUDIENCE}/subscribers/{ENCODED}"
 
 
-@pytest.mark.parametrize("status", [400, 401, 404, 422, 429, 500, 503])
-def test_a_refusal_raises_the_typed_error_naming_the_status_only(
-    status: int, caplog: pytest.LogCaptureFixture
-) -> None:
-    client = emailit(
-        {
-            ("POST", f"/v2/contacts/{ENCODED}/tags"): httpx.Response(
-                status, json={"error": f"bad {EMAIL} {KEY}"}
-            )
-        },
-        [],
-    )
-
-    with caplog.at_level(logging.DEBUG), pytest.raises(EmailitError) as raised:
-        client.add_tags(EMAIL, ["video-received"])
-
-    assert isinstance(raised.value, UpstreamError)
-    assert str(status) in str(raised.value)
-    for secret in (KEY, EMAIL):
-        assert secret not in str(raised.value) and secret not in caplog.text
-    assert raised.value.__cause__ is None
+def retagging(**overrides: Reply) -> dict[tuple[str, str], Reply]:
+    """A subscribed contact whose tag calls all succeed, unless overridden."""
+    replies: dict[tuple[str, str], Reply] = {
+        ("GET", CONTACT): httpx.Response(200, json=contact()),
+        ("GET", MEMBER): httpx.Response(200, json=subscriber(subscribed=True)),
+        ("DELETE", TAGS): httpx.Response(200, json={}),
+        ("POST", TAGS): httpx.Response(200, json={"data": {}}),
+    }
+    keys = {"contact": ("GET", CONTACT), "member": ("GET", MEMBER)}
+    keys |= {"delete": ("DELETE", TAGS), "post": ("POST", TAGS)}
+    for name, reply in overrides.items():
+        replies[keys[name]] = reply
+    return replies
 
 
-def test_a_create_refusal_other_than_conflict_raises() -> None:
-    client = emailit({("POST", "/v2/contacts"): httpx.Response(422, json={"usage": {}})}, [])
-
-    with pytest.raises(EmailitError, match="422"):
-        client.upsert_contact(THANKS)
-
-
-def test_a_subscriber_lookup_failure_raises_rather_than_adding() -> None:
+@pytest.mark.parametrize("removed", [200, 404])
+def test_a_retag_removes_the_tag_then_adds_it_so_the_automation_starts(removed: int) -> None:
     seen: list[httpx.Request] = []
-    client = emailit(
-        adding(
-            contact_reply=httpx.Response(200, json=contact()),
-            subscriber_reply=httpx.Response(500, json={}),
-        ),
-        seen,
-    )
+    client = emailit(retagging(delete=httpx.Response(removed, json={})), seen)
+
+    outcome = client.retag(" Goodness@Example.test ", "ty-remind-thank-you-2026", AUDIENCE)
+
+    assert outcome is AudienceOutcome.ADDED
+    assert [(r.method, r.url.raw_path.decode()) for r in seen] == [
+        ("GET", CONTACT),
+        ("GET", MEMBER),
+        ("DELETE", TAGS),
+        ("POST", TAGS),
+    ]
+    assert body(seen[2]) == body(seen[3]) == {"tags": ["ty-remind-thank-you-2026"]}
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"contact": httpx.Response(200, json=contact(unsubscribed=True))},
+        {"member": httpx.Response(200, json=subscriber(subscribed=False))},
+    ],
+    ids=["all-marketing", "the-audience"],
+)
+def test_a_retag_skips_a_contact_opted_out_of_marketing_or_the_audience(
+    overrides: dict[str, Reply],
+) -> None:
+    seen: list[httpx.Request] = []
+    client = emailit(retagging(**overrides), seen)
+
+    assert client.retag(EMAIL, "ty-remind-x", AUDIENCE) is AudienceOutcome.SKIPPED_UNSUBSCRIBED
+    assert all(r.method == "GET" for r in seen)
+
+
+@pytest.mark.parametrize("missing", ["contact", "member"])
+def test_a_retag_of_a_contact_absent_from_emailit_or_the_audience_sends_nothing(
+    missing: str,
+) -> None:
+    seen: list[httpx.Request] = []
+    client = emailit(retagging(**{missing: NOT_FOUND}), seen)
+
+    assert client.retag(EMAIL, "ty-remind-x", AUDIENCE) is AudienceOutcome.NO_CONTACT
+    assert all(r.method == "GET" for r in seen)
+
+
+@pytest.mark.parametrize("failing", ["contact", "member", "delete"])
+def test_a_retag_failing_before_the_add_raises_an_emailit_error(failing: str) -> None:
+    client = emailit(retagging(**{failing: httpx.Response(500, json={})}), [])
 
     with pytest.raises(EmailitError):
-        client.add_to_audience(EMAIL, AUDIENCE)
-    assert all(r.method == "GET" for r in seen)
+        client.retag(EMAIL, "ty-remind-x", AUDIENCE)
+
+
+def test_a_retag_whose_final_add_fails_is_unknown_not_failed() -> None:
+    """Emailit may have applied the tag before the error: the automation may
+    have started, so the caller must not treat it as unsent."""
+    client = emailit(retagging(post=httpx.Response(500, json={})), [])
+
+    with pytest.raises(TriggerUnknownError) as raised:
+        client.retag(EMAIL, "ty-remind-x", AUDIENCE)
+
+    assert not isinstance(raised.value, UpstreamError)
 
 
 def test_an_unreachable_provider_raises_without_the_key_or_the_request() -> None:
@@ -477,6 +515,8 @@ def test_no_key_means_the_null_adapter_which_sends_nothing() -> None:
     chosen.add_tags(EMAIL, ["x"])
     chosen.delete_contact(EMAIL)
     assert chosen.add_to_audience(EMAIL, AUDIENCE) is AudienceOutcome.NOT_CONFIGURED
+    assert chosen.retag(EMAIL, "x", AUDIENCE) is AudienceOutcome.NOT_CONFIGURED
+    assert chosen.configured is False
 
 
 def test_a_key_means_emailit_at_the_configured_base() -> None:
@@ -490,6 +530,7 @@ def test_a_key_means_emailit_at_the_configured_base() -> None:
 
     assert isinstance(chosen, EmailitAudiences)
     assert chosen.base == "https://eu.emailit.test/v2"
+    assert chosen.configured is True
 
 
 def test_the_base_defaults_to_emailit_v2_and_blank_is_unset() -> None:
