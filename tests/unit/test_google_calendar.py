@@ -21,7 +21,9 @@ from urllib.parse import parse_qs
 
 import httpx
 import pytest
+from pydantic import SecretStr
 
+from app.core.config import Settings
 from app.infra.clients import meetings
 from app.infra.clients.meetings import (
     CONFERENCE_POLLS,
@@ -678,3 +680,102 @@ def test_a_rotated_refresh_token_leaves_no_entry_behind() -> None:
     cache.get(meetings._TokenCache.key("cid", FAKE_SECRET, "rotated"), minted("at-2"))
 
     assert len(cache) == 1
+
+
+# --------------------------------------------------------------------------
+# Outside production, Google emails only listed guests (decision 378)
+# --------------------------------------------------------------------------
+
+
+#: Addresses the setting accepts (it refuses `.test`, a special-use domain).
+GUEST = "mentee@school.example"
+HOST = "mentor@school.example"
+
+
+def guarded(
+    monkeypatch: pytest.MonkeyPatch,
+    environment: str,
+    handler: Callable[[httpx.Request], httpx.Response],
+    listed: Sequence[str] = (GUEST,),
+) -> tuple[GoogleCalendar, list[httpx.Request]]:
+    """`calendar_for` itself, over the stub, so the guard is the factory's."""
+    google = Google(handler)
+    monkeypatch.setattr(meetings, "shared", lambda _timeout: google.client)
+    chosen = meetings.calendar_for(
+        Settings(  # type: ignore[call-arg]
+            _env_file=None,
+            environment=environment,
+            google_oauth_client_id="cid",
+            google_oauth_client_secret=SecretStr(FAKE_SECRET),
+            google_calendar_refresh_token=SecretStr(FAKE_REFRESH),
+            nonprod_allowed_recipients=list(listed),
+        )
+    )
+    assert isinstance(chosen, GoogleCalendar)
+    return chosen, google.calls
+
+
+@pytest.mark.parametrize(
+    ("environment", "listed", "updates"),
+    [
+        ("staging", (GUEST,), "none"),  # the mentor is a real person's address
+        ("staging", (GUEST, HOST), "all"),
+        ("production", (), "all"),
+    ],
+)
+def test_outside_production_an_unlisted_guest_is_invited_without_an_email(
+    monkeypatch: pytest.MonkeyPatch, environment: str, listed: tuple[str, ...], updates: str
+) -> None:
+    api, seen = guarded(monkeypatch, environment, created(), listed)
+
+    insert(api, guests=(GUEST, HOST))
+
+    (request,) = seen
+    assert request.url.params["sendUpdates"] == updates
+    # Still both guests: Meet admits only invited addresses.
+    assert json.loads(request.content)["attendees"] == [{"email": GUEST}, {"email": HOST}]
+
+
+def event_with(*guests: str) -> Callable[[httpx.Request], httpx.Response]:
+    """Answers the read with the event's guests, and the delete with `204`."""
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(200, json={"attendees": [{"email": g} for g in guests]})
+        return httpx.Response(204)
+
+    return handle
+
+
+@pytest.mark.parametrize(
+    ("environment", "listed", "updates", "reads"),
+    [
+        ("staging", (GUEST,), "none", 1),
+        ("staging", (GUEST, HOST), "all", 1),
+        ("production", (), "all", 0),  # unchanged: no read, as before
+    ],
+)
+def test_outside_production_a_cancellation_emails_only_when_every_guest_is_listed(
+    monkeypatch: pytest.MonkeyPatch,
+    environment: str,
+    listed: tuple[str, ...],
+    updates: str,
+    reads: int,
+) -> None:
+    api, seen = guarded(monkeypatch, environment, event_with(GUEST, HOST), listed)
+
+    api.cancel_event("evt_1")
+
+    assert [r.method for r in seen] == ["GET"] * reads + ["DELETE"]
+    assert seen[-1].url.params["sendUpdates"] == updates
+
+
+@pytest.mark.parametrize("status", [404, 410])
+def test_outside_production_an_event_already_gone_is_still_success(
+    monkeypatch: pytest.MonkeyPatch, status: int
+) -> None:
+    api, seen = guarded(monkeypatch, "staging", lambda _: httpx.Response(status))
+
+    api.cancel_event("evt_1")
+
+    assert [r.method for r in seen] == ["GET"]

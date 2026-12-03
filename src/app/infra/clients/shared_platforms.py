@@ -18,8 +18,10 @@ domain (``.test``), which no mail server delivers: sending it would bounce on th
 shared sending domain and leave junk contacts in production's workspace. A
 team member's own address goes in the list.
 
-A new integration declares whether it is shared across environments; if it is
-and a call names a person, its factory applies this guard.
+Google Calendar is not shared, but Google emails every guest, so its factory
+applies the guard too (`GoogleCalendar._send_updates`). A new integration
+declares whether it is shared across environments and whether it reaches a
+person; if either and a call names a person, its factory applies this guard.
 """
 
 from __future__ import annotations

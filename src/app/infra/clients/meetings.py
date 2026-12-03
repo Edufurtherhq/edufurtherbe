@@ -68,6 +68,7 @@ from app.infra.clients.daily_presence import (
     sightings_from_records,
     stays_from_records,
 )
+from app.infra.clients.shared_platforms import Reach, recipient_guard, withheld
 from app.infra.http.client import shared
 
 __all__ = [
@@ -584,7 +585,9 @@ class GoogleCalendar:
         refresh_token: str,
         calendar_id: str = "primary",
         client: httpx.Client | None = None,
+        reaches: Reach | None = None,
     ) -> None:
+        self._reaches = reaches
         self._client_id = client_id
         self._client_secret = client_secret
         self._refresh_token = refresh_token
@@ -640,7 +643,7 @@ class GoogleCalendar:
         event = self._call(
             "POST",
             f"/calendars/{self._calendar_id}/events",
-            params={"sendUpdates": "all"},
+            params={"sendUpdates": self._send_updates(attendee_emails, "invite")},
             json=body,
         )
         return CalendarEvent(external_id=str(event["id"]))
@@ -720,13 +723,16 @@ class GoogleCalendar:
 
         A `410` is success: the event is already gone, which is the state this
         method exists to reach.
+
+        **Outside production** the event is read first, and the cancellation
+        emails nobody unless every guest is listed (`_send_updates`, decision 378).
         """
+        path = f"/calendars/{self._calendar_id}/events/{external_id}"
         try:
-            self._call(
-                "DELETE",
-                f"/calendars/{self._calendar_id}/events/{external_id}",
-                params={"sendUpdates": "all"},
+            updates = (
+                "all" if self._reaches is None else self._send_updates(self._guests(path), "cancel")
             )
+            self._call("DELETE", path, params={"sendUpdates": updates})
         except VenueUnavailableError as exc:
             # The status, never the message: the event id is in the message.
             cause = exc.__cause__
@@ -736,6 +742,24 @@ class GoogleCalendar:
             ):
                 return
             raise
+
+    def _send_updates(self, guests: Sequence[str], operation: str) -> str:
+        """``all``, unless outside production a guest is not listed: then
+        ``none``, so Google emails nobody (decision 378). The event still names
+        every guest, since Meet admits only invited addresses."""
+        listed = [g for g in guests if g]
+        if any(withheld(self._reaches, g, "google_calendar", operation) for g in listed):
+            return "none"
+        return "all"
+
+    def _guests(self, path: str) -> list[str]:
+        """The event's guests, read before a cancellation outside production."""
+        attendees = self._call("GET", path).get("attendees")
+        return [
+            str(a.get("email") or "")
+            for a in (attendees if isinstance(attendees, list) else ())
+            if isinstance(a, dict)
+        ]
 
     def _access_token(self) -> tuple[str, bool]:
         """This grant's access token from the process cache (`_TokenCache`),
@@ -1196,4 +1220,5 @@ def calendar_for(settings: Settings) -> CalendarPort:
         client_secret=settings.google_oauth_client_secret.get_secret_value(),
         refresh_token=settings.google_calendar_refresh_token.get_secret_value(),
         calendar_id=settings.google_calendar_id,
+        reaches=recipient_guard(settings),
     )

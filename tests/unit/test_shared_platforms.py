@@ -256,6 +256,12 @@ def test_staging_refuses_to_start_with_an_unlisted_bcc() -> None:
         create_app(refused)
 
 
+def test_one_unlisted_address_among_listed_ones_still_refuses() -> None:
+    mixed = settings("staging", email_bcc={str(APPLICATION): f"{LISTED}, team@edufurther.example"})
+
+    assert any("NONPROD_ALLOWED_RECIPIENTS" in gap for gap in email_bcc_gaps(mixed))
+
+
 def test_a_listed_bcc_or_production_or_no_emailit_key_starts() -> None:
     bcc = {str(APPLICATION): f"{LISTED}, also@edufurther.example"}
     listed = settings(
