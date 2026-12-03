@@ -552,7 +552,9 @@ class Settings(BaseSettings):
             raise ValueError(f"{name} must not carry a query or fragment")
         return value
 
-    @field_validator("cors_origins", "thank_you_review_emails", mode="before")
+    @field_validator(
+        "cors_origins", "thank_you_review_emails", "nonprod_allowed_recipients", mode="before"
+    )
     @classmethod
     def accept_json_or_a_comma_separated_list(cls, value: object) -> object:
         """Take either spelling, because both have a legitimate author.
@@ -677,6 +679,15 @@ class Settings(BaseSettings):
     )
     emailit_member_audience_incomplete_id: str | None = Field(
         default=None, validation_alias=env_key("emailit_member_audience_incomplete_id")
+    )
+    #: **Outside production, the only addresses a shared platform is sent**
+    #: (decision 378): Emailit and Loops are one workspace and one team for
+    #: staging and production, so anyone else is skipped, never sent. Exact
+    #: addresses, comma-separated or JSON; ``a@x.com`` also lets every
+    #: ``a+tag@x.com`` through (an entry with a ``+`` only itself); no
+    #: wildcard. Ignored in production.
+    nonprod_allowed_recipients: Annotated[list[EmailStr], NoDecode] = Field(
+        default_factory=list, validation_alias=env_key("nonprod_allowed_recipients")
     )
 
     #: The platform's own Google account, which creates every session's calendar

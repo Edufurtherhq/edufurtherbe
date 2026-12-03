@@ -44,6 +44,7 @@ from app.core.config import Settings
 from app.domain.emails import normalise_email
 from app.domain.member_sync import ROLE_FIELD, ObservedSubscriber
 from app.infra.clients.emailit import EmailitApi, EmailitError, emailit_api
+from app.infra.clients.shared_platforms import Reach, recipient_guard, withheld
 from app.infra.http.retry import backoff_for, doubling_backoff
 
 __all__ = [
@@ -52,10 +53,12 @@ __all__ = [
     "AudiencesPort",
     "EmailitAudiences",
     "EmailitError",
+    "GuardedAudiences",
     "NullAudiences",
     "OptOutRestoreFailedError",
     "TriggerUnknownError",
     "audiences_for",
+    "sending",
 ]
 
 logger = logging.getLogger(__name__)
@@ -91,8 +94,11 @@ class AudienceOutcome(enum.StrEnum):
     SKIPPED_UNSUBSCRIBED = "skipped_unsubscribed"
     #: No Emailit key: nothing was sent.
     NOT_CONFIGURED = "not_configured"
-    #: `retag` only: no contact for the address, or not in the audience.
+    #: `retag` and `tag_contact`: no contact for the address (`retag`: or not
+    #: in the audience).
     NO_CONTACT = "no_contact"
+    #: Outside production, an address not listed: nothing was sent (decision 378).
+    SKIPPED_OUTSIDE_PRODUCTION = "skipped_outside_production"
 
 
 @dataclass(frozen=True, slots=True)
@@ -119,6 +125,8 @@ class AudiencesPort(Protocol):
     def add_to_audience(self, email: str, audience_id: str) -> AudienceOutcome: ...
 
     def add_tags(self, email: str, tags: Sequence[str]) -> None: ...
+
+    def tag_contact(self, email: str, tags: Sequence[str]) -> AudienceOutcome: ...
 
     def retag(self, email: str, tag: str, audience_id: str) -> AudienceOutcome: ...
 
@@ -147,6 +155,10 @@ class NullAudiences:
 
     def add_tags(self, email: str, tags: Sequence[str]) -> None:
         del email, tags
+
+    def tag_contact(self, email: str, tags: Sequence[str]) -> AudienceOutcome:
+        del email, tags
+        return AudienceOutcome.NOT_CONFIGURED
 
     def retag(self, email: str, tag: str, audience_id: str) -> AudienceOutcome:
         del email, tag, audience_id
@@ -241,6 +253,22 @@ class EmailitAudiences:
         """Add tags, keeping the contact's others. Emailit lower-cases them."""
         self._send("POST", f"{_contact(normalise_email(email))}/tags", {"tags": list(tags)})
 
+    def tag_contact(self, email: str, tags: Sequence[str]) -> AudienceOutcome:
+        """Add tags to the contact Emailit holds for the address: `ADDED`, or
+        `NO_CONTACT` with nothing sent, which no retry changes (decision 372).
+        Any refusal raises `EmailitError`."""
+        email = normalise_email(email)
+        if self._held(email) is None:
+            return AudienceOutcome.NO_CONTACT
+        self.add_tags(email, tags)
+        return AudienceOutcome.ADDED
+
+    def _held(self, email: str) -> httpx.Response | None:
+        """The contact Emailit holds for ``email``, or ``None``: the one rule
+        for no contact (`NO_CONTACT`), for `retag` and `tag_contact`."""
+        found = self._send("GET", _contact(email), allow=(404,))
+        return None if found.status_code == httpx.codes.NOT_FOUND else found
+
     def retag(self, email: str, tag: str, audience_id: str) -> AudienceOutcome:
         """Remove ``tag`` and add it again, so a "tag added" automation starts
         once more: re-adding a tag the contact holds starts nothing.
@@ -254,8 +282,8 @@ class EmailitAudiences:
         have applied it. Any earlier failure raises `EmailitError`: nothing
         started."""
         email = normalise_email(email)
-        found = self._send("GET", _contact(email), allow=(404,))
-        if found.status_code == httpx.codes.NOT_FOUND:
+        found = self._held(email)
+        if found is None:
             return AudienceOutcome.NO_CONTACT
         standing = self._standing(found, email, audience_id)
         if standing is None:
@@ -402,10 +430,78 @@ def _observed(audience_id: str, item: Mapping[str, Any]) -> ObservedSubscriber:
     )
 
 
+def sending(audiences: AudiencesPort | None) -> AudiencesPort | None:
+    """``audiences`` when a provider is behind it, else ``None``: the one
+    check for whether anything queued for Emailit can be sent now."""
+    return audiences if audiences is not None and audiences.configured else None
+
+
+class GuardedAudiences:
+    """Emailit outside production (decision 378): an address ``reaches`` refuses
+    is never sent, and each such call is a logged no-op, as if Emailit had no
+    contact for it. Listing shows only the addresses it passes."""
+
+    configured = True
+
+    def __init__(self, inner: AudiencesPort, reaches: Reach) -> None:
+        self._inner = inner
+        self._reaches = reaches
+
+    def _passes(self, email: str, operation: str) -> bool:
+        return not withheld(self._reaches, email, "emailit", operation)
+
+    def upsert_contact(self, contact: AudienceContact) -> None:
+        if self._passes(contact.email, "upsert_contact"):
+            self._inner.upsert_contact(contact)
+
+    def add_to_audience(self, email: str, audience_id: str) -> AudienceOutcome:
+        if self._passes(email, "add_to_audience"):
+            return self._inner.add_to_audience(email, audience_id)
+        return AudienceOutcome.SKIPPED_OUTSIDE_PRODUCTION
+
+    def add_tags(self, email: str, tags: Sequence[str]) -> None:
+        if self._passes(email, "add_tags"):
+            self._inner.add_tags(email, tags)
+
+    def tag_contact(self, email: str, tags: Sequence[str]) -> AudienceOutcome:
+        if self._passes(email, "tag_contact"):
+            return self._inner.tag_contact(email, tags)
+        return AudienceOutcome.SKIPPED_OUTSIDE_PRODUCTION
+
+    def retag(self, email: str, tag: str, audience_id: str) -> AudienceOutcome:
+        if self._passes(email, "retag"):
+            return self._inner.retag(email, tag, audience_id)
+        return AudienceOutcome.SKIPPED_OUTSIDE_PRODUCTION
+
+    def remove_tags(self, email: str, tags: Sequence[str]) -> None:
+        if self._passes(email, "remove_tags"):
+            self._inner.remove_tags(email, tags)
+
+    def remove_from_audience(self, email: str, audience_id: str) -> bool:
+        if self._passes(email, "remove_from_audience"):
+            return self._inner.remove_from_audience(email, audience_id)
+        return False
+
+    def standing(self, email: str, audience_id: str) -> AudienceOutcome | None:
+        if self._passes(email, "standing"):
+            return self._inner.standing(email, audience_id)
+        return None
+
+    def subscribers(self, audience_id: str) -> Iterator[tuple[str, ObservedSubscriber]]:
+        return (item for item in self._inner.subscribers(audience_id) if self._reaches(item[0]))
+
+    def delete_contact(self, email: str) -> None:
+        if self._passes(email, "delete_contact"):
+            self._inner.delete_contact(email)
+
+
 def audiences_for(settings: Settings) -> AudiencesPort:
-    """Emailit when a key is set, otherwise `NullAudiences`. The one place
-    either is chosen."""
+    """Emailit when a key is set, otherwise `NullAudiences`; outside production
+    behind `recipient_guard`. The one place any of them is chosen."""
     api = emailit_api(settings)
     if api is None:
         return NullAudiences()
-    return EmailitAudiences(api)
+    reaches = recipient_guard(settings)
+    if reaches is None:
+        return EmailitAudiences(api)
+    return GuardedAudiences(EmailitAudiences(api), reaches)

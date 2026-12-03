@@ -14,7 +14,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.infra.db.chat_store import other_party, unread, unread_totals
+from app.infra.db.chat_store import badge, other_party, unread
 from app.infra.db.message_emails import messages_to
 from app.infra.db.models.messaging import Conversation, ConversationParticipant, Message
 from app.infra.db.models.user import User
@@ -28,8 +28,8 @@ class MessagePushFacts:
     sender_id: UUID
     first_name: str | None
     last_name: str | None
-    #: The recipient's unread messages now: the app icon's badge.
-    unread: int
+    #: The recipient's chats with an unread message now: the app icon's badge.
+    badge: int
 
 
 async def message_push_facts(session: AsyncSession, message_id: UUID) -> MessagePushFacts | None:
@@ -73,5 +73,5 @@ async def message_push_facts(session: AsyncSession, message_id: UUID) -> Message
         sender_id=sender,
         first_name=names.first_name,
         last_name=names.last_name,
-        unread=(await unread_totals(session, recipient)).total,
+        badge=await badge(session, recipient),
     )

@@ -26,7 +26,20 @@ from contextvars import ContextVar, Token
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import Uuid, column, delete, literal, select, text, true, update, values
+from sqlalchemy import (
+    ColumnElement,
+    Uuid,
+    and_,
+    column,
+    delete,
+    literal,
+    or_,
+    select,
+    text,
+    true,
+    update,
+    values,
+)
 from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -41,16 +54,26 @@ from app.domain.names import addressed_by, joined_name
 from app.domain.notifications import Channel, Notification
 from app.domain.ports import AnalyticsSink
 from app.domain.push import SESSION_PUSHES, session_push, session_push_spec
-from app.infra.clients.emailit_audiences import AudiencesPort, OptOutRestoreFailedError
+from app.infra.clients.emailit_audiences import (
+    AudienceOutcome,
+    AudiencesPort,
+    OptOutRestoreFailedError,
+)
 from app.infra.clients.web_push import PushOutcome, PushTarget, WebPushPort, fan_out
 from app.infra.db.analytics_persons import with_person_properties
 from app.infra.db.analytics_scope import sendable
-from app.infra.db.chat_store import unread_totals
+from app.infra.db.chat_store import badge
 from app.infra.db.chunks import chunked
 from app.infra.db.credit_store import expiring_on
 from app.infra.db.email_lines import LineOverrides, load_line_overrides
 from app.infra.db.holds import suggestion_reminder_state
-from app.infra.db.member_sync import OPTED_OUT, SyncOutcome, sync_member
+from app.infra.db.member_sync import (
+    OPTED_OUT,
+    OUTSIDE_PRODUCTION,
+    SYNC_COUNTS,
+    SyncOutcome,
+    sync_member,
+)
 from app.infra.db.mentor_listing import return_reminder_state
 from app.infra.db.message_email_content import message_email_values
 from app.infra.db.models.platform import OutboxEvent
@@ -71,14 +94,17 @@ __all__ = [
     "deliver",
     "drain",
     "drain_analytics",
+    "drain_emailit_tags",
     "drain_member_sync",
     "drain_push",
     "enqueue",
     "enqueue_analytics",
     "enqueue_analytics_each",
     "enqueue_session_analytics",
+    "enqueue_tag",
     "forget_unsent_about",
     "stop_collecting",
+    "undelivered",
 ]
 
 logger = logging.getLogger(__name__)
@@ -107,6 +133,10 @@ MESSAGE_CHANNELS = (Channel.EMAIL, Channel.WHATSAPP)
 PUSH_CHANNELS = (Channel.PUSH,)
 ANALYTICS_CHANNELS = (Channel.ANALYTICS,)
 MEMBER_CHANNELS = (Channel.EMAILIT_MEMBER,)
+TAG_CHANNELS = (Channel.EMAILIT_TAG,)
+
+#: The `outbox_events.event_type` of a contact tag (`enqueue_tag`).
+EMAILIT_TAG_EVENT = "emailit_tag"
 
 #: Members synced per hourly `sync-emailit-members` run: each is about six
 #: Emailit calls, and the run's deadline stops it sooner if they are slow. 24
@@ -169,6 +199,36 @@ async def enqueue(
     ]
     if channel is Channel.EMAIL and notification in SESSION_PUSHES:
         rows += await _push_rows(session, notification, entity_id, rows, recipient_ids)
+    await _insert(session, rows)
+
+
+async def enqueue_tag(
+    session: AsyncSession,
+    *,
+    entity_type: str,
+    entity_id: UUID,
+    recipient_id: UUID,
+    tag: str,
+) -> None:
+    """Record that this person's Emailit contact is owed ``tag`` (decision
+    372). Does not commit: queued in the transaction of the fact that earns
+    it, so it is owed once. The recipient is an id, as in `enqueue`."""
+    await _insert(
+        session,
+        [
+            {
+                "event_type": EMAILIT_TAG_EVENT,
+                "entity_type": entity_type,
+                "entity_id": entity_id,
+                "destination": Channel.EMAILIT_TAG,
+                "payload": {"recipient_id": str(recipient_id), "tag": tag},
+            }
+        ],
+    )
+
+
+async def _insert(session: AsyncSession, rows: list[dict[str, Any]]) -> None:
+    """Write ``rows``, and hand their ids to the request collecting them."""
     statement = insert(OutboxEvent).values(rows)
     # **A reminder queued twice is an identical email a mentor did not need**,
     # and QStash retries by design — so a second enqueue for the same session
@@ -523,7 +583,7 @@ async def drain_member_sync(
     At most ``limit`` members, and none started after ``deadline`` (a
     `time.monotonic` instant): what is left waits for the next sweep.
     """
-    counts = {"synced": 0, "removed": 0, "skipped": 0, "opted_out": 0, "failed": 0}
+    counts = dict.fromkeys(SYNC_COUNTS, 0)
     while limit > 0:
         rows = await _pending(
             session, MEMBER_CHANNELS, entity_id=None, kind=None, ids=None, limit=min(limit, BATCH)
@@ -544,9 +604,10 @@ async def drain_member_sync(
                 await _finish(session, row["id"], "failed", row["attempts"], str(exc)[:500])
                 counts["failed"] += 1
                 continue
-            # An opt-out is recorded, so the reconcile reads it as settled.
+            # An opt-out or a guarded skip is recorded, so the reconcile reads
+            # it as settled.
             status = "sent" if outcome in (SyncOutcome.SYNCED, SyncOutcome.REMOVED) else "skipped"
-            detail = OPTED_OUT if outcome == SyncOutcome.OPTED_OUT else None
+            detail = _SKIP_DETAILS.get(outcome)
             await _finish(session, row["id"], status, row["attempts"], detail, sent_at=now)
             counts[outcome] += 1
         # A refused row is pending again, and the next read would take it
@@ -554,6 +615,74 @@ async def drain_member_sync(
         if len(rows) < BATCH or counts["failed"]:
             break
     return counts
+
+
+async def drain_emailit_tags(
+    session: AsyncSession,
+    *,
+    audiences: AudiencesPort,
+    now: dt.datetime,
+    ids: Sequence[UUID] | None = None,
+) -> dict[str, int]:
+    """Add the queued contact tags (decision 372). Counts by outcome. Does not
+    commit. Narrowed to ``ids`` like `drain`; only `TAG_CHANNELS` rows.
+
+    **Any failure is that row's**, retried by the next sweep under
+    `MAX_ATTEMPTS` as a message is, so one bad row never stops the rest. **No
+    contact at Emailit is final** (`AudienceOutcome.NO_CONTACT`, `skipped`): no
+    retry can create the contact, and a tag only matters to an automation the
+    contact is in; `undelivered` counts it for the alert. A recipient no longer
+    live is skipped like a message's. Logs carry the entity id, never the address.
+    """
+    counts = {"sent": 0, "skipped": 0, "failed": 0}
+    for row in await _pending(session, TAG_CHANNELS, entity_id=None, kind=None, ids=ids):
+        try:
+            status, why = await _tag(session, row, audiences)
+        except Exception as exc:
+            status, why = "failed", str(exc)[:500]
+        if status != "sent":
+            logger.warning(
+                "emailit tag not added",
+                extra={"entity_id": str(row["entity_id"]), "outcome": status, "reason": why},
+            )
+        await _finish(
+            session, row["id"], status, row["attempts"], why, sent_at=now if why is None else None
+        )
+        counts[status] += 1
+    return counts
+
+
+async def _tag(session: AsyncSession, row: Any, audiences: AudiencesPort) -> tuple[str, str | None]:
+    """Tag one row's recipient: the outcome and why."""
+    recipient = UUID(str(row["payload"]["recipient_id"]))
+    address = await _address_for(session, recipient, Channel.EMAIL)
+    if address is None:
+        return "skipped", "no address"
+    added = await asyncio.to_thread(audiences.tag_contact, address, [row["payload"]["tag"]])
+    if added is AudienceOutcome.ADDED:
+        return "sent", None
+    return "skipped", added.value
+
+
+def undelivered() -> ColumnElement[bool]:
+    """Outbox rows that did not reach anybody and will not: `failed`, and a
+    tag Emailit had no contact for, which is final and otherwise silent. The
+    admin delivery alert counts these (decision 372)."""
+    return or_(
+        OutboxEvent.status == "failed",
+        and_(
+            OutboxEvent.destination.in_(TAG_CHANNELS),
+            OutboxEvent.status == "skipped",
+            OutboxEvent.error_detail == AudienceOutcome.NO_CONTACT.value,
+        ),
+    )
+
+
+#: The `error_detail` a skipped member sync is recorded with, by outcome.
+_SKIP_DETAILS = {
+    SyncOutcome.OPTED_OUT: OPTED_OUT,
+    SyncOutcome.OUTSIDE_PRODUCTION: OUTSIDE_PRODUCTION,
+}
 
 
 async def _push(
@@ -602,7 +731,7 @@ async def _push(
             if named is not None
             else DELETED_PARTY_LABELS[other_role]
         ),
-        unread=(await unread_totals(session, recipient)).total,
+        badge=await badge(session, recipient),
         ttl=left,
     )
     targets = [PushTarget(b.endpoint, b.p256dh, b.auth) for b in browsers]
@@ -965,10 +1094,12 @@ async def deliver(
     web_push: WebPushPort | None,
     settings: Settings,
     ids: Sequence[UUID],
+    audiences: AudiencesPort | None = None,
 ) -> None:
     """Send these rows now, in a session of their own, after the request that
     queued them has committed and responded: the emails through `notifier`,
-    the pushes through `web_push`, each only when there is one.
+    the pushes through `web_push`, the contact tags through `audiences`, each
+    only when there is one.
 
     **Only these rows**: anything else pending is the sweep's. A row whose
     request rolled back never existed, so there is nothing to send. A failure is
@@ -983,6 +1114,8 @@ async def deliver(
                 await drain(session, notifier=notifier, now=now, settings=settings, ids=ids)
             if web_push is not None:
                 await drain_push(session, web_push=web_push, now=now, ids=ids)
+            if audiences is not None:
+                await drain_emailit_tags(session, audiences=audiences, now=now, ids=ids)
             await session.commit()
     except Exception:
         logger.exception("could not send %d queued message(s) now; the sweep will retry", len(ids))

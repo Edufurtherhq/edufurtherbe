@@ -299,3 +299,54 @@ async def test_more_than_twenty_failures_yesterday_raise_the_delivery_alert(
     async with client_for(app_for(db_engine, api_storage)) as client:
         keys = [x["key"] for x in (await get(client, token)).json()["alerts"]]
     assert keys == (["delivery_failed"] if fires else [])
+
+
+#: Noon yesterday, UTC: inside the window the delivery alert counts.
+YESTERDAY_NOON = dt.datetime.combine(
+    dt.datetime.now(dt.UTC).date() - dt.timedelta(days=1), dt.time(12), tzinfo=dt.UTC
+)
+
+
+@pytest.mark.parametrize(
+    ("destination", "status", "detail", "fires"),
+    [
+        ("emailit_tag", "skipped", "no_contact", True),
+        ("emailit_tag", "pending", "no_contact", False),
+        ("emailit_tag", "skipped", "no address", False),
+        ("emailit_tag", "skipped", "skipped_outside_production", False),
+        ("email", "skipped", "no_contact", False),
+    ],
+)
+async def test_a_tag_emailit_had_no_contact_for_counts_as_a_delivery_failure(
+    db_engine: AsyncEngine,
+    api_storage: SupabaseStorage | None,
+    destination: str,
+    status: str,
+    detail: str,
+    fires: bool,
+) -> None:
+    """A tag skipped for no contact is final and silent, so a mass of them
+    (every mentee missing at Emailit) must raise the alert (decision 372)."""
+    token = await admin_token(db_engine)
+    mentor, mentee = await a_user(db_engine), await a_user(db_engine)
+    await a_session(db_engine, mentor, mentee, hours=30)
+    async with db_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO outbox_events (event_type, entity_type, entity_id, destination, "
+                "status, updated_at) SELECT 'x', 'session', gen_random_uuid(), 'email', "
+                "'failed', CAST(:at AS timestamptz) FROM generate_series(1, 20)"
+            ),
+            {"at": YESTERDAY_NOON},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO outbox_events (event_type, entity_type, entity_id, destination, "
+                "status, error_detail, updated_at) VALUES ('x', 'thank_you_video_invite', "
+                "gen_random_uuid(), :d, :s, :why, :at)"
+            ),
+            {"d": destination, "s": status, "why": detail, "at": YESTERDAY_NOON},
+        )
+    async with client_for(app_for(db_engine, api_storage)) as client:
+        keys = [x["key"] for x in (await get(client, token)).json()["alerts"]]
+    assert keys == (["delivery_failed"] if fires else [])

@@ -18,6 +18,7 @@ import pytest
 from pydantic import SecretStr
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
+from tests.integration.message_helpers import Person, book, person, send
 from tests.integration.test_api_notifications import Recorder, a_booking, queued
 from tests.integration.test_api_push_messages import FakePush, _configure
 from tests.integration.test_api_reminder_callback import PATH, believing_client, signed_headers
@@ -162,14 +163,17 @@ async def test_accepting_pushes_the_mentee_with_the_mentors_name(
 async def test_a_cancellation_pushes_the_other_party_with_their_unread_badge(
     api_client: httpx.AsyncClient, db_engine: AsyncEngine
 ) -> None:
+    """The badge counts chats with unread, not messages (#765): two unread
+    from the mentee and one from another mentee is 2, never 3."""
     fake = pushed(api_client)
     booking, endpoints = await booked(db_engine, api_client, "ps-cancel")
-    said = await api_client.post(
-        f"/api/v1/me/messages/{booking['mentor']}",
-        json={"body": "Running late", "client_id": str(uuid4())},
-        headers=booking["mentee_headers"],
-    )
-    assert said.status_code == 201, said.text
+    mentor = Person(booking["mentor"], booking["mentor_headers"])
+    mentee = Person(booking["mentee"], booking["mentee_headers"])
+    other = await person(db_engine, "ps-cancel-other", first_name="Kemi")
+    await book(db_engine, mentor, other, starts_in=dt.timedelta(days=10))
+    for sender, words in ((mentee, "Running late"), (mentee, "Sorry"), (other, "Hello")):
+        said = await send(api_client, sender, mentor, words)
+        assert said.status_code == 201, said.text
     fake.sent.clear()
 
     cancelled = await api_client.post(
@@ -188,7 +192,7 @@ async def test_a_cancellation_pushes_the_other_party_with_their_unread_badge(
             "session_changed",
             "Session cancelled",
             "Mo cancelled your session",
-            1,
+            2,
         )
     ]
 

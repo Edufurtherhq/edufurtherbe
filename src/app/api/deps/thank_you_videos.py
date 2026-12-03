@@ -11,12 +11,12 @@ with its invite (`invite_passthrough`), so a clip is matched to its invite by
 primary key and every clip no invite wants is deleted at the host. The
 current upload's clip is refused, deleted and named on the invite for its page
 (`clip_refusal`) when the host failed it (``errored``) or it runs too long; the
-invite stays open for another upload. A ready
-clip is committed before the mentee is tagged at the marketing provider, and a
-failed tag or deletion answers `502` so the host redelivers: the redelivery
-changes nothing and only retries what failed. The reviewers'
-email (`THANK_YOU_REVIEW_EMAILS`) is queued in the transaction that records
-the clip, so it is sent once.
+invite stays open for another upload. A failed deletion answers `502` so the
+host redelivers: the redelivery changes nothing and only retries what failed.
+The reviewers' email (`THANK_YOU_REVIEW_EMAILS`) and the mentee's
+`RECEIVED_TAG` at the marketing provider are queued in the transaction that
+records the clip, so each is owed once and the outbox retries it: the host
+gives up after a day, and the reminder automation exits on that tag.
 """
 
 from __future__ import annotations
@@ -66,7 +66,7 @@ from app.infra.clients.video_host import (
     video_host_for,
 )
 from app.infra.db.admin_store import admins_by_email
-from app.infra.db.outbox import THANK_YOU_INVITE, enqueue
+from app.infra.db.outbox import THANK_YOU_INVITE, enqueue, enqueue_tag
 from app.infra.db.thank_you_video_store import (
     OpenInvite,
     find_open_invite,
@@ -189,18 +189,6 @@ async def _alert_reviewers(request: Request, session: AsyncSession, invite_id: U
     )
 
 
-async def _tag_received(request: Request, email: str, invite_id: str) -> None:
-    """Tag the mentee, or `502` so the host redelivers and the tag is retried."""
-    try:
-        await asyncio.to_thread(audiences(request).add_tags, email, [RECEIVED_TAG])
-    except Exception as exc:
-        logger.warning(
-            "thank-you video tag failed",
-            extra={"invite_id": invite_id, "error": type(exc).__name__},
-        )
-        raise UpstreamError("the received tag was not added; redeliver") from exc
-
-
 async def _delete_assets(host: VideoHostPort, asset_ids: list[str]) -> None:
     """Delete clips nobody wants, or `502` so the host redelivers and the
     redelivery deletes them again (a missing asset counts as deleted)."""
@@ -221,9 +209,9 @@ async def _on_invite_asset(
     """Act on an asset labelled as an invite's (`ClipAction`), under that
     invite's lock; whether it is now the invite's clip.
 
-    Committed before anything leaves: then unwanted assets are deleted, then,
-    for a ready clip, the mentee is tagged. Either failing answers `502`, and
-    the redelivery decides the same way, so it repeats only what failed.
+    Committed before anything leaves, with the mentee's tag queued for a
+    recorded clip; then unwanted assets are deleted. A failed deletion answers
+    `502`, and the redelivery decides the same way, so it repeats only that.
     """
     asset_id = str(event.video_asset_id)
     invite_id = passthrough_invite(event.passthrough)
@@ -236,7 +224,6 @@ async def _on_invite_asset(
         asset_id,
     )
     unwanted = [asset_id] if action is ClipAction.DELETE else []
-    ready = event.kind is VideoEventKind.READY
     kept = action is not ClipAction.DELETE
     refusal: UploadRefusal | None = None
     if state is not None and action is ClipAction.RECORD:
@@ -266,6 +253,14 @@ async def _on_invite_asset(
             if state.both_live:
                 # The review link opens nothing for a closed account's clip.
                 await _alert_reviewers(request, session, state.invite_id)
+            if state.mentee_id is not None:
+                await enqueue_tag(
+                    session,
+                    entity_type=THANK_YOU_INVITE,
+                    entity_id=state.invite_id,
+                    recipient_id=state.mentee_id,
+                    tag=RECEIVED_TAG,
+                )
     await session.commit()
     logger.info(
         "thank-you video event",
@@ -279,8 +274,6 @@ async def _on_invite_asset(
         },
     )
     await _delete_assets(host, unwanted)
-    if ready and kept and state is not None and state.mentee_email is not None:
-        await _tag_received(request, state.mentee_email, str(state.invite_id))
     return kept
 
 

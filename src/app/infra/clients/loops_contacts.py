@@ -12,6 +12,7 @@ import httpx
 
 from app.core.config import Settings
 from app.core.errors import AppError
+from app.infra.clients.shared_platforms import Reach, recipient_guard, withheld
 from app.infra.http.client import shared
 
 #: `POST /api/v1/contacts/delete` with `{"email": ...}`; 404 is "no such contact"
@@ -26,16 +27,23 @@ class ContactsError(AppError):
 
 
 class LoopsContacts:
-    """Deletes a Loops contact by email. The key travels on each request (#370)."""
+    """Deletes a Loops contact by email. The key travels on each request (#370).
+    Outside production an address ``reaches`` refuses is skipped (decision 378):
+    the Loops team is production's too."""
 
-    def __init__(self, api_key: str, client: httpx.Client | None = None) -> None:
+    def __init__(
+        self, api_key: str, client: httpx.Client | None = None, *, reaches: Reach | None = None
+    ) -> None:
         self._client = client or shared(TIMEOUT)
         self._auth = {"Authorization": f"Bearer {api_key}"}
+        self._reaches = reaches
 
     def delete(self, email: str) -> None:
         """Remove the contact with this address. **None to remove is done**, so a
         purge retried after a partial run finishes. Raises :class:`ContactsError`
         naming only the status or the error's type: never the address or key."""
+        if withheld(self._reaches, email, "loops", "delete_contact"):
+            return
         try:
             response = self._client.post(CONTACTS_DELETE, headers=self._auth, json={"email": email})
         except httpx.HTTPError as exc:
@@ -49,4 +57,6 @@ class LoopsContacts:
 def loops_contacts_for(settings: Settings) -> LoopsContacts | None:
     """The contacts client, or ``None`` where Loops is not configured."""
     key = settings.loops_api_key
-    return None if key is None else LoopsContacts(key.get_secret_value())
+    if key is None:
+        return None
+    return LoopsContacts(key.get_secret_value(), reaches=recipient_guard(settings))

@@ -22,7 +22,9 @@ anybody and leaves an unsubscribed membership in place. Names are escaped by
 The nightly `reconcile-emailit-members` job (`reconcile_members`) lists both
 audiences, compares them with the database and queues a sync for each member
 who drifted, so a writer that queued nothing is caught within a day; a
-member opted out of everything is recorded (`OPTED_OUT`) and settled. The
+member opted out of everything is recorded (`OPTED_OUT`) and settled, as is,
+outside production, a member whose address is not listed
+(`OUTSIDE_PRODUCTION`, decision 378) until it is. The
 same run, against empty audiences, is the backfill.
 """
 
@@ -54,6 +56,7 @@ from app.domain.member_sync import (
 from app.domain.notifications import Channel
 from app.infra.clients.emailit_audiences import AudienceContact, AudienceOutcome, AudiencesPort
 from app.infra.clients.notifications import escaped_variables
+from app.infra.clients.shared_platforms import Reach, recipient_guard
 from app.infra.db.analytics_scope import sendable
 from app.infra.db.chunks import chunked
 from app.infra.db.models.mentoring import MentorProfile
@@ -69,6 +72,8 @@ from app.infra.db.predicates import (
 __all__ = [
     "MEMBER_SYNC_EVENT",
     "OPTED_OUT",
+    "OUTSIDE_PRODUCTION",
+    "SYNC_COUNTS",
     "SyncOutcome",
     "enqueue_member_sync",
     "member_audiences",
@@ -86,6 +91,9 @@ MEMBER_SYNC_EVENT = "emailit_member_sync"
 #: The `error_detail` of a sync Emailit took no subscription from: the
 #: contact opted out of everything (decision 377). The reconcile reads it.
 OPTED_OUT = "opted out"
+#: The `error_detail` of a sync the guard sent nothing of: outside production,
+#: an address not listed (decision 378). The reconcile reads it.
+OUTSIDE_PRODUCTION = "outside production"
 
 
 class SyncOutcome:
@@ -94,6 +102,19 @@ class SyncOutcome:
     SKIPPED = "skipped"
     #: Synced, but Emailit took no subscription: they opted out (`OPTED_OUT`).
     OPTED_OUT = "opted_out"
+    #: Nothing sent: outside production, not listed (`OUTSIDE_PRODUCTION`).
+    OUTSIDE_PRODUCTION = "outside_production"
+
+
+#: What a drain counts, in the order the backfill prints them.
+SYNC_COUNTS = (
+    SyncOutcome.SYNCED,
+    SyncOutcome.REMOVED,
+    SyncOutcome.SKIPPED,
+    SyncOutcome.OPTED_OUT,
+    SyncOutcome.OUTSIDE_PRODUCTION,
+    "failed",
+)
 
 
 def member_audiences(settings: Settings) -> MemberAudiences | None:
@@ -248,6 +269,9 @@ def push_member(
         standing = audiences.add_to_audience(email, contact.audience)
         if standing is AudienceOutcome.NOT_CONFIGURED:
             raise UpstreamError("emailit is not configured")
+        if standing is AudienceOutcome.SKIPPED_OUTSIDE_PRODUCTION:
+            # The guard sent nothing, and the rest would send nothing either.
+            return SyncOutcome.OUTSIDE_PRODUCTION
         audiences.remove_from_audience(email, contact.leaves)
     audiences.add_tags(email, sorted(contact.tags))
     if contact.untags:
@@ -284,10 +308,12 @@ def _observed(
     return found
 
 
-async def _opted_out(session: AsyncSession) -> set[UUID]:
-    """Members whose latest sync Emailit took no subscription from: opted out
-    of everything, so in neither audience, and **settled, not drift**. A later
-    sync that went through, or one still pending, unsettles them."""
+async def _settled(session: AsyncSession, reaches: Reach | None) -> set[UUID]:
+    """Members whose latest sync is a recorded skip, so in neither audience and
+    **settled, not drift**: Emailit took no subscription (opted out of
+    everything), or outside production the guard sent nothing and still would
+    (decision 378). A later sync that went through, or one still pending, or
+    the address being listed since, unsettles them."""
     latest = (
         select(OutboxEvent.entity_id, OutboxEvent.status, OutboxEvent.error_detail)
         .where(
@@ -299,11 +325,18 @@ async def _opted_out(session: AsyncSession) -> set[UUID]:
         .subquery()
     )
     found = await session.execute(
-        select(latest.c.entity_id).where(
-            latest.c.status == "skipped", latest.c.error_detail == OPTED_OUT
+        select(latest.c.entity_id, latest.c.error_detail, User.email)
+        .join(User, User.id == latest.c.entity_id)
+        .where(
+            latest.c.status == "skipped",
+            latest.c.error_detail.in_((OPTED_OUT, OUTSIDE_PRODUCTION)),
         )
     )
-    return set(found.scalars())
+    return {
+        row.entity_id
+        for row in found
+        if row.error_detail == OPTED_OUT or (reaches is not None and not reaches(row.email))
+    }
 
 
 async def reconcile_members(
@@ -321,7 +354,7 @@ async def reconcile_members(
     """
     observed = await asyncio.to_thread(_observed, audiences, targets)
     facts = await member_facts(session)
-    settled = await _opted_out(session)
+    settled = await _settled(session, recipient_guard(settings))
     stale: list[UUID] = []
     for user_id, member in facts.items():
         memberships = observed.pop(member.email, {})

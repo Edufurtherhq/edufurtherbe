@@ -64,6 +64,7 @@ from app.infra.db.qualifications import top_qualification
 __all__ = [
     "FILE_COLUMNS",
     "MESSAGE_COLUMNS",
+    "badge",
     "chat_of",
     "chat_rows",
     "connections",
@@ -335,9 +336,9 @@ async def people(
 
 
 async def unread_totals(session: AsyncSession, me: UUID) -> UnreadTotals:
-    """**The one statement of the badge**: unread messages, and the chats
+    """**The one statement of unread counts**: unread messages, and the chats
     holding any, across every chat ``me`` may read. The same connections and
-    the same count as the inbox's rows; the inbox and the badge both read it."""
+    the same count as the inbox's rows; the inbox and `badge` both read it."""
     link = connections(me)
     per_chat = (
         select(unread_count(me, Conversation.id, _MINE.last_read_at).label("unread"))
@@ -352,6 +353,12 @@ async def unread_totals(session: AsyncSession, me: UUID) -> UnreadTotals:
     )
     total, chats = (await session.execute(statement)).one()
     return UnreadTotals(total=int(total), chats=int(chats))
+
+
+async def badge(session: AsyncSession, me: UUID) -> int:
+    """**The one statement of the app-icon badge**, which every push carries:
+    the chats holding an unread message, not the messages (#765)."""
+    return (await unread_totals(session, me)).chats
 
 
 async def _position(

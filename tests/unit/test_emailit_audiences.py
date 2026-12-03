@@ -404,6 +404,49 @@ def test_tags_are_added_to_the_contact_by_email() -> None:
     assert body(request) == {"tags": ["ty-mentor-goodness", "video-received"]}
 
 
+def test_tagging_a_contact_reads_it_then_adds_the_tags() -> None:
+    seen: list[httpx.Request] = []
+    client = emailit(
+        {
+            ("GET", f"/v2/contacts/{ENCODED}"): httpx.Response(200, json=contact()),
+            ("POST", f"/v2/contacts/{ENCODED}/tags"): httpx.Response(200, json={"data": {}}),
+        },
+        seen,
+    )
+
+    outcome = client.tag_contact(" Goodness@Example.test ", ["video-received"])
+
+    assert outcome is AudienceOutcome.ADDED
+    assert [r.method for r in seen] == ["GET", "POST"]
+    assert body(seen[1]) == {"tags": ["video-received"]}
+
+
+def test_tagging_a_contact_emailit_does_not_hold_is_no_contact_and_adds_nothing() -> None:
+    """The outbox reads `NO_CONTACT` as final (decision 372)."""
+    seen: list[httpx.Request] = []
+    client = emailit({("GET", f"/v2/contacts/{ENCODED}"): NOT_FOUND}, seen)
+
+    assert client.tag_contact(EMAIL, ["video-received"]) is AudienceOutcome.NO_CONTACT
+    assert [r.method for r in seen] == ["GET"]
+
+
+def test_a_refused_tag_on_a_held_contact_raises() -> None:
+    client = emailit(
+        {
+            ("GET", f"/v2/contacts/{ENCODED}"): httpx.Response(200, json=contact()),
+            ("POST", f"/v2/contacts/{ENCODED}/tags"): httpx.Response(500, json={}),
+        },
+        [],
+    )
+
+    with pytest.raises(EmailitError, match="500"):
+        client.tag_contact(EMAIL, ["video-received"])
+
+
+def test_tagging_with_no_provider_is_not_configured() -> None:
+    assert NullAudiences().tag_contact(EMAIL, ["x"]) is AudienceOutcome.NOT_CONFIGURED
+
+
 TAGS = f"/v2/contacts/{ENCODED}/tags"
 CONTACT = f"/v2/contacts/{ENCODED}"
 MEMBER = f"/v2/audiences/{AUDIENCE}/subscribers/{ENCODED}"
@@ -525,8 +568,10 @@ def test_no_key_means_the_null_adapter_which_sends_nothing() -> None:
 
 
 def test_a_key_means_emailit_at_the_configured_base() -> None:
+    # Production: elsewhere it is wrapped (`test_shared_platforms`).
     settings = Settings(
         _env_file=None,
+        environment="production",
         emailit_api_key=SecretStr(KEY),
         emailit_api_base="https://eu.emailit.test/v2/",
     )
@@ -540,7 +585,12 @@ def test_a_key_means_emailit_at_the_configured_base() -> None:
 
 def test_the_base_defaults_to_emailit_v2_and_blank_is_unset() -> None:
     assert Settings(_env_file=None).emailit_api_base == BASE
-    blank = Settings(_env_file=None, emailit_api_key=SecretStr(KEY), emailit_api_base=" ")
+    blank = Settings(
+        _env_file=None,
+        environment="production",
+        emailit_api_key=SecretStr(KEY),
+        emailit_api_base=" ",
+    )
     chosen = audiences_for(blank)
     assert isinstance(chosen, EmailitAudiences) and chosen.base == BASE
 
