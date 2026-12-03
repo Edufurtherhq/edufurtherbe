@@ -1019,6 +1019,12 @@ class Settings(BaseSettings):
     thank_you_review_emails: Annotated[list[EmailStr], NoDecode] = Field(
         default_factory=list, validation_alias=env_key("thank_you_review_emails")
     )
+    #: The thank-you campaign's Emailit audience (``aud_...``, decision 372):
+    #: where the seed subscribes each mentee, and whose opt-outs an admin's
+    #: reminder honours. Unset, reminders answer `503`.
+    thank_you_audience_id: str | None = Field(
+        default=None, validation_alias=env_key("thank_you_audience_id")
+    )
 
     @field_validator(
         "mux_token_id",
@@ -1142,6 +1148,7 @@ class Settings(BaseSettings):
         "analytics_project_id",
         "emailit_api_base",
         "thank_you_team_playback_id",
+        "thank_you_audience_id",
         mode="before",
     )
     @classmethod

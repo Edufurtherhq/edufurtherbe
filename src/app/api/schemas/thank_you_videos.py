@@ -193,9 +193,13 @@ class ThankYouRemindSkip(BaseModel):
         description=(
             "`not_found` (no such invite, or an account closed), `not_invited` (a "
             "clip is in, or it was withdrawn), `expired` (the link no longer opens), "
-            "`reminded_recently` (reminded in the last 24 hours, by an admin or "
-            "automatically), `opted_out` (the mentee unsubscribed from marketing "
-            "email), or `send_failed` (the email provider failed; try again)."
+            "`reminded_recently` (a reminder, by an admin or automatic, was sent in "
+            "the last 24 hours or is due in the next 24), `opted_out` (the mentee "
+            "unsubscribed from marketing email or from the campaign), `no_contact` "
+            "(the email provider has no contact for the mentee in the campaign, e.g. "
+            "their address changed since the ask), `send_failed` (the provider failed "
+            "before anything was sent; try again), or `send_unknown` (the last call "
+            "failed and the reminder may have gone out: counted as sent for 24 hours)."
         )
     )
 

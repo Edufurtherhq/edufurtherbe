@@ -2,7 +2,8 @@
 
 **What carries weight**: only the admins `THANK_YOU_REVIEW_EMAILS` names, and
 only while their grant is live, are queued; a blank setting queues nobody; a
-redelivered webhook queues nothing more; and the email names both people, the
+redelivered webhook queues nothing more; a clip whose mentee or mentor left
+queues nothing; and the email names both people, the
 clip's length and the review page, read when it is sent.
 """
 
@@ -111,6 +112,27 @@ async def test_a_refused_clip_emails_nobody(db_engine: AsyncEngine, staff: dict[
     del staff
     async for wired in wired_with(db_engine, [REVIEWER]):
         invite, _ = await clip_in(wired, db_engine, duration=10_000)
+
+        assert await queued_for(db_engine, invite.id) == []
+
+
+@pytest.mark.parametrize("closed", ["mentee", "mentor"])
+async def test_a_clip_whose_person_left_emails_nobody(
+    db_engine: AsyncEngine, staff: dict[str, UUID], closed: str
+) -> None:
+    """The review link would open nothing: a reviewer never sees a closed
+    account's clip."""
+    del staff
+    async for wired in wired_with(db_engine, [REVIEWER]):
+        invite = await an_invite(db_engine)
+        assert (await wired.client.post(upload(invite.token), json=CONSENT)).status_code == 200
+        async with db_engine.begin() as conn:
+            await conn.execute(
+                text("UPDATE users SET deleted_at = now() WHERE id = :u"),
+                {"u": invite.mentee_id if closed == "mentee" else invite.mentor_id},
+            )
+
+        assert (await send(wired, ready(invite, "upload-1", "asset-9"))).status_code == 200
 
         assert await queued_for(db_engine, invite.id) == []
 

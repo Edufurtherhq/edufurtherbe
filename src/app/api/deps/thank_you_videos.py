@@ -255,7 +255,9 @@ async def _on_invite_asset(
                     None if event.duration_seconds is None else round(event.duration_seconds)
                 ),
             )
-            await _alert_reviewers(request, session, state.invite_id)
+            if state.both_live:
+                # The review link opens nothing for a closed account's clip.
+                await _alert_reviewers(request, session, state.invite_id)
     await session.commit()
     logger.info(
         "thank-you video event",

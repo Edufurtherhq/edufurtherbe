@@ -1,13 +1,16 @@
 """An admin reminds mentees to record their thank-you (decision 372).
 
 **What carries weight**: the gate, the 24-hour rule counting the automation's
-own reminders, that only an open `invited` invite is reminded, that the
-invites are locked so two admins send one reminder, and that a reminder which
-did not go out leaves the invite as if it had never been tried.
+own reminders sent or due, that only an open `invited` invite is reminded,
+that each invite is claimed and committed before its send so two admins send
+one reminder and a cancelled request leaves at most one claim unsent, that a
+reminder which surely did not go out leaves the invite as if never tried, and
+that one which may have gone out keeps its claim.
 """
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import logging
 from typing import Any
@@ -20,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.test_api_admin_credit_reads import an_admin
 from tests.integration.test_api_admin_credits import a_user
 from tests.integration.thank_you_fakes import (  # noqa: F401 - wired_fixture is a fixture
+    AUDIENCE_ID,
     Invite,
     Wired,
     an_invite,
@@ -27,9 +31,15 @@ from tests.integration.thank_you_fakes import (  # noqa: F401 - wired_fixture is
     wired_fixture,
 )
 
-from app.infra.clients.emailit_audiences import AudienceOutcome, NullAudiences
+from app.core.config import Settings
+from app.domain.thank_you_reminders import RemindSkip
+from app.infra.clients.emailit_audiences import (
+    AudienceOutcome,
+    NullAudiences,
+    TriggerUnknownError,
+)
 from app.infra.db.engine import create_session_factory
-from app.infra.db.thank_you_video_store import lock_for_reminder
+from app.infra.db.thank_you_video_store import Claimed, claim_reminder
 from conftest import PROBLEM_JSON, api_token, bearer
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
@@ -106,6 +116,7 @@ async def test_an_admin_reminds_an_invited_mentee_through_the_tag(
     assert response.headers["Cache-Control"] == "private, no-store"
     assert response.json() == {"sent": [str(invite.id)], "skipped": []}
     assert wired.audiences.retagged == [(invite.mentee_email, TAG)]
+    assert wired.audiences.retag_audiences == [AUDIENCE_ID]
     stamped = (await row(db_engine, invite.id))["reminded_at"]
     assert stamped is not None
     item = await listed_item(wired, headers, invite)
@@ -158,6 +169,46 @@ async def test_the_automations_own_reminder_counts_toward_the_day(
         "skipped": [{"id": str(recent.id), "reason": "reminded_recently"}],
     }
     item = await listed_item(wired, headers, recent)
+    created = dt.datetime.fromisoformat(item["created_at"])
+    assert dt.datetime.fromisoformat(item["last_reminded_at"]) == created + dt.timedelta(days=3)
+
+
+async def test_an_automatic_reminder_due_within_the_day_refuses_too(
+    wired: Wired, db_engine: AsyncEngine
+) -> None:
+    """At day 2 and 20 hours the automation's day-3 reminder is 4 hours off."""
+    headers = await an_admin(db_engine)
+    due = await an_invite(db_engine)
+    await asked(db_engine, due, dt.timedelta(days=2, hours=20))
+
+    body = await remind(wired, headers, due.id)
+
+    assert body == {"sent": [], "skipped": [{"id": str(due.id), "reason": "reminded_recently"}]}
+    assert wired.audiences.calls == []
+    assert (await listed_item(wired, headers, due))["last_reminded_at"] is None
+
+
+async def test_a_consented_invite_still_invited_counts_the_automation(
+    wired: Wired, db_engine: AsyncEngine
+) -> None:
+    """The automation exits on the `video-received` tag, when the clip is ready,
+    so a reminder after consent but before the clip was still sent."""
+    headers = await an_admin(db_engine)
+    invite = await an_invite(db_engine)
+    await asked(db_engine, invite, dt.timedelta(days=3, hours=1))
+    async with db_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "UPDATE thank_you_video_invites SET consent_at = now() - interval '2 days', "
+                "consent_version = 'v0' WHERE id = :i"
+            ),
+            {"i": invite.id},
+        )
+
+    body = await remind(wired, headers, invite.id)
+
+    assert body["skipped"] == [{"id": str(invite.id), "reason": "reminded_recently"}]
+    item = await listed_item(wired, headers, invite)
     created = dt.datetime.fromisoformat(item["created_at"])
     assert dt.datetime.fromisoformat(item["last_reminded_at"]) == created + dt.timedelta(days=3)
 
@@ -224,6 +275,38 @@ async def test_an_opted_out_mentee_is_skipped_and_the_stamp_put_back(
     assert (await row(db_engine, invite.id))["reminded_at"] is None
 
 
+async def test_a_mentee_with_no_emailit_contact_is_skipped_and_the_stamp_put_back(
+    wired: Wired, db_engine: AsyncEngine
+) -> None:
+    headers = await an_admin(db_engine)
+    invite = await an_invite(db_engine)
+    wired.audiences.outcome = AudienceOutcome.NO_CONTACT
+
+    body = await remind(wired, headers, invite.id)
+
+    assert body == {"sent": [], "skipped": [{"id": str(invite.id), "reason": "no_contact"}]}
+    assert (await row(db_engine, invite.id))["reminded_at"] is None
+
+
+async def test_a_send_that_may_have_started_keeps_its_claim(
+    wired: Wired, db_engine: AsyncEngine
+) -> None:
+    """The final tag call failed: Emailit may have applied it, so the day's
+    rule must still hold and an admin may not send a second one at once."""
+    headers = await an_admin(db_engine)
+    invite = await an_invite(db_engine)
+    wired.audiences.fail_all = True
+    wired.audiences.error = TriggerUnknownError("EmailitError")
+
+    body = await remind(wired, headers, invite.id)
+
+    assert body == {"sent": [], "skipped": [{"id": str(invite.id), "reason": "send_unknown"}]}
+    assert (await row(db_engine, invite.id))["reminded_at"] is not None
+    wired.audiences.fail_all = False
+    again = await remind(wired, headers, invite.id)
+    assert again["skipped"] == [{"id": str(invite.id), "reason": "reminded_recently"}]
+
+
 async def test_a_failed_send_is_reported_and_may_be_retried(
     wired: Wired, db_engine: AsyncEngine
 ) -> None:
@@ -254,6 +337,43 @@ async def test_without_emailit_it_is_a_503_and_nothing_is_stamped(
     assert response.headers["content-type"] == PROBLEM_JSON
     assert response.json()["type"] == "/problems/reminders-unavailable"
     assert (await row(db_engine, invite.id))["reminded_at"] is None
+
+
+async def test_without_the_campaign_audience_it_is_a_503(
+    wired: Wired, db_engine: AsyncEngine
+) -> None:
+    headers = await an_admin(db_engine)
+    invite = await an_invite(db_engine)
+    wired.app.state.settings = Settings(_env_file=None)
+
+    response = await wired.client.post(
+        REMIND, json={"invite_ids": [str(invite.id)]}, headers=headers
+    )
+
+    assert response.status_code == 503, response.text
+    assert response.json()["type"] == "/problems/reminders-unavailable"
+    assert wired.audiences.calls == []
+
+
+class Aborted(BaseException):
+    """Stands in for a request cancelled mid-send: not an `Exception`, so no
+    handler on the way catches it."""
+
+
+async def test_a_cancelled_request_leaves_only_the_invite_in_flight_claimed(
+    wired: Wired, db_engine: AsyncEngine
+) -> None:
+    headers = await an_admin(db_engine)
+    done, in_flight, untried = [await an_invite(db_engine) for _ in range(3)]
+    wired.audiences.fail_at_call = 2
+    wired.audiences.error = Aborted()
+
+    with pytest.raises(Aborted):
+        await remind(wired, headers, done.id, in_flight.id, untried.id)
+
+    assert (await row(db_engine, done.id))["reminded_at"] is not None
+    assert (await row(db_engine, in_flight.id))["reminded_at"] is not None
+    assert (await row(db_engine, untried.id))["reminded_at"] is None
 
 
 @pytest.mark.parametrize(
@@ -287,18 +407,32 @@ async def test_a_hundred_ids_are_accepted(wired: Wired, db_engine: AsyncEngine) 
 
 
 @pytest.mark.isolated_db
-async def test_the_invites_are_locked_until_the_stamp_commits(db_engine: AsyncEngine) -> None:
-    """A second admin's request waits for the first one's stamp, then reads it."""
+async def test_a_claim_holds_the_invite_so_two_admins_send_one_reminder(
+    db_engine: AsyncEngine,
+) -> None:
+    """A second admin's claim waits for the first one's commit, then reads its
+    stamp and is refused."""
     invite = await an_invite(db_engine)
     factory = create_session_factory(db_engine)
     async with factory() as first, factory() as second:
-        _, held = await lock_for_reminder(first, [invite.id])
-        assert set(held) == {invite.id}
+        claimed = await claim_reminder(first, invite.id)
+        assert isinstance(claimed, Claimed)
+        assert (claimed.id, claimed.mentee_email, claimed.previous) == (
+            invite.id,
+            invite.mentee_email,
+            None,
+        )
         await second.execute(text("SET LOCAL lock_timeout = '200ms'"))
         with pytest.raises(DBAPIError, match="lock timeout"):
-            await lock_for_reminder(second, [invite.id])
+            await claim_reminder(second, invite.id)
         await second.rollback()
-        await first.rollback()
+        waiting = asyncio.ensure_future(claim_reminder(second, invite.id))
+        await asyncio.sleep(0.2)
+        assert not waiting.done()
+        await first.commit()
+        assert await waiting is RemindSkip.REMINDED_RECENTLY
+        await second.rollback()
+    assert (await row(db_engine, invite.id))["reminded_at"] == claimed.stamped
 
 
 async def test_no_log_line_holds_an_address_or_the_link(

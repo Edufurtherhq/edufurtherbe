@@ -6,19 +6,21 @@ mentee's Emailit contact, so the tag is removed and added again, which starts
 the reminder automation that reads that field. Nothing here stores, builds or
 logs the link.
 
-**Claimed, then sent**: the invites are locked, checked against the 24-hour
-rule and stamped in one transaction (`infra.db.thank_you_video_store`), and only
-then is Emailit called, one mentee at a time, off the event loop. A mentee who
-opted out, or a call that fails, gets the earlier stamp back so an admin may
-try again. Without Emailit configured the whole request is a `503`, before
-anything is claimed. Each send is logged with the invite and the admin; never
-an address.
+**Claimed, then sent, one invite at a time.** Each invite is locked, checked
+against the 24-hour rule, stamped and committed (`claim_reminder`) before
+Emailit is called for it off the event loop, so two admins send one reminder
+and a request cancelled part-way leaves at most the one invite in flight
+claimed. A mentee who opted out, has no contact in the campaign's audience, or
+whose call failed before the final tag gets the earlier stamp back, so an
+admin may try again; a failed final tag call may have started the reminder,
+so its claim stays (`send_unknown`). Without Emailit or the campaign's
+audience configured the whole request is a `503`, before anything is claimed.
+Each send is logged with the invite and the admin; never an address.
 """
 
 from __future__ import annotations
 
 import asyncio
-import datetime as dt
 import logging
 from typing import Annotated
 from uuid import UUID
@@ -26,7 +28,7 @@ from uuid import UUID
 from fastapi import Depends, Request
 
 from app.api.deps.admin_thank_you_videos import ThankYouReviewerDep
-from app.api.deps.core import SessionDep
+from app.api.deps.core import SessionDep, _configured
 from app.api.deps.thank_you_videos import audiences
 from app.api.schemas.thank_you_videos import (
     ThankYouRemindRead,
@@ -34,48 +36,46 @@ from app.api.schemas.thank_you_videos import (
     ThankYouRemindWrite,
 )
 from app.core.errors import RemindersUnavailableError
-from app.domain.thank_you_reminders import RemindSkip, last_reminded_at, remind_skip, remind_tag
-from app.infra.clients.emailit_audiences import AudienceOutcome, AudiencesPort
-from app.infra.db.thank_you_video_store import (
-    HeldInvite,
-    lock_for_reminder,
-    stamp_reminded,
-    unstamp,
+from app.domain.thank_you_reminders import RemindSkip, remind_tag
+from app.infra.clients.emailit_audiences import (
+    AudienceOutcome,
+    AudiencesPort,
+    TriggerUnknownError,
 )
+from app.infra.db.thank_you_video_store import Claimed, claim_reminder, unstamp
 
 logger = logging.getLogger(__name__)
 
-
-def _why_not(invite: HeldInvite | None, now: dt.datetime) -> RemindSkip | None:
-    """Why this invite is not reminded now, or ``None`` to remind it."""
-    if invite is None or invite.mentee_email is None:
-        return RemindSkip.NOT_FOUND
-    last = last_reminded_at(
-        reminded_at=invite.reminded_at,
-        asked_at=invite.created_at,
-        consent_at=invite.consent_at,
-        now=now,
-    )
-    return remind_skip(status=invite.status, expires_at=invite.expires_at, last=last, now=now)
+#: What a retag that started nothing answers, as the skip it is reported as.
+_NOT_SENT = {
+    AudienceOutcome.SKIPPED_UNSUBSCRIBED: RemindSkip.OPTED_OUT,
+    AudienceOutcome.NO_CONTACT: RemindSkip.NO_CONTACT,
+}
 
 
-async def _send(port: AudiencesPort, invite: HeldInvite, admin_id: UUID) -> RemindSkip | None:
+async def _send(
+    port: AudiencesPort, claimed: Claimed, audience_id: str, admin_id: UUID
+) -> RemindSkip | None:
     """Start the reminder automation for one mentee; ``None`` once it is started."""
     try:
         outcome = await asyncio.to_thread(
-            port.retag, str(invite.mentee_email), remind_tag(invite.campaign)
+            port.retag, claimed.mentee_email, remind_tag(claimed.campaign), audience_id
         )
     except Exception as exc:
+        unknown = isinstance(exc, TriggerUnknownError)
         logger.warning(
             "thank-you reminder not sent",
             extra={
-                "invite_id": str(invite.id),
+                "invite_id": str(claimed.id),
                 "admin_id": str(admin_id),
                 "error": type(exc).__name__,
+                "unknown": unknown,
             },
         )
-        return RemindSkip.SEND_FAILED
-    return None if outcome is AudienceOutcome.ADDED else RemindSkip.OPTED_OUT
+        return RemindSkip.SEND_UNKNOWN if unknown else RemindSkip.SEND_FAILED
+    if outcome is AudienceOutcome.ADDED:
+        return None
+    return _NOT_SENT.get(outcome, RemindSkip.SEND_FAILED)
 
 
 async def reminded_thank_you_videos(
@@ -83,27 +83,26 @@ async def reminded_thank_you_videos(
 ) -> ThankYouRemindRead:
     """Remind each named invite's mentee, or say why not (module docstring)."""
     port = audiences(request)
-    if not port.configured:
+    audience_id = _configured(request).thank_you_audience_id
+    if not port.configured or not audience_id:
         raise RemindersUnavailableError("reminders are not set up here")
     ids = list(dict.fromkeys(body.invite_ids))
-    now, held = await lock_for_reminder(session, ids)
+    sent: list[UUID] = []
     reasons: dict[UUID, RemindSkip] = {}
-    claimed: list[HeldInvite] = []
     for invite_id in ids:
-        reason = _why_not(held.get(invite_id), now)
-        if reason is None:
-            claimed.append(held[invite_id])
-        else:
-            reasons[invite_id] = reason
-    await stamp_reminded(session, [invite.id for invite in claimed], now)
-    await session.commit()
-    for invite in claimed:
-        failed = await _send(port, invite, admin_id)
-        if failed is not None:
-            reasons[invite.id] = failed
-            await unstamp(session, invite.id, stamped=now, previous=invite.reminded_at)
+        claimed = await claim_reminder(session, invite_id)
+        await session.commit()
+        if isinstance(claimed, RemindSkip):
+            reasons[invite_id] = claimed
+            continue
+        failed = await _send(port, claimed, audience_id, admin_id)
+        if failed is None:
+            sent.append(invite_id)
+            continue
+        reasons[invite_id] = failed
+        if failed is not RemindSkip.SEND_UNKNOWN:
+            await unstamp(session, invite_id, stamped=claimed.stamped, previous=claimed.previous)
             await session.commit()
-    sent = [invite.id for invite in claimed if invite.id not in reasons]
     logger.info(
         "thank-you reminders sent",
         extra={

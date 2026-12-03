@@ -179,11 +179,15 @@ async def withdraw_thank_you_video(
     summary="Remind mentees to record their thank-you",
     description=(
         f"Body `{{invite_ids}}`: 1 to {MAX_REMIND_BATCH} invite ids. Each mentee whose "
-        "invite is `invited` and still open, and who has not been reminded in the "
-        "last 24 hours (by an admin, or by the campaign's automatic reminders), is "
-        "sent the reminder email with their own link, through the email provider. "
-        "Every other id is answered in `skipped` with a reason; one id failing never "
-        "fails the rest. Two admins reminding at once send one reminder. " + _GATE
+        "invite is `invited` and still open, with no reminder (by an admin, or the "
+        "campaign's automatic ones) sent in the last 24 hours or due in the next "
+        "24, is sent the reminder email with their own link, through the email "
+        "provider. Every other id is answered in `skipped` with a reason: "
+        "`not_found`, `not_invited`, `expired`, `reminded_recently`, `opted_out`, "
+        "`no_contact`, `send_failed` (nothing sent; may be retried) or "
+        "`send_unknown` (may have been sent; not retried for 24 hours). One id "
+        "failing never fails the rest; the ids are reminded one at a time. Two "
+        "admins reminding at once send one reminder. " + _GATE
     ),
     responses={
         **ADMIN_RESPONSES,
@@ -192,8 +196,8 @@ async def withdraw_thank_you_video(
         },
         status.HTTP_503_SERVICE_UNAVAILABLE: {
             "description": (
-                "`/problems/reminders-unavailable`: the email provider is not set up "
-                "here. Nothing was sent or recorded."
+                "`/problems/reminders-unavailable`: the email provider or the "
+                "campaign's audience is not set up here. Nothing was sent or recorded."
             )
         },
     },
