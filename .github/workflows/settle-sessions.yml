@@ -39,6 +39,9 @@ jobs:
           # emails sent through a null notifier.
           LOOPS_API_KEY: ${{ secrets.LOOPS_API_KEY }}
           EMAIL_TEMPLATES: ${{ vars.EMAIL_TEMPLATES }}
+          # Emails routed `emailit:` (decision 375) fail by name without these.
+          EMAILIT_API_KEY: ${{ secrets.EMAILIT_API_KEY }}
+          EMAIL_BCC: ${{ vars.EMAIL_BCC }}
           APP_BASE_URL: ${{ vars.APP_BASE_URL }}
           DAILY_API_KEY: ${{ secrets.DAILY_API_KEY }}
           GOOGLE_OAUTH_CLIENT_ID: ${{ vars.GOOGLE_OAUTH_CLIENT_ID }}

@@ -706,3 +706,22 @@ async def test_a_second_run_never_gives_a_mentor_more_than_top(
     capsys.readouterr()
     assert [i["mentor_id"] for i in await invites_of(db_engine, first)] == [mentor]
     assert await invites_of(db_engine, second) == []
+
+
+async def test_names_reach_emailit_escaped_for_html(db_engine: AsyncEngine) -> None:
+    """Emailit's templates render contact fields raw (Temple escapes nothing),
+    so a name chosen to phish whoever reads the email arrives as text."""
+    hostile = '<a href="https://evil.example">Grace</a> & O\'Brien'
+    escaped = "&lt;a href=&quot;https://evil.example&quot;&gt;Grace&lt;/a&gt; &amp; O'Brien"
+    chosen, found, _, mentee = await a_chosen_pair(db_engine, mentor_first=hostile)
+    await sql(db_engine, "UPDATE users SET first_name = :n WHERE id = :u", n=hostile, u=mentee)
+    found = await candidates(db_engine)
+    audiences = FakeAudiences()
+
+    await seed(db_engine, chosen, found, audiences=audiences, campaign=campaign())
+
+    [contact] = audiences.contacts
+    assert contact.custom_fields["mentor_first_name"] == escaped
+    assert contact.first_name == escaped
+    assert contact.last_name == "Obi"
+    assert contact.custom_fields["upload_link"].startswith(f"{ORIGIN}/thank-you/")

@@ -76,6 +76,7 @@ from app.infra.clients.emailit_audiences import (
     AudiencesPort,
     OptOutRestoreFailedError,
 )
+from app.infra.clients.notifications import escaped_variables
 from app.infra.db.analytics_scope import sendable
 from app.infra.db.models.reviews import Review
 from app.infra.db.models.sessions import Session
@@ -291,12 +292,25 @@ async def create_and_push_invites(
             report.no_mentor_name += 1
             continue
         token, digest = new_invite_token()
+        # Emailit's templates render these raw (Temple escapes nothing), so a
+        # name is escaped here, by the one rule every email send uses.
+        names = escaped_variables(
+            {
+                key: value
+                for key, value in (
+                    ("first_name", mentee.first_name),
+                    ("last_name", mentee.last_name),
+                    ("mentor_first_name", mentor_name),
+                )
+                if value is not None
+            }
+        )
         contact = AudienceContact(
             email=mentee.email,
-            first_name=mentee.first_name,
-            last_name=mentee.last_name,
+            first_name=names.get("first_name"),
+            last_name=names.get("last_name"),
             custom_fields={
-                "mentor_first_name": mentor_name,
+                "mentor_first_name": names["mentor_first_name"],
                 "upload_link": upload_link(campaign.app_base_url, token),
                 "campaign": campaign.name,
             },

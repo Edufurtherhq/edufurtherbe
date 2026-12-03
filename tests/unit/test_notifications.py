@@ -41,7 +41,7 @@ from app.infra.clients.notifications import (
     LoopsNotifier,
     NullNotifier,
     ZernioNotifier,
-    loops_data_variables,
+    escaped_variables,
     template_for,
 )
 from app.infra.clients.templates import StaticTemplates
@@ -421,7 +421,7 @@ def test_the_subject_reaches_loops_as_typed() -> None:
 def test_a_value_under_an_old_alias_is_escaped_too() -> None:
     """An older template's name for a value (`fName`) is sent under that name,
     and the allowlist is matched on the exact name sent, so it is escaped."""
-    sent = loops_data_variables({"fName": HOSTILE, "emailSubject": HOSTILE})
+    sent = escaped_variables({"fName": HOSTILE, "emailSubject": HOSTILE})
 
     assert sent == {"fName": HOSTILE_ESCAPED, "emailSubject": HOSTILE}
 

@@ -50,6 +50,7 @@ __all__ = [
     "EMAILS",
     "FALLBACKS",
     "GROUP_NAMES",
+    "READ_BY_ADMINS",
     "SAMPLES",
     "VALUES",
     "VARIANT_LABELS",
@@ -343,9 +344,12 @@ _ABOUT_A_MENTOR = frozenset(
         N.MENTOR_APPLICATION_RECEIVED,
     }
 )
-#: Of those, the ones an admin reads rather than the mentor: the outbox gives
-#: the admin's copy the admin's name and no side.
-_READ_BY_ADMINS = frozenset({N.MENTOR_APPLICATION_RECEIVED})
+#: The emails only staff receive, as `EMAILS` records it: the outbox gives the
+#: admin's copy the admin's name and no side, and only these may carry a BCC
+#: (`EMAIL_BCC`), since copying the team on a member's own email is a leak.
+READ_BY_ADMINS = frozenset(
+    email.key for email in EMAILS if set(email.recipients) == {Recipient.ADMINS}
+)
 
 
 #: Who reads each sample copy: the mentor, the mentee, or an admin.
@@ -363,7 +367,7 @@ def _reader_side(email: Notification, variant: str) -> str:
     mentee's for an email that goes to either."""
     if variant in {"mentor", "mentee"}:
         return variant
-    if email in _READ_BY_ADMINS:
+    if email in READ_BY_ADMINS:
         return "admins"
     if AUDIENCE.get(email) is Audience.MENTOR or email in _ABOUT_A_MENTOR:
         return "mentor"

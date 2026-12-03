@@ -50,21 +50,31 @@ provider split.
   variables for an unpublished template, and the backend refuses to send
   those.
 
-## Emailit: later, not part of this job
+## Emailit templates (decision 375, 2026-12-02)
 
-The owner will look into Emailit later, so **don't create Emailit templates
-now**. For the record: **only a Loops sender exists in the backend today.**
-Emailit is used only by Supabase, for sign-in codes, through SMTP configured in
-the Supabase console. If emails move to Emailit later, the backend needs:
+Every credit email, the three `message_*` emails and
+`mentor_application_received` now send through Emailit
+(`"credits_renewed": "emailit:tem_..."`); the rest stay on Loops. For an
+Emailit template:
 
-1. an Emailit sender adapter (send a template with variables, using an
-   idempotency key);
-2. routing by the `emailit:` prefix in `EMAIL_TEMPLATES` (designed in ADR 0025,
-   not built);
-3. variable discovery from Emailit's API if it publishes template variables;
-   otherwise a pinned list per template.
-
-Tracked as backend issue #348, deferred until the owner decides on Emailit.
+- **Same variable names as the Loops twin**, written in Temple as
+  `{{recipientFirstName}}`. The backend reads the placeholders from the
+  template's subject, HTML and text and fills exactly those, so an unknown name
+  fails the send, as on Loops.
+- **Set the template's From address**: the backend sends from it.
+- **Hand over the id** (`tem_...`), not the alias.
+- `emailSubject` only in the subject, never in the HTML or text (not in
+  `<mj-title>` or an `aria-label` either): a template that shows it there is
+  refused. Every other value arrives HTML-escaped, with line breaks as `<br>`.
+- **Double-quoted attributes only** (`href="{{buttonUrl}}"`): `'` is not
+  escaped, so a value in a single-quoted or unquoted attribute could break out.
+- Emailit built-ins (`{{unsubscribe_url}}`, `{{cf.key}}`, `{{global.key}}`)
+  are not filled by the backend; on an API send only `global.*` has a value.
+- A BCC is configuration (`EMAIL_BCC`), not part of the template.
+- The Messages template: `sessionName` is never empty (it falls back to
+  "Mentorship session" on the unread emails). To show a block only on
+  `message_in_session_window`, condition on `sessionDate`, which is empty on
+  the unread emails.
 
 ## Every email, what it's for, and what it may use
 

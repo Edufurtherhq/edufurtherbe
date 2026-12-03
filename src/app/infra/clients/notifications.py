@@ -4,10 +4,11 @@
 source, structurally interchangeable, with no ``Protocol`` declared because the
 call site names the type it wants and duck typing does the rest.
 
-**Loops is wired; Zernio is not.** ADR 0025 settles transactional email as
-Loops, with Emailit carrying the Supabase auth code, marketing and subscription
-— so nothing here sends the auth code, and `EmailitNotifier` is gone rather than
-left as a stub for a job this port does not have.
+**Loops and Emailit are wired; Zernio is not.** Each email's template value
+names its sender (ADR 0025 section 3): ``emailit:tem_...`` goes through
+`EmailitNotifier`, ``loops:...`` or no prefix through `LoopsNotifier`, and
+`EmailNotifier` routes between them. A sender with no key fails the row by
+name; nothing ever falls through to the other one.
 
 Zernio still refuses loudly, because a stub that quietly returned success would
 make the first real send the first time anybody discovered the shape was wrong.
@@ -31,27 +32,44 @@ from __future__ import annotations
 
 import html
 import logging
-from collections.abc import Mapping
+import time
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from typing import Any
 
 import httpx
 
-from app.core.config import Settings
+from app.core.config import EMAILIT, LOOPS, ZERNIO, Settings, env_key, split_template
 from app.core.errors import AppError, ConfigurationError
 from app.domain.email_lines import LINE_VARIABLES
+from app.domain.email_registry import READ_BY_ADMINS
 from app.domain.enums import EmailLine
 from app.domain.messages import LineNote, MessageContext, build_variables
 from app.domain.notifications import Channel, Notification
-from app.infra.clients.templates import LoopsTemplates, StaticTemplates, TemplateVariables
+from app.infra.clients.emailit import EmailitApi, EmailitError, emailit_api
+from app.infra.clients.templates import (
+    EmailitTemplates,
+    LoopsTemplates,
+    StaticTemplates,
+    TemplateVariables,
+)
 from app.infra.http.client import shared
+from app.infra.http.retry import send_with_backoff
 
 __all__ = [
     "PLAIN_TEXT_VARIABLES",
     "DeliveryError",
+    "EmailNotifier",
+    "EmailitNotifier",
     "LoopsNotifier",
     "NullNotifier",
+    "ProviderTemplates",
+    "TemplateRoute",
     "ZernioNotifier",
+    "email_bcc_gaps",
+    "escaped_variables",
     "template_for",
+    "template_route",
     "template_variables",
 ]
 
@@ -63,7 +81,7 @@ TIMEOUT = httpx.Timeout(15.0)
 
 logger = logging.getLogger(__name__)
 
-#: **The variables Loops is sent unescaped** (decision 355): only those a
+#: **The variables sent unescaped** (decision 355): only those a
 #: template uses solely where Loops treats the value as text and escapes it
 #: itself, the subject, its ``<title>`` and the preview text (rendered
 #: 2026-11-18). Escaping one of those here would show ``&amp;`` in an inbox.
@@ -76,9 +94,16 @@ logger = logging.getLogger(__name__)
 PLAIN_TEXT_VARIABLES = frozenset({LINE_VARIABLES[EmailLine.SUBJECT]})
 
 
-def loops_data_variables(variables: Mapping[str, str]) -> dict[str, str]:
-    """``variables`` as Loops must receive them: HTML-escaped, except
-    `PLAIN_TEXT_VARIABLES`.
+def escaped_variables(variables: Mapping[str, str], *, line_breaks: bool = False) -> dict[str, str]:
+    """``variables`` as a provider must receive them: HTML-escaped, except
+    `PLAIN_TEXT_VARIABLES`. Both senders go through this one rule.
+
+    **Emailit does not escape either**: Temple "inserts values exactly as you
+    pass them" (https://emailit.com/docs/templates/temple/), in the subject,
+    HTML and text alike. With ``line_breaks`` each line break also becomes
+    ``<br>``, for Emailit, whose HTML collapses a raw one where Loops' templates
+    keep it with ``white-space: pre-wrap``; the price is a ``<br>`` in the
+    plain-text part, as an ``&amp;`` already is there.
 
     **Loops does not escape data variables in the body** (rendered 2026-11-18):
     a name of ``<a href=...>`` would be a working link in an email somebody
@@ -90,11 +115,16 @@ def loops_data_variables(variables: Mapping[str, str]) -> dict[str, str]:
     Our links come out with ``&amp;``, which an ``href`` reads as ``&``.
     """
     return {
-        name: value
-        if name in PLAIN_TEXT_VARIABLES
-        else html.escape(value, quote=False).replace('"', "&quot;")
+        name: value if name in PLAIN_TEXT_VARIABLES else _escaped(value, line_breaks=line_breaks)
         for name, value in variables.items()
     }
+
+
+def _escaped(value: str, *, line_breaks: bool) -> str:
+    escaped = html.escape(value, quote=False).replace('"', "&quot;")
+    if not line_breaks:
+        return escaped
+    return escaped.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "<br>")
 
 
 class DeliveryError(AppError):
@@ -106,8 +136,25 @@ class DeliveryError(AppError):
     """
 
 
-def template_for(settings: Settings, notification: Notification, channel: Channel) -> str:
-    """The provider's id for this message, or an operator-facing failure.
+@dataclass(frozen=True, slots=True)
+class TemplateRoute:
+    """Which sender carries a message, and its template id there."""
+
+    provider: str
+    id: str
+
+
+#: The sender a value with no prefix means, per channel.
+DEFAULT_PROVIDER = {Channel.EMAIL: LOOPS, Channel.WHATSAPP: ZERNIO}
+
+#: The key each sender needs, as the operator reads it.
+PROVIDER_KEYS = {LOOPS: env_key("loops_api_key"), EMAILIT: env_key("emailit_api_key")}
+
+
+def template_route(
+    settings: Settings, notification: Notification, channel: Channel
+) -> TemplateRoute:
+    """The sender and template id for this message, or an operator-facing failure.
 
     **Raises rather than falling back.** A missing template has no sensible
     default: sending the wrong message is worse than sending none, and silently
@@ -119,12 +166,54 @@ def template_for(settings: Settings, notification: Notification, channel: Channe
     template = templates.get(str(notification))
     if not template:
         raise ConfigurationError(f"no {channel} template configured for {notification}")
-    # **The provider prefix is stripped here and nowhere else** (ADR 0025). It
-    # exists so a message can move between senders by configuration alone, and
-    # an adapter that received it would send a template id no provider knows.
-    # A value without one is taken as-is, so a single-provider deployment need
-    # not carry a prefix it has no use for.
-    return template.split(":", 1)[-1]
+    # **The provider prefix is read here and nowhere else** (ADR 0025), by
+    # `split_template`. It exists so a message can move between senders by
+    # configuration alone, and an adapter that received it would send a
+    # template id no provider knows. A value without one goes to the channel's
+    # default sender, so a single-provider deployment need not carry a prefix.
+    try:
+        provider, template_id = split_template(template)
+    except ValueError as exc:
+        raise ConfigurationError(f"{notification}: {exc}") from None
+    if not template_id:
+        raise ConfigurationError(f"no {channel} template configured for {notification}")
+    return TemplateRoute(provider or DEFAULT_PROVIDER[channel], template_id)
+
+
+def template_for(settings: Settings, notification: Notification, channel: Channel) -> str:
+    """The provider's id for this message (`template_route` without the sender)."""
+    return template_route(settings, notification, channel).id
+
+
+def _variables(
+    templates: TemplateVariables, template: str, context: MessageContext
+) -> dict[str, str]:
+    """**The template says what it needs and this supplies it.** Neither sender
+    refuses a missing key (each renders it as nothing), so a name nobody can
+    resolve is otherwise invisible: a delivered email reading "Hi , your
+    session on ". `build_variables` refuses instead, and the drain records a
+    failed row naming the variable."""
+    notes: list[LineNote] = []
+    try:
+        return build_variables(templates.declared(template), context, notes)
+    finally:
+        # Logged even when a later value refuses, so a broken override is
+        # reported rather than lost with the failed send.
+        _log_line_notes(notes)
+
+
+def _routed(
+    settings: Settings | None, provider: str, notification: Notification, channel: Channel
+) -> str:
+    """This message's template id at ``provider``, refusing one routed elsewhere."""
+    if channel is not Channel.EMAIL:
+        raise DeliveryError(f"{provider} carries email, not {channel}")
+    if settings is None:  # pragma: no cover - wiring error, not a runtime one
+        raise ConfigurationError(f"the {provider} notifier has no template map")
+    route = template_route(settings, notification, channel)
+    if route.provider != provider:
+        raise DeliveryError(f"{notification} is routed to {route.provider}, not {provider}")
+    return route.id
 
 
 def _log_line_notes(notes: list[LineNote]) -> None:
@@ -233,24 +322,11 @@ class LoopsNotifier:
         context: MessageContext,
         idempotency_key: str,
     ) -> None:
-        if channel is not Channel.EMAIL:
-            raise DeliveryError(f"Loops carries email, not {channel}")
-        if self._settings is None:  # pragma: no cover - wiring error, not a runtime one
-            raise ConfigurationError("the Loops notifier has no template map")
-
-        template = template_for(self._settings, notification, channel)
-        # **The template says what it needs and this supplies it.** Loops
-        # accepts a missing key and renders it as nothing, so a name nobody can
-        # resolve is otherwise invisible — a delivered email reading "Hi , your
-        # session on ". `build_variables` refuses instead, and the drain records
-        # a failed row naming the variable.
-        notes: list[LineNote] = []
-        try:
-            variables = build_variables(self._templates.declared(template), context, notes)
-        finally:
-            # Logged even when a later value refuses, so a broken override is
-            # reported rather than lost with the failed send.
-            _log_line_notes(notes)
+        template = _routed(self._settings, LOOPS, notification, channel)
+        variables = _variables(self._templates, template, context)
+        if self._settings is not None and self._settings.email_bcc.get(str(notification)):
+            # Loops' API takes no BCC: a Loops template carries its own.
+            logger.warning("EMAIL_BCC is ignored for %s: it is sent through Loops", notification)
 
         try:
             response = self._client.post(
@@ -262,7 +338,7 @@ class LoopsNotifier:
                     # See the class docstring: true would make every recipient a
                     # contact and move the account onto a paid plan.
                     "addToAudience": False,
-                    "dataVariables": loops_data_variables(variables),
+                    "dataVariables": escaped_variables(variables),
                 },
             )
             response.raise_for_status()
@@ -271,6 +347,122 @@ class LoopsNotifier:
             # retries, and a send that silently did nothing would leave the row
             # marked sent with nobody told.
             raise DeliveryError(f"loops refused {notification}: {exc}") from exc
+
+
+class EmailitNotifier:
+    """Transactional email through Emailit's ``POST /emails`` with a template
+    (https://emailit.com/docs/api-reference/emails/send).
+
+    **The outbox row's id is the idempotency key**, as for Loops: Emailit takes
+    an ``Idempotency-Key`` header and answers a repeat within 24 hours with the
+    first response instead of sending again. The drain's five hourly attempts
+    all fall inside that window. A 429 (two sends a second) is waited out here,
+    which that key makes safe; any other refusal fails the row for the sweep.
+
+    **Tracking is off** (no open pixel, no rewritten links), and the sender is
+    the template's own ``from``. ``EMAIL_BCC`` adds a BCC per message.
+    """
+
+    def __init__(
+        self,
+        api: EmailitApi,
+        templates: EmailitTemplates | None = None,
+        *,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
+        self._api = api
+        self._templates = templates or EmailitTemplates(api)
+        self._settings: Settings | None = None
+        # Injected so a 429 test asserts the wait without spending it.
+        self._sleep = sleep
+
+    def with_settings(self, settings: Settings) -> EmailitNotifier:
+        """Bind the template and BCC maps."""
+        self._settings = settings
+        return self
+
+    def send(
+        self,
+        *,
+        notification: Notification,
+        channel: Channel,
+        to: str,
+        context: MessageContext,
+        idempotency_key: str,
+    ) -> None:
+        template = _routed(self._settings, EMAILIT, notification, channel)
+        try:
+            found = self._templates.template(template)
+            variables = _variables(self._templates, template, context)
+            if not found.sender:
+                raise DeliveryError(f"the emailit template for {notification} has no from address")
+            payload: dict[str, Any] = {
+                "from": found.sender,
+                "to": to,
+                "template": template,
+                "variables": escaped_variables(variables, line_breaks=True),
+                "tracking": False,
+            }
+            if bcc := _bcc(self._settings, notification):
+                # Emailit takes a list (Send an email: ``bcc`` string or string[]).
+                payload["bcc"] = bcc
+            self._api.send(
+                "POST",
+                "/emails",
+                payload,
+                headers={"Idempotency-Key": idempotency_key},
+                attempt=lambda call: send_with_backoff(call, self._sleep),
+            )
+        except EmailitError as exc:
+            # Raised rather than swallowed, as for Loops: the drain records it.
+            raise DeliveryError(f"emailit refused {notification}: {exc}") from None
+
+
+class EmailNotifier:
+    """Each email through the sender its template value names (ADR 0025).
+
+    **A sender with no key fails the message, naming the key.** It is never
+    sent through the other sender and never marked sent unsent: a row routed to
+    Emailit in an environment with only Loops configured is a failed row that
+    says ``EMAILIT_API_KEY is not set``.
+    """
+
+    def __init__(
+        self,
+        settings: Settings,
+        *,
+        loops: LoopsNotifier | None = None,
+        emailit: EmailitNotifier | None = None,
+    ) -> None:
+        self._settings = settings
+        self._senders: dict[str, LoopsNotifier | EmailitNotifier | None] = {
+            LOOPS: loops,
+            EMAILIT: emailit,
+        }
+
+    def send(
+        self,
+        *,
+        notification: Notification,
+        channel: Channel,
+        to: str,
+        context: MessageContext,
+        idempotency_key: str,
+    ) -> None:
+        if channel is not Channel.EMAIL:
+            raise DeliveryError(f"the email notifier carries email, not {channel}")
+        provider = template_route(self._settings, notification, channel).provider
+        sender = self._senders.get(provider)
+        if sender is None:
+            key = PROVIDER_KEYS.get(provider, f"a {provider} sender")
+            raise DeliveryError(f"{notification} is routed to {provider} but {key} is not set")
+        sender.send(
+            notification=notification,
+            channel=channel,
+            to=to,
+            context=context,
+            idempotency_key=idempotency_key,
+        )
 
 
 class ZernioNotifier:
@@ -314,29 +506,79 @@ class ZernioNotifier:
         )
 
 
-def template_variables(settings: Settings) -> LoopsTemplates | None:
-    """What each Loops template declares, or ``None`` with no provider. The
-    admin Emails pages read it to tell a shared template from an old one."""
+class ProviderTemplates:
+    """What a routed template declares, asked of the sender that holds it."""
+
+    def __init__(self, by_provider: Mapping[str, TemplateVariables]) -> None:
+        self._by_provider = by_provider
+
+    def declared(self, route: TemplateRoute) -> frozenset[str]:
+        """Nothing for a sender with no key: no send would use the template."""
+        templates = self._by_provider.get(route.provider)
+        return frozenset() if templates is None else templates.declared(route.id)
+
+
+def _loops_key(settings: Settings) -> str | None:
     key = settings.loops_api_key
-    return None if key is None else LoopsTemplates(key.get_secret_value())
+    return None if key is None else key.get_secret_value()
 
 
-def live_notifier(settings: Settings) -> LoopsNotifier | None:
-    """The notifier for sending **now**, or ``None`` with no provider configured.
+def template_variables(settings: Settings) -> ProviderTemplates | None:
+    """What each template declares, or ``None`` with no sender configured. The
+    admin Emails pages read it to tell a shared template from an old one."""
+    found: dict[str, TemplateVariables] = {}
+    if (key := _loops_key(settings)) is not None:
+        found[LOOPS] = LoopsTemplates(key)
+    if (api := emailit_api(settings)) is not None:
+        found[EMAILIT] = EmailitTemplates(api)
+    return ProviderTemplates(found) if found else None
+
+
+def live_notifier(settings: Settings) -> EmailNotifier | None:
+    """The notifier for sending **now**, or ``None`` with no sender configured.
 
     The immediate senders (a request's own email, the reminder callback) use
-    this: with no provider they leave the row pending for the sweep, rather than
+    this: with no sender they leave the row pending for the sweep, rather than
     passing it to a `NullNotifier` that marks it sent and spends its attempts.
     """
-    key = settings.loops_api_key
-    if key is None:
+    key, api = _loops_key(settings), emailit_api(settings)
+    if key is None and api is None:
         return None
-    templates = LoopsTemplates(key.get_secret_value())
-    return LoopsNotifier(key.get_secret_value()).with_settings(settings).with_templates(templates)
+    loops = (
+        None
+        if key is None
+        else LoopsNotifier(key).with_settings(settings).with_templates(LoopsTemplates(key))
+    )
+    emailit = None if api is None else EmailitNotifier(api).with_settings(settings)
+    return EmailNotifier(settings, loops=loops, emailit=emailit)
 
 
-def notifier_for(settings: Settings) -> LoopsNotifier | NullNotifier:
+def notifier_for(settings: Settings) -> EmailNotifier | NullNotifier:
     """The notifier the scheduled sweep sends through: the live one, or a
     `NullNotifier` that records what it would have sent. The one place either
     is built."""
     return live_notifier(settings) or NullNotifier()
+
+
+def email_bcc_gaps(settings: Settings) -> list[str]:
+    """Each ``EMAIL_BCC`` key that is not a staff-only email, as the operator
+    reads it; empty when every one is. Checked by the web app at start-up in
+    every environment: a BCC on a member's email copies the team on their mail.
+    """
+    allowed = {str(email) for email in READ_BY_ADMINS}
+    return [
+        f"{env_key('email_bcc')} names {key!r}, which is not an email only staff receive "
+        f"(allowed: {', '.join(sorted(allowed))})"
+        for key in settings.email_bcc
+        if key not in allowed
+    ]
+
+
+def _bcc(settings: Settings | None, notification: Notification) -> list[str]:
+    """The addresses ``EMAIL_BCC`` copies on this email, or a refusal for one
+    a member receives (the start-up check should have stopped it)."""
+    value = settings.email_bcc.get(str(notification), "") if settings else ""
+    addresses = [part.strip() for part in value.split(",") if part.strip()]
+    if addresses and notification not in READ_BY_ADMINS:
+        raise DeliveryError(f"EMAIL_BCC on {notification}, which a member receives")
+    return addresses

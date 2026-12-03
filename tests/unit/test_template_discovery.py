@@ -18,7 +18,8 @@ import httpx
 import pytest
 
 from app.core.errors import UpstreamError
-from app.infra.clients.templates import LoopsTemplates, StaticTemplates
+from app.infra.clients.emailit import EmailitApi, EmailitError
+from app.infra.clients.templates import EmailitTemplates, LoopsTemplates, StaticTemplates
 
 FAKE_KEY = "not-a-real-loops-key"
 
@@ -191,3 +192,53 @@ def test_an_unwired_static_adapter_declares_nothing() -> None:
     is treated as unpublished downstream, so a deployment that forgot to wire
     discovery gets failed rows naming the problem, never empty emails."""
     assert StaticTemplates().declared("tmpl_a") == frozenset()
+
+
+# --------------------------------------------------------------------------
+# Emailit: read from the template's own content
+# --------------------------------------------------------------------------
+
+
+def emailit(found: dict[str, Any] | None) -> tuple[EmailitTemplates, list[httpx.Request]]:
+    seen: list[httpx.Request] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json=found) if found else httpx.Response(404, json={})
+
+    api = EmailitApi(
+        "emailit-key",
+        "https://api.emailit.example/v2",
+        httpx.Client(transport=httpx.MockTransport(handle)),
+    )
+    return EmailitTemplates(api), seen
+
+
+def test_emailit_variables_are_every_temple_placeholder_in_the_template() -> None:
+    """Emailit declares no variable list, so the subject, HTML and text are
+    read: plain, spaced, with a fallback, as a condition, and a dotted path's
+    first part. ``else`` and ``/if`` name nothing."""
+    templates, seen = emailit(
+        {
+            "from": "EduFurther <hello@edufurther.example>",
+            "subject": "{{ emailSubject }}",
+            "html": '{{#if sessionName}}{{sessionName}}{{else}}x{{/if}} {{buttonLabel|"Open"}}'
+            " {{ #if  settingsUrl }}{{/if}} {{order.items.0}}",
+            "text": "Hi {{recipientFirstName}}",
+        }
+    )
+
+    assert templates.declared("tem_a") == frozenset(
+        {"emailSubject", "sessionName", "buttonLabel", "settingsUrl", "order", "recipientFirstName"}
+    )
+    assert templates.template("tem_a").sender == "EduFurther <hello@edufurther.example>"
+    assert seen[0].url.path == "/v2/templates/tem_a"
+    assert seen[0].headers["Authorization"] == "Bearer emailit-key"
+
+
+def test_an_emailit_template_that_cannot_be_read_raises() -> None:
+    """Not an empty declaration: an outage or a wrong id is said as such."""
+    templates, _ = emailit(None)
+
+    with pytest.raises(EmailitError, match="404"):
+        templates.declared("tem_missing")

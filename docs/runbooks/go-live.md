@@ -54,7 +54,7 @@ and names every gap at once until all of these are set (decision 238,
 | Required | Variables |
 |---|---|
 | Database, auth | `DATABASE_URL`, `SUPABASE_URL`, and `SUPABASE_JWKS_URL` **or** `SUPABASE_JWT_SECRET` |
-| Email | `LOOPS_API_KEY` (plus `EMAIL_TEMPLATES`, see step 8) |
+| Email | `LOOPS_API_KEY` and `EMAILIT_API_KEY` (plus `EMAIL_TEMPLATES` and `EMAIL_BCC`, see step 8; decision 375) |
 | Video | `DAILY_API_KEY`, `DAILY_WEBHOOK_SECRET` (step 6) |
 | Scheduler | `QSTASH_TOKEN`, `QSTASH_CURRENT_SIGNING_KEY` |
 | URLs | `PUBLIC_BASE_URL` (this API's origin), `APP_BASE_URL` (the front end) |
@@ -89,7 +89,7 @@ The refresh token works only with the client that issued it, so a new
 |---|---|
 | `migrate.yml` | secret `DATABASE_URL` |
 | `reconcile-qstash-schedules.yml` | secret `QSTASH_TOKEN`; vars `PUBLIC_BASE_URL`, `QSTASH_URL`, `QSTASH_SCHEDULE_OVERRIDES` |
-| `settle-sessions.yml` | secrets `DATABASE_URL`, `LOOPS_API_KEY`, `DAILY_API_KEY`, `GOOGLE_OAUTH_CLIENT_SECRET`, `GOOGLE_CALENDAR_REFRESH_TOKEN`; vars `EMAIL_TEMPLATES`, `APP_BASE_URL`, `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_CALENDAR_ID` |
+| `settle-sessions.yml` | secrets `DATABASE_URL`, `LOOPS_API_KEY`, `EMAILIT_API_KEY`, `DAILY_API_KEY`, `GOOGLE_OAUTH_CLIENT_SECRET`, `GOOGLE_CALENDAR_REFRESH_TOKEN`; vars `EMAIL_TEMPLATES`, `EMAIL_BCC`, `APP_BASE_URL`, `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_CALENDAR_ID` |
 | `credit-reminders`, `expire-credits`, `monthly-credits`, `sync-institutions` | secret `DATABASE_URL` |
 
 Every recovery workflow takes an `environment` input (`staging` or
