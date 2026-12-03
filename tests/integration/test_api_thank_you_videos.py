@@ -46,9 +46,8 @@ from app.domain.thank_you_videos import (
     UPLOADS_PER_INVITE,
     send_by,
 )
-from app.infra.clients.emailit import EmailitError
+from app.infra.clients.emailit_audiences import AudienceOutcome
 from app.infra.db.engine import create_session_factory
-from app.infra.db.outbox import NO_CONTACT
 from app.infra.db.thank_you_video_store import find_open_invite, start_upload
 from conftest import build_api_app, client_for
 
@@ -456,15 +455,14 @@ async def test_a_mentee_emailit_does_not_hold_is_skipped_and_the_clip_kept(
     wired: Wired, db_engine: AsyncEngine
 ) -> None:
     invite = await uploaded(wired, db_engine)
-    wired.audiences.fail_all = True
-    wired.audiences.error = EmailitError("emailit POST failed with 404", status=404)
+    wired.audiences.missing = {invite.mentee_email}
 
     answered = await send(wired, ready(invite, "upload-1", "asset-9"))
 
     assert answered.status_code == 200, answered.text
     assert (await row(db_engine, invite.id))["status"] == "uploaded"
     (tag,) = await tag_rows(db_engine)
-    assert (tag["status"], tag["error_detail"]) == ("skipped", NO_CONTACT)
+    assert (tag["status"], tag["error_detail"]) == ("skipped", AudienceOutcome.NO_CONTACT)
 
 
 async def test_a_superseded_upload_s_clip_is_deleted_and_the_retake_is_kept(

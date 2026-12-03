@@ -23,7 +23,12 @@ from app.domain.credits import credit_ladder
 from app.domain.institutions import CatalogueError, CatalogueRow, to_catalogue_row
 from app.domain.member_sync import MemberAudiences
 from app.infra.auth.admin import auth_admin_for
-from app.infra.clients.emailit_audiences import AudiencesPort, NullAudiences, audiences_for
+from app.infra.clients.emailit_audiences import (
+    AudiencesPort,
+    NullAudiences,
+    audiences_for,
+    sending,
+)
 from app.infra.clients.hipolabs import FileCatalogue, HipolabsCatalogue
 from app.infra.clients.loops_contacts import loops_contacts_for
 from app.infra.clients.meetings import (
@@ -366,16 +371,19 @@ class RuntimeJobs:
                     if web_push is None
                     else await drain_push(session, web_push=web_push, now=now)
                 )
+                # Email and push marks are committed before the tags and the
+                # analytics, so a failure in either cannot roll them back and
+                # resend them.
+                if not dry_run:
+                    await session.commit()
                 # Contact tags a request did not add (decision 372); a dry run
                 # adds none, and with Emailit off they wait.
-                audiences = None if dry_run else audiences_for(self.settings)
+                audiences = None if dry_run else sending(audiences_for(self.settings))
                 tagged = (
-                    await drain_emailit_tags(session, audiences=audiences, now=now)
-                    if audiences is not None and audiences.configured
-                    else {}
+                    {}
+                    if audiences is None
+                    else await drain_emailit_tags(session, audiences=audiences, now=now)
                 )
-                # Email and push marks are committed before analytics, so a
-                # failure there cannot roll them back and resend them.
                 if not dry_run:
                     await session.commit()
                 # Analytics events (PRD 30); a dry run sends none, and with

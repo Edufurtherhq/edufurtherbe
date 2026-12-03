@@ -23,11 +23,23 @@ import logging
 import time
 from collections.abc import Mapping, Sequence
 from contextvars import ContextVar, Token
-from http import HTTPStatus
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import Uuid, column, delete, literal, select, text, true, update, values
+from sqlalchemy import (
+    ColumnElement,
+    Uuid,
+    and_,
+    column,
+    delete,
+    literal,
+    or_,
+    select,
+    text,
+    true,
+    update,
+    values,
+)
 from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -43,8 +55,8 @@ from app.domain.notifications import Channel, Notification
 from app.domain.ports import AnalyticsSink
 from app.domain.push import SESSION_PUSHES, session_push, session_push_spec
 from app.infra.clients.emailit_audiences import (
+    AudienceOutcome,
     AudiencesPort,
-    EmailitError,
     OptOutRestoreFailedError,
 )
 from app.infra.clients.web_push import PushOutcome, PushTarget, WebPushPort, fan_out
@@ -71,7 +83,6 @@ from app.infra.db.session_store import is_a_party
 
 __all__ = [
     "MAX_ATTEMPTS",
-    "NO_CONTACT",
     "THANK_YOU_INVITE",
     "collect_queued",
     "deliver",
@@ -87,6 +98,7 @@ __all__ = [
     "enqueue_tag",
     "forget_unsent_about",
     "stop_collecting",
+    "undelivered",
 ]
 
 logger = logging.getLogger(__name__)
@@ -119,8 +131,6 @@ TAG_CHANNELS = (Channel.EMAILIT_TAG,)
 
 #: The `outbox_events.event_type` of a contact tag (`enqueue_tag`).
 EMAILIT_TAG_EVENT = "emailit_tag"
-#: The `error_detail` of a tag Emailit has no contact for: final, not retried.
-NO_CONTACT = "no contact"
 
 #: Members synced per hourly `sync-emailit-members` run: each is about six
 #: Emailit calls, and the run's deadline stops it sooner if they are slow. 24
@@ -610,23 +620,19 @@ async def drain_emailit_tags(
     """Add the queued contact tags (decision 372). Counts by outcome. Does not
     commit. Narrowed to ``ids`` like `drain`; only `TAG_CHANNELS` rows.
 
-    **A refusal is retried** by the next sweep under `MAX_ATTEMPTS`, as a
-    message is. **No contact at Emailit is final** (`NO_CONTACT`, `skipped`):
-    no retry can create the contact, and a tag only matters to an automation
-    the contact is in. A recipient no longer live is skipped like a message's.
-    Logs carry the row's entity id, never the address.
+    **Any failure is that row's**, retried by the next sweep under
+    `MAX_ATTEMPTS` as a message is, so one bad row never stops the rest. **No
+    contact at Emailit is final** (`AudienceOutcome.NO_CONTACT`, `skipped`): no
+    retry can create the contact, and a tag only matters to an automation the
+    contact is in; `undelivered` counts it for the alert. A recipient no longer
+    live is skipped like a message's. Logs carry the entity id, never the address.
     """
     counts = {"sent": 0, "skipped": 0, "failed": 0}
     for row in await _pending(session, TAG_CHANNELS, entity_id=None, kind=None, ids=ids):
-        recipient = UUID(str(row["payload"]["recipient_id"]))
-        address = await _address_for(session, recipient, Channel.EMAIL)
-        status, why = ("skipped", "no address") if address is None else ("sent", None)
-        if address is not None:
-            try:
-                await asyncio.to_thread(audiences.add_tags, address, [row["payload"]["tag"]])
-            except UpstreamError as exc:
-                missing = isinstance(exc, EmailitError) and exc.status == HTTPStatus.NOT_FOUND
-                status, why = ("skipped", NO_CONTACT) if missing else ("failed", str(exc)[:500])
+        try:
+            status, why = await _tag(session, row, audiences)
+        except Exception as exc:
+            status, why = "failed", str(exc)[:500]
         if status != "sent":
             logger.warning(
                 "emailit tag not added",
@@ -637,6 +643,32 @@ async def drain_emailit_tags(
         )
         counts[status] += 1
     return counts
+
+
+async def _tag(session: AsyncSession, row: Any, audiences: AudiencesPort) -> tuple[str, str | None]:
+    """Tag one row's recipient: the outcome and why."""
+    recipient = UUID(str(row["payload"]["recipient_id"]))
+    address = await _address_for(session, recipient, Channel.EMAIL)
+    if address is None:
+        return "skipped", "no address"
+    added = await asyncio.to_thread(audiences.tag_contact, address, [row["payload"]["tag"]])
+    if added is AudienceOutcome.ADDED:
+        return "sent", None
+    return "skipped", added.value
+
+
+def undelivered() -> ColumnElement[bool]:
+    """Outbox rows that did not reach anybody and will not: `failed`, and a
+    tag Emailit had no contact for, which is final and otherwise silent. The
+    admin delivery alert counts these (decision 372)."""
+    return or_(
+        OutboxEvent.status == "failed",
+        and_(
+            OutboxEvent.destination.in_(TAG_CHANNELS),
+            OutboxEvent.status == "skipped",
+            OutboxEvent.error_detail == AudienceOutcome.NO_CONTACT.value,
+        ),
+    )
 
 
 async def _push(

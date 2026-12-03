@@ -81,7 +81,7 @@ from app.domain.thank_you_videos import (
     UPLOADS_PER_INVITE,
 )
 from app.infra.clients.ai_router import load_signing_key
-from app.infra.clients.emailit_audiences import audiences_for
+from app.infra.clients.emailit_audiences import audiences_for, sending
 from app.infra.clients.notifications import email_bcc_gaps, live_notifier
 from app.infra.clients.posthog_errors import SHUTDOWN_DEADLINE, error_reporter_for
 from app.infra.clients.video_host import video_host_for
@@ -496,8 +496,7 @@ class SendWhatWasQueued:
         # The same for pushes (decision 312): none while push is off.
         web_push = sender_for(state, settings)
         # And contact tags (decision 372): none without an Emailit key.
-        audiences = getattr(state, "audiences", None)
-        tagger = audiences if audiences is not None and audiences.configured else None
+        tagger = sending(getattr(state, "audiences", None))
         if notifier is None and web_push is None and tagger is None:
             return
         # The app has returned, so the response is already with the client.

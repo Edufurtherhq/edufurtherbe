@@ -18,15 +18,15 @@ from tests.emailit_fakes import FakeAudiences
 from tests.integration.thank_you_fakes import Invite, an_invite
 
 from app.core.config import Settings
-from app.domain.notifications import Channel
+from app.domain.notifications import Channel, Notification
 from app.domain.thank_you_videos import RECEIVED_TAG
-from app.infra.clients.emailit import EmailitError
+from app.infra.clients.emailit_audiences import AudienceOutcome
 from app.infra.db.outbox import (
     MAX_ATTEMPTS,
-    NO_CONTACT,
     THANK_YOU_INVITE,
     deliver,
     drain_emailit_tags,
+    enqueue,
     enqueue_tag,
 )
 from app.infra.jobs import runner
@@ -123,24 +123,47 @@ async def test_a_tag_refused_every_time_stops_at_the_bound(db_engine: AsyncEngin
     for _ in range(MAX_ATTEMPTS + 1):
         await drained(db_engine, down)
 
-    assert down.calls == ["add_tags"] * MAX_ATTEMPTS
+    assert down.calls == ["tag_contact"] * MAX_ATTEMPTS
     (row,) = await tag_rows(db_engine)
     assert (row["status"], row["attempts"]) == ("failed", MAX_ATTEMPTS)
 
 
 async def test_no_contact_at_emailit_is_skipped_and_never_retried(db_engine: AsyncEngine) -> None:
-    await queued(db_engine)
-    missing = FakeAudiences(
-        fail_all=True, error=EmailitError("emailit POST failed with 404", status=404)
-    )
+    invite = await queued(db_engine)
+    missing = FakeAudiences(missing=[invite.mentee_email])
 
     first = await drained(db_engine, missing)
     await drained(db_engine, missing)
 
     assert first == {"sent": 0, "skipped": 1, "failed": 0}
-    assert missing.calls == ["add_tags"]
+    assert missing.calls == ["tag_contact"]
     (row,) = await tag_rows(db_engine)
-    assert (row["status"], row["attempts"], row["error_detail"]) == ("skipped", 1, NO_CONTACT)
+    assert (row["status"], row["attempts"], row["error_detail"]) == (
+        "skipped",
+        1,
+        AudienceOutcome.NO_CONTACT,
+    )
+
+
+async def test_a_row_that_cannot_be_read_fails_alone_and_the_sweep_goes_on(
+    db_engine: AsyncEngine,
+) -> None:
+    """One bad row is that row's failure, as a message's context is in `drain`."""
+    bad, good = await queued(db_engine), await queued(db_engine)
+    async with db_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE outbox_events SET payload = '{}' WHERE entity_id = :e"), {"e": bad.id}
+        )
+    audiences = FakeAudiences()
+
+    counts = await drained(db_engine, audiences)
+
+    assert counts == {"sent": 1, "skipped": 0, "failed": 1}
+    assert audiences.tags == [(good.mentee_email, (RECEIVED_TAG,))]
+    statuses = {
+        row["entity_id"]: (row["status"], row["attempts"]) for row in await tag_rows(db_engine)
+    }
+    assert statuses == {bad.id: ("pending", 1), good.id: ("sent", 1)}
 
 
 async def test_a_recipient_no_longer_live_is_skipped_without_a_call(
@@ -206,6 +229,40 @@ async def test_the_hourly_sweep_adds_queued_tags(
     assert audiences.tags == ([] if dry_run else [(invite.mentee_email, (RECEIVED_TAG,))])
     (row,) = await tag_rows(db_engine)
     assert row["status"] == ("pending" if dry_run else "sent")
+
+
+async def test_a_tag_sweep_that_raises_keeps_the_messages_already_sent(
+    db_engine: AsyncEngine, migrated_database: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The email and push marks are committed before the tags are tried, so
+    a tag failure cannot roll them back and send the email again."""
+    invite = await queued(db_engine)
+    async with async_sessionmaker(db_engine)() as session:
+        await enqueue(
+            session,
+            Notification.THANK_YOU_VIDEO_RECEIVED,
+            entity_type=THANK_YOU_INVITE,
+            entity_id=invite.id,
+            recipient_ids=(invite.mentor_id,),
+        )
+        await session.commit()
+
+    async def broken(*_args: object, **_kwargs: object) -> dict[str, int]:
+        raise RuntimeError("tag sweep broke")
+
+    monkeypatch.setattr(runner, "audiences_for", lambda _settings: FakeAudiences())
+    monkeypatch.setattr(runner, "drain_emailit_tags", broken)
+
+    with pytest.raises(RuntimeError, match="tag sweep broke"):
+        await RuntimeJobs(
+            Settings(_env_file=None, database_url=SecretStr(migrated_database))  # type: ignore[call-arg]
+        ).run("settle-sessions", dry_run=False)
+
+    async with db_engine.connect() as conn:
+        emailed = await conn.execute(
+            text("SELECT status FROM outbox_events WHERE destination = 'email'")
+        )
+        assert list(emailed.scalars()) == ["sent"]
 
 
 async def test_with_emailit_off_the_hourly_sweep_leaves_tags_waiting(

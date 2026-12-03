@@ -56,6 +56,7 @@ __all__ = [
     "OptOutRestoreFailedError",
     "TriggerUnknownError",
     "audiences_for",
+    "sending",
 ]
 
 logger = logging.getLogger(__name__)
@@ -91,7 +92,8 @@ class AudienceOutcome(enum.StrEnum):
     SKIPPED_UNSUBSCRIBED = "skipped_unsubscribed"
     #: No Emailit key: nothing was sent.
     NOT_CONFIGURED = "not_configured"
-    #: `retag` only: no contact for the address, or not in the audience.
+    #: `retag` and `tag_contact`: no contact for the address (`retag`: or not
+    #: in the audience).
     NO_CONTACT = "no_contact"
 
 
@@ -120,6 +122,8 @@ class AudiencesPort(Protocol):
 
     def add_tags(self, email: str, tags: Sequence[str]) -> None: ...
 
+    def tag_contact(self, email: str, tags: Sequence[str]) -> AudienceOutcome: ...
+
     def retag(self, email: str, tag: str, audience_id: str) -> AudienceOutcome: ...
 
     def remove_tags(self, email: str, tags: Sequence[str]) -> None: ...
@@ -147,6 +151,10 @@ class NullAudiences:
 
     def add_tags(self, email: str, tags: Sequence[str]) -> None:
         del email, tags
+
+    def tag_contact(self, email: str, tags: Sequence[str]) -> AudienceOutcome:
+        del email, tags
+        return AudienceOutcome.NOT_CONFIGURED
 
     def retag(self, email: str, tag: str, audience_id: str) -> AudienceOutcome:
         del email, tag, audience_id
@@ -241,6 +249,22 @@ class EmailitAudiences:
         """Add tags, keeping the contact's others. Emailit lower-cases them."""
         self._send("POST", f"{_contact(normalise_email(email))}/tags", {"tags": list(tags)})
 
+    def tag_contact(self, email: str, tags: Sequence[str]) -> AudienceOutcome:
+        """Add tags to the contact Emailit holds for the address: `ADDED`, or
+        `NO_CONTACT` with nothing sent, which no retry changes (decision 372).
+        Any refusal raises `EmailitError`."""
+        email = normalise_email(email)
+        if self._held(email) is None:
+            return AudienceOutcome.NO_CONTACT
+        self.add_tags(email, tags)
+        return AudienceOutcome.ADDED
+
+    def _held(self, email: str) -> httpx.Response | None:
+        """The contact Emailit holds for ``email``, or ``None``: the one rule
+        for no contact (`NO_CONTACT`), for `retag` and `tag_contact`."""
+        found = self._send("GET", _contact(email), allow=(404,))
+        return None if found.status_code == httpx.codes.NOT_FOUND else found
+
     def retag(self, email: str, tag: str, audience_id: str) -> AudienceOutcome:
         """Remove ``tag`` and add it again, so a "tag added" automation starts
         once more: re-adding a tag the contact holds starts nothing.
@@ -254,8 +278,8 @@ class EmailitAudiences:
         have applied it. Any earlier failure raises `EmailitError`: nothing
         started."""
         email = normalise_email(email)
-        found = self._send("GET", _contact(email), allow=(404,))
-        if found.status_code == httpx.codes.NOT_FOUND:
+        found = self._held(email)
+        if found is None:
             return AudienceOutcome.NO_CONTACT
         standing = self._standing(found, email, audience_id)
         if standing is None:
@@ -400,6 +424,12 @@ def _observed(audience_id: str, item: Mapping[str, Any]) -> ObservedSubscriber:
         last_name=_text(item.get("last_name")),
         role=_text(fields.get(ROLE_FIELD)) if isinstance(fields, dict) else None,
     )
+
+
+def sending(audiences: AudiencesPort | None) -> AudiencesPort | None:
+    """``audiences`` when a provider is behind it, else ``None``: the one
+    check for whether anything queued for Emailit can be sent now."""
+    return audiences if audiences is not None and audiences.configured else None
 
 
 def audiences_for(settings: Settings) -> AudiencesPort:
