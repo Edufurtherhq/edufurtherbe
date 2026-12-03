@@ -84,6 +84,32 @@ QSTASH_EU = "https://qstash.upstash.io"
 #: Emailit's public API, version 2 (https://emailit.com/docs/api-reference/).
 EMAILIT_API = "https://api.emailit.com/v2"
 
+#: The senders a template value may name before its id (ADR 0025 section 3), as
+#: ``emailit:tem_abc``. A value with no prefix is the channel's default sender.
+LOOPS = "loops"
+EMAILIT = "emailit"
+ZERNIO = "zernio"
+TEMPLATE_PROVIDERS = frozenset({LOOPS, EMAILIT, ZERNIO})
+
+
+def split_template(value: str) -> tuple[str | None, str]:
+    """``(provider, id)`` from a template value: the one place the prefix is read.
+
+    ``None`` when the value names no provider. **An unknown prefix raises**
+    rather than being stripped: a typo such as ``emialit:`` would otherwise send
+    through the default provider a template id it does not know.
+    """
+    head, sep, tail = value.partition(":")
+    if not sep:
+        return None, value
+    provider = head.strip().lower()
+    if provider not in TEMPLATE_PROVIDERS:
+        raise ValueError(
+            f"template {value!r} names an unknown provider {head!r}; "
+            f"use one of {sorted(TEMPLATE_PROVIDERS)} or no prefix"
+        )
+    return provider, tail.strip()
+
 
 #: The ceiling on every rung of the credit ladder.
 #:
@@ -450,7 +476,14 @@ class Settings(BaseSettings):
         default_factory=dict, validation_alias=env_key("whatsapp_templates")
     )
 
-    @field_validator("email_templates", "whatsapp_templates", mode="before")
+    #: Who is BCC'd on an email Emailit sends, as ``{notification: address}``
+    #: (one address, or several comma-separated in the JSON spelling). Emailit
+    #: only: a Loops template carries its own BCC, set in Loops.
+    email_bcc: Annotated[dict[str, str], NoDecode] = Field(
+        default_factory=dict, validation_alias=env_key("email_bcc")
+    )
+
+    @field_validator("email_templates", "whatsapp_templates", "email_bcc", mode="before")
     @classmethod
     def accept_json_or_key_value_pairs(cls, value: object) -> object:
         """Take either spelling, because both have a legitimate author.
@@ -1340,6 +1373,13 @@ def analytics_gaps(settings: Settings, *, erase: bool = False) -> list[str]:
     return _unset(settings, ANALYTICS_REQUIRED + (ANALYTICS_ERASE_REQUIRED if erase else ()))
 
 
+def _routes_to_emailit(value: str) -> bool:
+    try:
+        return split_template(value)[0] == EMAILIT
+    except ValueError:
+        return False
+
+
 def production_gaps(settings: Settings) -> list[str]:
     """Every reason ``settings`` is unfit for production, empty when it is fit.
 
@@ -1354,6 +1394,12 @@ def production_gaps(settings: Settings) -> list[str]:
         gaps.append("CORS_ORIGINS is empty")
     if settings.debug:
         gaps.append(f"{env_key('debug')} is on")
+    # Required once any email is routed to Emailit: without the key each of
+    # those sends fails, where Loops' key alone looks configured.
+    if not _is_set(settings.emailit_api_key) and any(
+        _routes_to_emailit(value) for value in settings.email_templates.values()
+    ):
+        gaps.append(f"{env_key('emailit_api_key')} is not set but an email template is emailit:")
     # Required only while the writing assistant is on: off, nothing calls it.
     if settings.writing_assist_enabled:
         gaps += _unset(settings, WRITING_ASSIST_REQUIRED)

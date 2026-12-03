@@ -34,7 +34,7 @@ from app.infra.clients.meetings import (
     free_busy,
     rooms_for,
 )
-from app.infra.clients.notifications import LoopsNotifier, NullNotifier, notifier_for
+from app.infra.clients.notifications import EmailNotifier, NullNotifier, notifier_for
 from app.infra.clients.posthog import live_analytics_sink
 from app.infra.clients.posthog_admin import PostHogAdmin, posthog_admin_for
 from app.infra.clients.web_push import live_web_push
@@ -197,8 +197,8 @@ class RuntimeJobs:
             )
         return adapter
 
-    def _notifier(self) -> LoopsNotifier | NullNotifier:
-        notifier: LoopsNotifier | NullNotifier = self._live_in_production(
+    def _notifier(self) -> EmailNotifier | NullNotifier:
+        notifier: EmailNotifier | NullNotifier = self._live_in_production(
             notifier_for(self.settings), NullNotifier, "LOOPS_API_KEY"
         )
         return notifier

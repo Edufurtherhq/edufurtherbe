@@ -100,6 +100,50 @@ watched in Postmaster Tools. A large send to disengaged members (onboarding
 nudges to the legacy base) waits for a second domain or goes out small and
 slow.
 
+#### Amendment, 2026-12-02 (later): credits, Messages and the application alert move to Emailit
+
+**Why, with the numbers** (owner, 2026-12-02): the Loops account had used
+**3,734 of its 4,000 free sends** for the month. The "App: Credits" template
+alone had sent **1,846** times since 2026-11-10, because a credit email goes to
+every mentee at once (the 1 Dec renewal, the expiring warnings, the 25 Nov
+top-up), out of **2,385** new-app Loops sends. Messages had sent 29 and New
+mentor application 41. Staging shared the same Loops account (about 400 sends
+since 1 Nov).
+
+**Decision:** every credit email (`credits_granted`, `credits_renewed`,
+`credits_expiring`), `mentor_application_received` and the three `message_*`
+emails send through Emailit; every core booking email stays on Loops. Staging
+uses the same split as production, with no separate staging routing. Decision
+375. **Revisit** when Loops is on a paid plan or Emailit has its own sending
+subdomain.
+
+| sender | emails |
+|---|---|
+| **Emailit** | `credits_granted`, `credits_renewed`, `credits_expiring`, `mentor_application_received`, `message_unread_few`, `message_unread_many`, `message_in_session_window` |
+| **Loops** | everything else in `EMAIL_TEMPLATES`: the booking, request, reminder, review, mentor status and calendar emails |
+
+**How section 3 is now built:**
+
+- `emailit:tem_...` sends through Emailit's `POST /emails` with the template
+  id and its variables, tracking off, the outbox row id as `Idempotency-Key`
+  (Emailit replays the first answer for 24 hours, which covers the drain's five
+  hourly attempts), and a 429 waited out. `loops:` or no prefix is Loops.
+  An unknown prefix is refused, not stripped.
+- **A sender with no key fails the row, naming the key**; it never falls back
+  to the other sender. Production refuses to start without `EMAILIT_API_KEY`
+  once any template is `emailit:`.
+- **Variables:** Emailit publishes no variable list, so every Temple
+  placeholder in the template's subject, HTML and text is what it declares, and
+  the same refusal as Loops applies (an unresolvable name fails the row; no
+  placeholder at all is refused). The template's `from` is the sender. Use an
+  id (`tem_...`), not an alias: Emailit reads templates by id only.
+- **Escaping:** Temple inserts values exactly as passed
+  (<https://emailit.com/docs/templates/temple/>), so the backend escapes every
+  variable except `emailSubject` (use it only in the subject), and turns line
+  breaks into `<br>`.
+- `EMAIL_BCC` adds a BCC per email on Emailit (Loops keeps its BCC in the
+  template): `mentor_application_received` BCCs the mentor team.
+
 ### 2. Sending subdomains, not just senders, separate the reputations
 
 **This is the part that makes the split above safe, and without it the split

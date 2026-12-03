@@ -32,10 +32,9 @@ from urllib.parse import quote
 
 import httpx
 
-from app.core.config import EMAILIT_API, Settings
-from app.core.errors import UpstreamError
+from app.core.config import Settings
 from app.domain.emails import normalise_email
-from app.infra.http.client import shared
+from app.infra.clients.emailit import EmailitApi, EmailitError, emailit_api
 from app.infra.http.retry import backoff_for, doubling_backoff
 
 __all__ = [
@@ -51,16 +50,9 @@ __all__ = [
 
 logger = logging.getLogger(__name__)
 
-TIMEOUT = httpx.Timeout(15.0)
-
 #: Tries at putting back an opt-out Emailit undid. Setting ``subscribed: false``
 #: is idempotent, so unlike `send_with_backoff` a 5xx or a timeout is retried too.
 RESTORE_ATTEMPTS = 3
-
-
-class EmailitError(UpstreamError):
-    """Emailit refused, or was unreachable. Names the status or the error's type
-    only: never the address, the body or the key."""
 
 
 class OptOutRestoreFailedError(EmailitError):
@@ -122,20 +114,11 @@ class NullAudiences:
 
 
 class EmailitAudiences:
-    """Emailit's v2 API. The key travels on each request, never on the shared
-    client (#370)."""
+    """Emailit's v2 API, through `EmailitApi`."""
 
-    def __init__(
-        self,
-        api_key: str,
-        base: str,
-        client: httpx.Client | None = None,
-        *,
-        sleep: Callable[[float], None] = time.sleep,
-    ) -> None:
-        self._client = client or shared(TIMEOUT)
-        self._auth = {"Authorization": f"Bearer {api_key}"}
-        self.base = base.rstrip("/")
+    def __init__(self, api: EmailitApi, *, sleep: Callable[[float], None] = time.sleep) -> None:
+        self._api = api
+        self.base = api.base
         # Injected so a retry test asserts the backoff without spending it.
         self._sleep = sleep
 
@@ -211,11 +194,8 @@ class EmailitAudiences:
         """Set ``subscribed: false`` again, up to `RESTORE_ATTEMPTS` times."""
         for attempt in range(1, RESTORE_ATTEMPTS + 1):
             try:
-                response = self._client.request(
-                    "POST",
-                    f"{self.base}{_subscriber(audience_id, email)}",
-                    headers=self._auth,
-                    json={"subscribed": False},
+                response = self._api.raw(
+                    "POST", _subscriber(audience_id, email), {"subscribed": False}
                 )
             except httpx.HTTPError as exc:
                 error, pause = type(exc).__name__, doubling_backoff(attempt)
@@ -244,15 +224,7 @@ class EmailitAudiences:
         allow: tuple[int, ...] = (),
     ) -> httpx.Response:
         """One request; a status of 400 or above not in `allow` raises."""
-        try:
-            response = self._client.request(
-                method, f"{self.base}{path}", headers=self._auth, json=payload
-            )
-        except httpx.HTTPError as exc:
-            raise EmailitError(f"emailit {method} failed: {type(exc).__name__}") from None
-        if response.status_code >= httpx.codes.BAD_REQUEST and response.status_code not in allow:
-            raise EmailitError(f"emailit {method} failed with {response.status_code}")
-        return response
+        return self._api.send(method, path, payload, allow=allow)
 
 
 def _segment(value: str) -> str:
@@ -267,20 +239,13 @@ def _subscriber(audience_id: str, email: str) -> str:
     return f"/audiences/{_segment(audience_id)}/subscribers/{_segment(email)}"
 
 
-def _json(response: httpx.Response) -> dict[str, Any]:
-    try:
-        parsed = response.json()
-    except ValueError:
-        raise EmailitError(f"emailit answered {response.status_code} without JSON") from None
-    if not isinstance(parsed, dict):
-        raise EmailitError(f"emailit answered {response.status_code} with an unexpected shape")
-    return parsed
+_json = EmailitApi.json
 
 
 def audiences_for(settings: Settings) -> AudiencesPort:
     """Emailit when a key is set, otherwise `NullAudiences`. The one place
     either is chosen."""
-    key = settings.emailit_api_key
-    if key is None or not key.get_secret_value().strip():
+    api = emailit_api(settings)
+    if api is None:
         return NullAudiences()
-    return EmailitAudiences(key.get_secret_value(), settings.emailit_api_base or EMAILIT_API)
+    return EmailitAudiences(api)

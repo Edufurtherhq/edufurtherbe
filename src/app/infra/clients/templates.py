@@ -15,16 +15,23 @@ that cost.
 from __future__ import annotations
 
 import logging
+import re
+from dataclasses import dataclass
 from typing import Any, Protocol
+from urllib.parse import quote
 
 import httpx
 
 from app.core.errors import UpstreamError
+from app.infra.clients.emailit import EmailitApi
 from app.infra.http.client import shared
 
 __all__ = [
     "LOOPS_TRANSACTIONAL_API",
     "PER_PAGE",
+    "TEMPLE_NAME",
+    "EmailitTemplate",
+    "EmailitTemplates",
     "LoopsTemplates",
     "StaticTemplates",
     "TemplateVariables",
@@ -147,3 +154,58 @@ class LoopsTemplates:
         if not isinstance(payload, dict):
             raise UpstreamError(f"loops returned {type(payload).__name__} for a template")
         return payload
+
+
+#: A Temple placeholder's variable (Emailit's template language): ``{{ name }}``,
+#: ``{{name|"fallback"}}``, ``{{#if name}}``, or a dotted path whose first part is
+#: the variable. ``{{else}}`` and ``{{/if}}`` name none.
+TEMPLE_NAME = re.compile(r"\{\{\s*(?:#if\s+)?([A-Za-z_][A-Za-z0-9_]*)[^}]*\}\}")
+TEMPLE_KEYWORDS = frozenset({"else"})
+
+
+@dataclass(frozen=True, slots=True)
+class EmailitTemplate:
+    """What a send needs from an Emailit template: its variables and sender."""
+
+    declared: frozenset[str]
+    sender: str | None
+
+
+class EmailitTemplates:
+    """Emailit, which stores each template's content but **declares no variable
+    list** (Get a template, 2026-12-02). So the variables are read from the
+    content itself, every Temple placeholder in the subject, HTML and text: the
+    provider stays the source of truth, as `LoopsTemplates` makes Loops, and a
+    template edit is honoured without a deploy.
+
+    **One read per template per process**, by id: an Emailit id (``tem_...``)
+    is one exact version, so what it declares cannot change under it. Nothing
+    lists them all, unlike Loops: the list returns only published versions and
+    no content by default, and a send names one id.
+
+    **A template with no placeholder declares nothing**, which `build_variables`
+    refuses, as for an unpublished Loops template: every platform email has at
+    least its subject and button link.
+
+    The template's ``from`` is its sender: Emailit's send requires one, and
+    keeping it on the template is how a Loops template carries its own.
+    """
+
+    def __init__(self, api: EmailitApi) -> None:
+        self._api = api
+        self._cache: dict[str, EmailitTemplate] = {}
+
+    def declared(self, template_id: str) -> frozenset[str]:
+        return self.template(template_id).declared
+
+    def template(self, template_id: str) -> EmailitTemplate:
+        if template_id not in self._cache:
+            self._cache[template_id] = self._fetch(template_id)
+        return self._cache[template_id]
+
+    def _fetch(self, template_id: str) -> EmailitTemplate:
+        found = self._api.json(self._api.send("GET", f"/templates/{quote(template_id, safe='')}"))
+        content = " ".join(str(found.get(part) or "") for part in ("subject", "html", "text"))
+        names = frozenset(TEMPLE_NAME.findall(content)) - TEMPLE_KEYWORDS
+        sender = found.get("from")
+        return EmailitTemplate(names, str(sender) if sender else None)

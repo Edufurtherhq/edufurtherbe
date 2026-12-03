@@ -49,7 +49,7 @@ from app.domain.email_registry import (
 from app.domain.enums import EmailLine
 from app.domain.messages import build_variables
 from app.domain.notifications import Channel, Notification
-from app.infra.clients.notifications import template_for, template_variables
+from app.infra.clients.notifications import template_route, template_variables
 from app.infra.db.email_lines import (
     UNNAMED_ADMIN,
     apply_line_writes,
@@ -75,8 +75,9 @@ def _live(settings: Settings) -> frozenset[Notification]:
     (`marks_shared`). Anything else is Not set up, and its lines read only.
 
     With no provider nothing is Live, so no edit is accepted that no send would
-    use. Loops unreachable raises its `UpstreamError` (a 502), so an outage is
-    never shown as a template that is not set up.
+    use; nor is an email routed to a sender with no key. A sender unreachable
+    raises its `UpstreamError` (a 502), so an outage is never shown as a
+    template that is not set up.
     """
     templates = template_variables(settings)
     if templates is None:
@@ -86,7 +87,7 @@ def _live(settings: Settings) -> frozenset[Notification]:
         if email.key not in LINES:
             continue
         try:
-            template = template_for(settings, email.key, Channel.EMAIL)
+            template = template_route(settings, email.key, Channel.EMAIL)
         except ConfigurationError:
             continue
         if any(marks_shared(name) for name in templates.declared(template)):
@@ -95,7 +96,7 @@ def _live(settings: Settings) -> frozenset[Notification]:
 
 
 async def _live_now(settings: Settings) -> frozenset[Notification]:
-    # Loops is asked off the event loop: it lists every template over HTTP.
+    # Asked off the event loop: the senders answer over HTTP.
     return await asyncio.to_thread(_live, settings)
 
 

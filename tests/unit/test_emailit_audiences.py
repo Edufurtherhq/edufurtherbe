@@ -17,6 +17,7 @@ from pydantic import SecretStr
 
 from app.core.config import Settings
 from app.core.errors import UpstreamError
+from app.infra.clients.emailit import EmailitApi
 from app.infra.clients.emailit_audiences import (
     AudienceContact,
     AudienceOutcome,
@@ -49,9 +50,7 @@ def emailit(
         return reply(request) if callable(reply) else reply
 
     return EmailitAudiences(
-        KEY,
-        BASE,
-        httpx.Client(transport=httpx.MockTransport(handle)),
+        EmailitApi(KEY, BASE, httpx.Client(transport=httpx.MockTransport(handle))),
         sleep=(pauses if pauses is not None else []).append,
     )
 
@@ -455,7 +454,9 @@ def test_an_unreachable_provider_raises_without_the_key_or_the_request() -> None
     def refuse(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectTimeout(f"timed out {request.headers}", request=request)
 
-    client = EmailitAudiences(KEY, BASE, httpx.Client(transport=httpx.MockTransport(refuse)))
+    client = EmailitAudiences(
+        EmailitApi(KEY, BASE, httpx.Client(transport=httpx.MockTransport(refuse)))
+    )
 
     with pytest.raises(EmailitError) as raised:
         client.add_tags(EMAIL, ["x"])
