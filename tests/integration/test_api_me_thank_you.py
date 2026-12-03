@@ -20,6 +20,8 @@ import pytest_asyncio
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.factories import add_session, token_for
+from tests.integration.test_api_preview_sessions import an_admin, start
+from tests.integration.test_api_preview_swap import assert_read_only, blocked, previewing
 from tests.integration.test_api_thank_you_videos import (  # noqa: F401 - `wired` is a fixture
     Wired,
     an_invite,
@@ -68,7 +70,7 @@ async def a_mentor(engine: AsyncEngine, *, delivered: bool = True) -> tuple[UUID
 async def a_clip(
     engine: AsyncEngine,
     mentor: UUID,
-    playback: str,
+    playback: str | None,
     *,
     status: str = "approved",
     reviewed_days_ago: int = 1,
@@ -198,6 +200,7 @@ async def test_an_eligible_mentor_gets_the_team_video_and_only_their_approved_cl
         await a_clip(db_engine, mentor, f"pb-{status}", status=status)
     await a_clip(db_engine, mentor, "pb-deleted-mentee", mentee_deleted=True)
     await a_clip(db_engine, mentor, "pb-last-year", campaign="thank-you-2025")
+    await a_clip(db_engine, mentor, None)  # approved, but the host never said it is ready
 
     answer = await reveal.client.get(ROUTE, headers=headers)
 
@@ -307,3 +310,25 @@ async def test_the_body_names_nobody_beyond_the_player(
 
     for leaked in (str(invite), str(mentee), str(mentor), email, "Okafor", "old-asset"):
         assert leaked not in answer
+
+
+@pytest.mark.isolated_db
+async def test_an_admin_previewing_the_mentor_is_refused_and_the_mentor_is_not(
+    reveal: Wired, db_engine: AsyncEngine
+) -> None:
+    """Refused in a preview (decision 313), as push and calendar are: the
+    mentees consented to the mentor seeing their clips, not to an admin."""
+    switched(reveal.app, preview_as_user_enabled=True)
+    mentor, headers = await a_mentor(db_engine)
+    await a_clip(db_engine, mentor, "pb-1")
+    admin = await an_admin(db_engine)
+    preview = (await start(reveal.client, admin, mentor))["id"]
+
+    refused = await reveal.client.get(ROUTE, headers=previewing(admin, preview))
+    own = await reveal.client.get(ROUTE, headers=headers)
+
+    assert_read_only(refused)
+    assert "pb-1" not in refused.text
+    assert await blocked(db_engine, preview) == [("GET", ROUTE)]
+    assert own.status_code == 200, own.text
+    assert [clip["playback_id"] for clip in own.json()["clips"]] == ["pb-1"]

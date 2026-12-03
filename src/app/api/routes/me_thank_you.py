@@ -35,6 +35,9 @@ router = APIRouter(
         status.HTTP_401_UNAUTHORIZED: {
             "description": "The bearer token is absent, malformed, expired or wrongly signed."
         },
+        status.HTTP_403_FORBIDDEN: {
+            "description": "An admin previewing the mentor: the clips are the mentor's alone."
+        },
         status.HTTP_404_NOT_FOUND: {
             "description": "Switched off, not ready, or not a mentor who completed a session."
         },

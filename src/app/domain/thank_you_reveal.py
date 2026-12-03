@@ -15,9 +15,10 @@ __all__ = ["REVEAL_CAMPAIGN", "REVEAL_NOTICE_KEY", "REVEAL_PLAYBACK_LIFETIME"]
 #: The campaign whose clips the reveal shows.
 REVEAL_CAMPAIGN = DEFAULT_CAMPAIGN
 
-#: The seen-item key (decision 356) the player is closed under. One per
-#: campaign, so next year's thank-you opens by itself again.
-REVEAL_NOTICE_KEY = "thank-you:2026"
+#: The seen-item key (decision 356) the player is closed under, read off the
+#: campaign (`thank-you-2026` is `thank-you:2026`), so next year's thank-you
+#: opens by itself again.
+REVEAL_NOTICE_KEY = ":".join(REVEAL_CAMPAIGN.rsplit("-", 1))
 
 #: How long a reveal's playback token plays: far past a clip's length, so a
 #: replay on the same page keeps working, and well under the host's cap, so a

@@ -70,7 +70,7 @@ async def approved_clips(
     )
     return [
         RevealClip(
-            video_playback_id=str(playback_id),
+            video_playback_id=playback_id,
             mentee_first_name=first_name,
             mentee_last_initial=initial,
             duration_seconds=duration,

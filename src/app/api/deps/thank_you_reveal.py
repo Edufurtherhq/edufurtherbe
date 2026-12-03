@@ -4,7 +4,8 @@
 gives: switched off (`THANK_YOU_REVEAL_ENABLED`), not ready (no team video,
 no video host to sign it), or a caller who never delivered a session. Off
 and not ready answer before the token is read, so nothing says whether it
-exists. `CurrentUserDep` is the only identity; nothing comes from the path.
+exists. `CurrentUserDep` is the only identity; nothing comes from the path. An
+admin's preview of the mentor is refused `403` (decision 313).
 """
 
 from __future__ import annotations
@@ -15,7 +16,13 @@ from typing import Annotated
 
 from fastapi import Depends, Request
 
-from app.api.deps.core import NO_SUCH_ENDPOINT, CurrentUserDep, SessionDep, _configured
+from app.api.deps.core import (
+    NO_SUCH_ENDPOINT,
+    CurrentUserDep,
+    RefuseInPreviewDep,
+    SessionDep,
+    _configured,
+)
 from app.api.deps.thank_you_videos import video_host
 from app.api.schemas.me_thank_you import RevealClipRead, RevealVideoRead, ThankYouRevealRead
 from app.core.errors import NotFoundError
@@ -59,9 +66,15 @@ def _clip(clip: RevealClip, token: str) -> RevealClipRead:
 
 
 async def own_thank_you(
-    request: Request, user: CurrentUserDep, session: SessionDep
+    request: Request, user: CurrentUserDep, session: SessionDep, refused: RefuseInPreviewDep
 ) -> ThankYouRevealRead:
-    """The caller's reveal, or the one `404` if they never delivered a session."""
+    """The caller's reveal, or the one `404` if they never delivered a session.
+
+    **Refused in a preview** (decision 313), as push and calendar are: the
+    mentees consented to their mentor seeing the clips, not an admin, and the
+    tokens would play them.
+    """
+    del refused
     caller = user["id"]
     if not await has_delivered(session, caller):
         raise NotFoundError(NO_SUCH_ENDPOINT)
