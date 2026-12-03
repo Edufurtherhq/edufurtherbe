@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 from pydantic import SecretStr
-from sqlalchemy import text
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 from tests.emailit_fakes import FakeAudiences
 from tests.integration.thank_you_fakes import Invite, an_invite
@@ -20,7 +20,8 @@ from tests.integration.thank_you_fakes import Invite, an_invite
 from app.core.config import Settings
 from app.domain.notifications import Channel, Notification
 from app.domain.thank_you_videos import RECEIVED_TAG
-from app.infra.clients.emailit_audiences import AudienceOutcome
+from app.infra.clients.emailit_audiences import AudienceOutcome, AudiencesPort, GuardedAudiences
+from app.infra.db.models.platform import OutboxEvent
 from app.infra.db.outbox import (
     MAX_ATTEMPTS,
     THANK_YOU_INVITE,
@@ -28,6 +29,7 @@ from app.infra.db.outbox import (
     drain_emailit_tags,
     enqueue,
     enqueue_tag,
+    undelivered,
 )
 from app.infra.jobs import runner
 from app.infra.jobs.runner import RuntimeJobs
@@ -64,7 +66,7 @@ async def tag_rows(engine: AsyncEngine) -> list[dict[str, Any]]:
         return [dict(row) for row in found.mappings()]
 
 
-async def drained(engine: AsyncEngine, audiences: FakeAudiences) -> dict[str, int]:
+async def drained(engine: AsyncEngine, audiences: AudiencesPort) -> dict[str, int]:
     async with async_sessionmaker(engine)() as session:
         counts = await drain_emailit_tags(session, audiences=audiences, now=AT)
         await session.commit()
@@ -143,6 +145,34 @@ async def test_no_contact_at_emailit_is_skipped_and_never_retried(db_engine: Asy
         1,
         AudienceOutcome.NO_CONTACT,
     )
+
+
+async def test_outside_production_an_unlisted_recipient_is_skipped_and_never_retried(
+    db_engine: AsyncEngine,
+) -> None:
+    """Decision 378: the guard's skip is final like no contact, and is not a
+    delivery failure, so the admin alert never counts it."""
+    await queued(db_engine)
+    inner = FakeAudiences()
+    guarded = GuardedAudiences(inner, reaches=lambda _address: False)
+
+    first = await drained(db_engine, guarded)
+    again = await drained(db_engine, guarded)
+
+    assert first == {"sent": 0, "skipped": 1, "failed": 0}
+    assert again == {"sent": 0, "skipped": 0, "failed": 0}
+    assert inner.calls == []
+    (row,) = await tag_rows(db_engine)
+    assert (row["status"], row["attempts"], row["error_detail"]) == (
+        "skipped",
+        1,
+        AudienceOutcome.SKIPPED_OUTSIDE_PRODUCTION,
+    )
+    async with async_sessionmaker(db_engine)() as session:
+        counted = await session.scalar(
+            select(func.count()).select_from(OutboxEvent).where(undelivered())
+        )
+    assert counted == 0
 
 
 async def test_a_row_that_cannot_be_read_fails_alone_and_the_sweep_goes_on(

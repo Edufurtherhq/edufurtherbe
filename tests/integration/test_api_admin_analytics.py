@@ -313,6 +313,7 @@ YESTERDAY_NOON = dt.datetime.combine(
         ("emailit_tag", "skipped", "no_contact", True),
         ("emailit_tag", "pending", "no_contact", False),
         ("emailit_tag", "skipped", "no address", False),
+        ("emailit_tag", "skipped", "skipped_outside_production", False),
         ("email", "skipped", "no_contact", False),
     ],
 )

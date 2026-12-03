@@ -47,6 +47,7 @@ from app.domain.enums import EmailLine
 from app.domain.messages import LineNote, MessageContext, build_variables
 from app.domain.notifications import Channel, Notification
 from app.infra.clients.emailit import EmailitApi, EmailitError, emailit_api
+from app.infra.clients.shared_platforms import Reach, recipient_guard, withheld
 from app.infra.clients.templates import (
     EmailitTemplates,
     LoopsTemplates,
@@ -425,6 +426,10 @@ class EmailNotifier:
     sent through the other sender and never marked sent unsent: a row routed to
     Emailit in an environment with only Loops configured is a failed row that
     says ``EMAILIT_API_KEY is not set``.
+
+    **Outside production, a recipient ``reaches`` refuses is skipped**
+    (decision 378): both senders are shared with production, so nothing is
+    sent and the row is done, as `NullNotifier` leaves it.
     """
 
     def __init__(
@@ -433,8 +438,10 @@ class EmailNotifier:
         *,
         loops: LoopsNotifier | None = None,
         emailit: EmailitNotifier | None = None,
+        reaches: Reach | None = None,
     ) -> None:
         self._settings = settings
+        self._reaches = reaches
         self._senders: dict[str, LoopsNotifier | EmailitNotifier | None] = {
             LOOPS: loops,
             EMAILIT: emailit,
@@ -456,6 +463,8 @@ class EmailNotifier:
         if sender is None:
             key = PROVIDER_KEYS.get(provider, f"a {provider} sender")
             raise DeliveryError(f"{notification} is routed to {provider} but {key} is not set")
+        if withheld(self._reaches, to, provider, str(notification)):
+            return
         sender.send(
             notification=notification,
             channel=channel,
@@ -550,7 +559,7 @@ def live_notifier(settings: Settings) -> EmailNotifier | None:
         else LoopsNotifier(key).with_settings(settings).with_templates(LoopsTemplates(key))
     )
     emailit = None if api is None else EmailitNotifier(api).with_settings(settings)
-    return EmailNotifier(settings, loops=loops, emailit=emailit)
+    return EmailNotifier(settings, loops=loops, emailit=emailit, reaches=recipient_guard(settings))
 
 
 def notifier_for(settings: Settings) -> EmailNotifier | NullNotifier:
@@ -564,21 +573,39 @@ def email_bcc_gaps(settings: Settings) -> list[str]:
     """Each ``EMAIL_BCC`` key that is not a staff-only email, as the operator
     reads it; empty when every one is. Checked by the web app at start-up in
     every environment: a BCC on a member's email copies the team on their mail.
+
+    **Outside production, each BCC address must be listed** once Emailit has a
+    key (decision 378): a BCC rides on a listed recipient's email, so it is the
+    one address `recipient_guard` never sees.
     """
     allowed = {str(email) for email in READ_BY_ADMINS}
-    return [
+    gaps = [
         f"{env_key('email_bcc')} names {key!r}, which is not an email only staff receive "
         f"(allowed: {', '.join(sorted(allowed))})"
         for key in settings.email_bcc
         if key not in allowed
     ]
+    reaches = recipient_guard(settings)
+    if reaches is not None and emailit_api(settings) is not None:
+        gaps += [
+            f"{env_key('email_bcc')} {key!r} copies an address not in "
+            f"{env_key('nonprod_allowed_recipients')}, outside production"
+            for key, value in settings.email_bcc.items()
+            if not all(reaches(address) for address in _bcc_addresses(value))
+        ]
+    return gaps
+
+
+def _bcc_addresses(value: str) -> list[str]:
+    """An ``EMAIL_BCC`` value's addresses: comma-separated, blanks dropped."""
+    return [part.strip() for part in value.split(",") if part.strip()]
 
 
 def _bcc(settings: Settings | None, notification: Notification) -> list[str]:
     """The addresses ``EMAIL_BCC`` copies on this email, or a refusal for one
     a member receives (the start-up check should have stopped it)."""
     value = settings.email_bcc.get(str(notification), "") if settings else ""
-    addresses = [part.strip() for part in value.split(",") if part.strip()]
+    addresses = _bcc_addresses(value)
     if addresses and notification not in READ_BY_ADMINS:
         raise DeliveryError(f"EMAIL_BCC on {notification}, which a member receives")
     return addresses

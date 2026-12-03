@@ -67,7 +67,13 @@ from app.infra.db.chunks import chunked
 from app.infra.db.credit_store import expiring_on
 from app.infra.db.email_lines import LineOverrides, load_line_overrides
 from app.infra.db.holds import suggestion_reminder_state
-from app.infra.db.member_sync import OPTED_OUT, SyncOutcome, sync_member
+from app.infra.db.member_sync import (
+    OPTED_OUT,
+    OUTSIDE_PRODUCTION,
+    SYNC_COUNTS,
+    SyncOutcome,
+    sync_member,
+)
 from app.infra.db.mentor_listing import return_reminder_state
 from app.infra.db.message_email_content import message_email_values
 from app.infra.db.models.platform import OutboxEvent
@@ -577,7 +583,7 @@ async def drain_member_sync(
     At most ``limit`` members, and none started after ``deadline`` (a
     `time.monotonic` instant): what is left waits for the next sweep.
     """
-    counts = {"synced": 0, "removed": 0, "skipped": 0, "opted_out": 0, "failed": 0}
+    counts = dict.fromkeys(SYNC_COUNTS, 0)
     while limit > 0:
         rows = await _pending(
             session, MEMBER_CHANNELS, entity_id=None, kind=None, ids=None, limit=min(limit, BATCH)
@@ -598,9 +604,10 @@ async def drain_member_sync(
                 await _finish(session, row["id"], "failed", row["attempts"], str(exc)[:500])
                 counts["failed"] += 1
                 continue
-            # An opt-out is recorded, so the reconcile reads it as settled.
+            # An opt-out or a guarded skip is recorded, so the reconcile reads
+            # it as settled.
             status = "sent" if outcome in (SyncOutcome.SYNCED, SyncOutcome.REMOVED) else "skipped"
-            detail = OPTED_OUT if outcome == SyncOutcome.OPTED_OUT else None
+            detail = _SKIP_DETAILS.get(outcome)
             await _finish(session, row["id"], status, row["attempts"], detail, sent_at=now)
             counts[outcome] += 1
         # A refused row is pending again, and the next read would take it
@@ -669,6 +676,13 @@ def undelivered() -> ColumnElement[bool]:
             OutboxEvent.error_detail == AudienceOutcome.NO_CONTACT.value,
         ),
     )
+
+
+#: The `error_detail` a skipped member sync is recorded with, by outcome.
+_SKIP_DETAILS = {
+    SyncOutcome.OPTED_OUT: OPTED_OUT,
+    SyncOutcome.OUTSIDE_PRODUCTION: OUTSIDE_PRODUCTION,
+}
 
 
 async def _push(
