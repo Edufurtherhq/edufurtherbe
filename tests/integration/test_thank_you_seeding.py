@@ -250,6 +250,7 @@ async def seed(
     engine: AsyncEngine, chosen: list[PairStats], found: InviteCandidates, **kw: Any
 ) -> Any:
     audiences = kw.pop("audiences")
+    kw.setdefault("reaches", None)  # production: nothing held back
     return await create_and_push_invites(
         factory(engine), chosen, found.people, audiences=audiences, **kw
     )
@@ -265,6 +266,7 @@ async def test_an_invite_is_created_and_pushed(db_engine: AsyncEngine) -> None:
         "created": 1,
         "already_invited": 0,
         "unsubscribed": 0,
+        "outside_production": 0,
         "failed": 0,
         "no_mentor_name": 0,
         "manual_restore": [],
@@ -481,7 +483,12 @@ async def test_one_failure_does_not_stop_the_rest(db_engine: AsyncEngine) -> Non
     audiences = FakeAudiences(fail_for=[people[failing].email])
 
     report = await create_and_push_invites(
-        factory(db_engine), first + second, people, audiences=audiences, campaign=campaign()
+        factory(db_engine),
+        first + second,
+        people,
+        audiences=audiences,
+        campaign=campaign(),
+        reaches=None,
     )
 
     assert (report.created, report.failed) == (1, 1)
@@ -501,6 +508,45 @@ async def test_an_opted_out_mentee_keeps_the_invite_and_is_reported(
     assert len(await invites_of(db_engine, mentee)) == 1
     # No tags, so the automation never starts for them.
     assert audiences.tags == []
+
+
+async def test_outside_production_an_unlisted_mentee_gets_no_invite(
+    db_engine: AsyncEngine,
+) -> None:
+    """No link is minted for somebody the guard would not reach (decision 378):
+    an invite nobody could be sent, kept, would block a later real one."""
+    chosen, found, _, mentee = await a_chosen_pair(db_engine)
+    audiences = FakeAudiences()
+
+    report = await seed(
+        db_engine,
+        chosen,
+        found,
+        audiences=audiences,
+        campaign=campaign(),
+        reaches=lambda _address: False,
+    )
+
+    assert (report.created, report.outside_production) == (0, 1)
+    assert await invites_of(db_engine, mentee) == []
+    assert audiences.calls == []
+
+
+async def test_outside_production_a_listed_mentee_is_invited(db_engine: AsyncEngine) -> None:
+    chosen, found, _, mentee = await a_chosen_pair(db_engine)
+    listed = found.people[mentee].email
+
+    report = await seed(
+        db_engine,
+        chosen,
+        found,
+        audiences=FakeAudiences(),
+        campaign=campaign(),
+        reaches=lambda address: address == listed,
+    )
+
+    assert (report.created, report.outside_production) == (1, 0)
+    assert len(await invites_of(db_engine, mentee)) == 1
 
 
 async def test_without_emailit_configured_nothing_is_kept(db_engine: AsyncEngine) -> None:
@@ -626,6 +672,36 @@ async def test_apply_is_refused_without_what_it_needs(
 
     assert await script._main(args(**given)) == EXIT_REFUSED
     assert "--apply needs" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("environment", ["staging", "production"])
+async def test_the_script_seeds_behind_this_environment_s_guard(
+    monkeypatch: pytest.MonkeyPatch, environment: str
+) -> None:
+    """Outside production the run is given `recipient_guard` (decision 378)."""
+    configured = settings_with().model_copy(update={"environment": environment})
+    monkeypatch.setattr(script, "get_settings", lambda: configured)
+
+    class Engine:
+        async def dispose(self) -> None:
+            return None
+
+    monkeypatch.setattr(script, "create_database_engine", lambda _s: Engine())
+    given: dict[str, Any] = {}
+
+    async def recorded(**kw: Any) -> int:
+        given.update(kw)
+        return 0
+
+    monkeypatch.setattr(script, "run", recorded)
+
+    await script._main(args())
+
+    reaches = given["reaches"]
+    if environment == "production":
+        assert reaches is None
+    else:
+        assert reaches is not None and not reaches("real.person@example.org")
 
 
 async def test_apply_prints_no_address_and_no_token(

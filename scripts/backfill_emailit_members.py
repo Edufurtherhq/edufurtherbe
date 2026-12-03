@@ -27,7 +27,12 @@ from app.core.config import get_settings, member_sync_gaps
 from app.domain.member_sync import census
 from app.infra.clients.emailit_audiences import audiences_for
 from app.infra.db.engine import create_database_engine, create_session_factory
-from app.infra.db.member_sync import member_audiences, member_facts, reconcile_members
+from app.infra.db.member_sync import (
+    SYNC_COUNTS,
+    member_audiences,
+    member_facts,
+    reconcile_members,
+)
 from app.infra.db.outbox import drain_member_sync
 from app.infra.etl.cli import EXIT_OK, EXIT_REFUSED, EXIT_UNRESOLVED, configure_streams
 
@@ -76,7 +81,7 @@ async def run(args: argparse.Namespace) -> int:
             # Stop at the first failure: a retry now would hit the same refusal.
             if sent["failed"] or not any(sent.values()):
                 break
-        for name in ("synced", "removed", "skipped", "opted_out", "failed"):
+        for name in SYNC_COUNTS:
             print(f"{name:<16} {totals[name]}")
         return EXIT_UNRESOLVED if totals["failed"] else EXIT_OK
     finally:

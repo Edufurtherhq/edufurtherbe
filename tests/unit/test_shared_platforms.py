@@ -85,6 +85,48 @@ def test_outside_production_only_a_listed_address_passes(environment: str) -> No
     assert not reaches("other@edufurther.example")
 
 
+def plus_guard(entry: str) -> Any:
+    reaches = recipient_guard(settings("staging", nonprod_allowed_recipients=[entry]))
+    assert reaches is not None
+    return reaches
+
+
+@pytest.mark.parametrize(
+    "candidate",
+    [
+        "theproductlog@gmail.com",
+        "theproductlog+mentor1@gmail.com",
+        "THEPRODUCTLOG+X@GMAIL.COM",
+        " theproductlog+a+b@gmail.com ",  # cut at the first "+"
+    ],
+)
+def test_a_listed_address_also_passes_its_plus_variants(candidate: str) -> None:
+    """Owner, 2026-12-03: one listed inbox, any number of staging accounts."""
+    assert plus_guard("theproductlog@gmail.com")(candidate)
+
+
+@pytest.mark.parametrize(
+    "candidate",
+    [
+        "theproductlogx@gmail.com",
+        "theproductlog+a@other.com",
+        "other+theproductlog@gmail.com",
+        "the.productlog@gmail.com",  # no Gmail dot-folding
+        "theproductlog+a@gmail.com.evil.example",
+    ],
+)
+def test_a_plus_variant_must_match_the_entry_exactly_otherwise(candidate: str) -> None:
+    assert not plus_guard("theproductlog@gmail.com")(candidate)
+
+
+@pytest.mark.parametrize("candidate", ["a@x.com", "a+c@x.com"])
+def test_an_entry_with_a_plus_matches_only_itself(candidate: str) -> None:
+    reaches = plus_guard("a+b@x.com")
+
+    assert reaches("a+b@x.com")
+    assert not reaches(candidate)
+
+
 def test_a_listed_entry_is_compared_in_its_stored_form() -> None:
     reaches = recipient_guard(
         settings("staging", nonprod_allowed_recipients=[" Owner.Test@X.example "])

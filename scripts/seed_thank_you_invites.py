@@ -35,6 +35,7 @@ from app.domain.thank_you_videos import (
     window_start,
 )
 from app.infra.clients.emailit_audiences import AudiencesPort, NullAudiences, audiences_for
+from app.infra.clients.shared_platforms import Reach, recipient_guard
 from app.infra.db.engine import create_database_engine, create_session_factory
 from app.infra.db.thank_you_invites import (
     SeedCampaign,
@@ -62,6 +63,7 @@ async def run(
     window_months: int,
     top: int,
     now: dt.datetime,
+    reaches: Reach | None = None,
 ) -> int:
     factory = create_session_factory(engine)
     async with factory() as session:
@@ -80,11 +82,12 @@ async def run(
         print("dry run: nothing written or sent")
         return EXIT_OK
     report = await create_and_push_invites(
-        factory, new, found.people, campaign=campaign, audiences=audiences
+        factory, new, found.people, campaign=campaign, audiences=audiences, reaches=reaches
     )
     print(f"created              {report.created}")
     print(f"already invited      {report.already_invited}")
     print(f"opted out (kept)     {report.unsubscribed}")
+    print(f"not listed here      {report.outside_production}")
     print(f"failed (re-run)      {report.failed}")
     print(f"mentor has no name   {report.no_mentor_name}")
     print(f"opt-out to restore   {len(report.manual_restore)}")
@@ -137,6 +140,7 @@ async def _main(args: argparse.Namespace) -> int:
             window_months=args.window_months,
             top=args.top,
             now=dt.datetime.now(dt.UTC),
+            reaches=recipient_guard(settings),
         )
     finally:
         await engine.dispose()

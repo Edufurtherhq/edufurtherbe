@@ -23,7 +23,12 @@ from app.core.config import Settings
 from app.domain.enums import AdminRole, PrimaryRole
 from app.domain.member_sync import MemberAudiences, ObservedSubscriber
 from app.infra.clients.emailit_audiences import AudienceOutcome, OptOutRestoreFailedError
-from app.infra.db.member_sync import OPTED_OUT, enqueue_member_sync, reconcile_members
+from app.infra.db.member_sync import (
+    OPTED_OUT,
+    OUTSIDE_PRODUCTION,
+    enqueue_member_sync,
+    reconcile_members,
+)
 from app.infra.db.outbox import (
     MAX_ATTEMPTS,
     MEMBER_CHANNELS,
@@ -562,6 +567,53 @@ async def test_a_later_sync_that_went_through_unsettles_the_opt_out(
     assert sorted(r["status"] for r in await rows_of(db_engine, user_id)) == [
         "pending",
         "sent",
+        "skipped",
+    ]
+
+
+async def test_outside_production_an_unlisted_member_is_recorded_and_settles(
+    db_engine: AsyncEngine,
+) -> None:
+    """The guard sent Emailit nothing (decision 378): a skip, not a sync, and
+    not re-queued every night."""
+    settled, _ = await member(db_engine)
+    fresh, _ = await member(db_engine)
+    await queue(db_engine, settled)
+    counts = await drain(
+        db_engine, FakeAudiences(outcome=AudienceOutcome.SKIPPED_OUTSIDE_PRODUCTION)
+    )
+
+    async with factory(db_engine)() as session:
+        await reconcile_members(session, audiences=FakeAudiences(), targets=TARGETS, settings=ON)
+        await session.commit()
+
+    assert counts["outside_production"] >= 1 and counts["synced"] == 0
+    assert await rows_of(db_engine, settled) == [
+        {
+            "event_type": "emailit_member_sync",
+            "status": "skipped",
+            "attempts": 1,
+            "error_detail": OUTSIDE_PRODUCTION,
+        }
+    ]
+    assert [r["status"] for r in await rows_of(db_engine, fresh)] == ["pending"]
+
+
+async def test_a_member_listed_since_is_no_longer_settled(db_engine: AsyncEngine) -> None:
+    """Listing an address later lets the reconcile pick the member up."""
+    user_id, email = await member(db_engine, email=f"sync-{uuid4()}@school.example")
+    await queue(db_engine, user_id)
+    await drain(db_engine, FakeAudiences(outcome=AudienceOutcome.SKIPPED_OUTSIDE_PRODUCTION))
+    listed = ON.model_copy(update={"nonprod_allowed_recipients": [email]})
+
+    async with factory(db_engine)() as session:
+        await reconcile_members(
+            session, audiences=FakeAudiences(), targets=TARGETS, settings=listed
+        )
+        await session.commit()
+
+    assert sorted(r["status"] for r in await rows_of(db_engine, user_id)) == [
+        "pending",
         "skipped",
     ]
 

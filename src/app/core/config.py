@@ -683,7 +683,9 @@ class Settings(BaseSettings):
     #: **Outside production, the only addresses a shared platform is sent**
     #: (decision 378): Emailit and Loops are one workspace and one team for
     #: staging and production, so anyone else is skipped, never sent. Exact
-    #: addresses, comma-separated or JSON; ignored in production.
+    #: addresses, comma-separated or JSON; ``a@x.com`` also lets every
+    #: ``a+tag@x.com`` through (an entry with a ``+`` only itself); no
+    #: wildcard. Ignored in production.
     nonprod_allowed_recipients: Annotated[list[EmailStr], NoDecode] = Field(
         default_factory=list, validation_alias=env_key("nonprod_allowed_recipients")
     )

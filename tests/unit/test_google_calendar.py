@@ -716,66 +716,39 @@ def guarded(
 
 
 @pytest.mark.parametrize(
-    ("environment", "listed", "updates"),
+    ("environment", "listed", "invited"),
     [
-        ("staging", (GUEST,), "none"),  # the mentor is a real person's address
-        ("staging", (GUEST, HOST), "all"),
-        ("production", (), "all"),
+        ("staging", (GUEST,), [GUEST]),  # the mentor is a real person's address
+        ("staging", (GUEST, HOST), [GUEST, HOST]),
+        ("staging", (), []),
+        ("production", (), [GUEST, HOST]),
     ],
 )
-def test_outside_production_an_unlisted_guest_is_invited_without_an_email(
-    monkeypatch: pytest.MonkeyPatch, environment: str, listed: tuple[str, ...], updates: str
+def test_outside_production_only_a_listed_guest_is_on_the_event(
+    monkeypatch: pytest.MonkeyPatch,
+    environment: str,
+    listed: tuple[str, ...],
+    invited: list[str],
 ) -> None:
+    """`sendUpdates=none` would not be enough: Google still puts the event, and
+    its reminders, on a guest's calendar. So an unlisted guest is left off."""
     api, seen = guarded(monkeypatch, environment, created(), listed)
 
     insert(api, guests=(GUEST, HOST))
 
     (request,) = seen
-    assert request.url.params["sendUpdates"] == updates
-    # Still both guests: Meet admits only invited addresses.
-    assert json.loads(request.content)["attendees"] == [{"email": GUEST}, {"email": HOST}]
+    assert json.loads(request.content)["attendees"] == [{"email": g} for g in invited]
+    assert request.url.params["sendUpdates"] == "all"
 
 
-def event_with(*guests: str) -> Callable[[httpx.Request], httpx.Response]:
-    """Answers the read with the event's guests, and the delete with `204`."""
-
-    def handle(request: httpx.Request) -> httpx.Response:
-        if request.method == "GET":
-            return httpx.Response(200, json={"attendees": [{"email": g} for g in guests]})
-        return httpx.Response(204)
-
-    return handle
-
-
-@pytest.mark.parametrize(
-    ("environment", "listed", "updates", "reads"),
-    [
-        ("staging", (GUEST,), "none", 1),
-        ("staging", (GUEST, HOST), "all", 1),
-        ("production", (), "all", 0),  # unchanged: no read, as before
-    ],
-)
-def test_outside_production_a_cancellation_emails_only_when_every_guest_is_listed(
-    monkeypatch: pytest.MonkeyPatch,
-    environment: str,
-    listed: tuple[str, ...],
-    updates: str,
-    reads: int,
+@pytest.mark.parametrize("environment", ["staging", "production"])
+def test_a_cancellation_reads_nothing_first_in_any_environment(
+    monkeypatch: pytest.MonkeyPatch, environment: str
 ) -> None:
-    api, seen = guarded(monkeypatch, environment, event_with(GUEST, HOST), listed)
+    """Only listed guests are ever on the event, so telling them is safe."""
+    api, seen = guarded(monkeypatch, environment, lambda _: httpx.Response(204))
 
     api.cancel_event("evt_1")
 
-    assert [r.method for r in seen] == ["GET"] * reads + ["DELETE"]
-    assert seen[-1].url.params["sendUpdates"] == updates
-
-
-@pytest.mark.parametrize("status", [404, 410])
-def test_outside_production_an_event_already_gone_is_still_success(
-    monkeypatch: pytest.MonkeyPatch, status: int
-) -> None:
-    api, seen = guarded(monkeypatch, "staging", lambda _: httpx.Response(status))
-
-    api.cancel_event("evt_1")
-
-    assert [r.method for r in seen] == ["GET"]
+    assert [r.method for r in seen] == ["DELETE"]
+    assert seen[0].url.params["sendUpdates"] == "all"

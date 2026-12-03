@@ -19,7 +19,8 @@ shared sending domain and leave junk contacts in production's workspace. A
 team member's own address goes in the list.
 
 Google Calendar is not shared, but Google emails every guest, so its factory
-applies the guard too (`GoogleCalendar._send_updates`). A new integration
+applies the guard too: only listed guests are put on an event
+(`GoogleCalendar._guests`). A new integration
 declares whether it is shared across environments and whether it reaches a
 person; if either and a call names a person, its factory applies this guard.
 """
@@ -42,13 +43,18 @@ Reach = Callable[[str], bool]
 
 def recipient_guard(settings: Settings) -> Reach | None:
     """``None`` in production; elsewhere, the one test of an address: listed in
-    ``NONPROD_ALLOWED_RECIPIENTS``, compared in its stored form."""
+    ``NONPROD_ALLOWED_RECIPIENTS``, compared in its stored form, **or a plus
+    variant of a listed one** (owner, 2026-12-03): ``local+tag@domain`` passes
+    when ``local@domain`` is listed, cut at the first ``+``. An entry with a
+    ``+`` matches only itself; no wildcard and no Gmail dot-folding."""
     if settings.environment == "production":
         return None
     listed = frozenset(normalise_email(str(a)) for a in settings.nonprod_allowed_recipients)
 
     def reaches(address: str) -> bool:
-        return normalise_email(address) in listed
+        stored = normalise_email(address)
+        local, at, domain = stored.rpartition("@")
+        return stored in listed or (at == "@" and f"{local.split('+', 1)[0]}@{domain}" in listed)
 
     return reaches
 

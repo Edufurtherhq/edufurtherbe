@@ -78,6 +78,7 @@ from app.infra.clients.emailit_audiences import (
     TriggerUnknownError,
 )
 from app.infra.clients.notifications import escaped_variables
+from app.infra.clients.shared_platforms import Reach, withheld
 from app.infra.db.analytics_scope import sendable
 from app.infra.db.models.reviews import Review
 from app.infra.db.models.sessions import Session
@@ -138,6 +139,8 @@ class SeedReport:
     already_invited: int = 0
     #: Created, and Emailit skipped the audience add because they opted out.
     unsubscribed: int = 0
+    #: Outside production, not listed (decision 378): no invite, nothing sent.
+    outside_production: int = 0
     #: Our insert or an Emailit step refused; nothing kept, a re-run tries again.
     failed: int = 0
     #: The mentor has no first name for the email to say; not invited.
@@ -276,9 +279,14 @@ async def create_and_push_invites(
     *,
     campaign: SeedCampaign,
     audiences: AudiencesPort,
+    reaches: Reach | None,
 ) -> SeedReport:
     """Write and push each chosen invite in the module docstring's order.
-    Never logs the token or an address."""
+    Never logs the token or an address.
+
+    ``reaches`` is `recipient_guard`'s answer: outside production a mentee it
+    refuses gets **no invite at all**, since a link nobody can be sent would
+    still make every later run skip them as invited."""
     report = SeedReport()
     trigger = send_tag(campaign.name)
     for pair in chosen:
@@ -286,6 +294,9 @@ async def create_and_push_invites(
         mentor_name = (mentor.first_name or "").strip()
         if not mentor_name:
             report.no_mentor_name += 1
+            continue
+        if withheld(reaches, mentee.email, "emailit", "thank_you_invite"):
+            report.outside_production += 1
             continue
         token, digest = new_invite_token()
         # Emailit's templates render these raw (Temple escapes nothing), so a
