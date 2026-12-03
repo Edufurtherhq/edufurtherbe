@@ -23,6 +23,7 @@ from typing import Any
 #: seam is guarded by adding its name here.
 ADAPTER_SEAMS = frozenset(
     {
+        "audiences",
         "auth_admin",
         "calendar",
         "calendar_account_email",
@@ -33,6 +34,7 @@ ADAPTER_SEAMS = frozenset(
         "notifier",
         "scheduler",
         "storage",
+        "video_host",
         "web_push",
         "writing_assistant",
     }

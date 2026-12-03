@@ -1,0 +1,383 @@
+"""Thank-you video invites as their link and the video host see them (decision 372).
+
+**One statement of which invite a link opens**, `_open_invite`: the token's
+digest, not expired on the database's clock, not closed (`CLOSED_STATUSES`),
+and both people still live. The page's read and the upload's write both
+compose it, so a link that reads as gone can never be written through.
+
+**The upload's write is conditional**, not a lock held across the host's
+call: the URL is made first, then one `UPDATE` stores it only while the invite
+is still open and still `invited`. Two requests at once both store an upload
+id, the later one winning, which is the overwrite an unfinished upload allows;
+neither can write past a clip the webhook already recorded.
+
+**The webhook locks the invite an asset's label names** (`FOR UPDATE`, by
+primary key), so two deliveries about it decide one after the other and the
+second finds the clip recorded (`ClipAction.ALREADY_RECORDED`).
+
+**Marketing's review writes are conditional too** (decision 372): a verdict
+is stored only while the clip is reviewable, in the `UPDATE` itself, so a
+review that loses a race to a withdrawal writes nothing. A withdrawal and the
+account purge lock the invite rows (`FOR UPDATE`) before the host deletes the
+clip, and hold them through their write, so a webhook recording a clip waits
+and then finds the invite withdrawn or gone, and deletes that clip itself.
+
+No admin read selects the token's digest or the upload and asset ids.
+
+Nothing here commits; the caller does.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy import and_, case, func, or_, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
+
+from app.domain.enums import ThankYouInviteStatus, VideoProvider
+from app.domain.thank_you_videos import CLOSED_STATUSES, REVIEWABLE_STATUSES
+from app.infra.db.models.thank_you_videos import ThankYouVideoInvite
+from app.infra.db.models.user import User
+from app.infra.db.predicates import live
+
+__all__ = [
+    "ClipState",
+    "OpenInvite",
+    "admin_invite",
+    "find_open_invite",
+    "forget_asset",
+    "list_invites",
+    "lock_clip_assets",
+    "lock_clip_state",
+    "lock_for_withdrawal",
+    "note_asset",
+    "playable",
+    "record_clip",
+    "review",
+    "start_upload",
+    "withdraw",
+]
+
+_MENTEE = aliased(User, name="mentee")
+_MENTOR = aliased(User, name="mentor")
+
+
+@dataclass(frozen=True, slots=True)
+class OpenInvite:
+    """An invite its link still opens, as the page shows it."""
+
+    id: UUID
+    status: ThankYouInviteStatus
+    mentee_first_name: str | None
+    mentor_first_name: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class ClipState:
+    """What an asset's invite holds, and the address to tag (``None``: no
+    live mentee)."""
+
+    invite_id: UUID
+    status: ThankYouInviteStatus
+    video_upload_id: str | None
+    video_asset_id: str | None
+    mentee_email: str | None
+
+
+def _open_invite(digest: bytes) -> list[Any]:
+    """The one rule for which invite a link's digest opens."""
+    invite = ThankYouVideoInvite
+    return [
+        invite.token_hash == digest,
+        invite.expires_at > func.now(),
+        invite.status.not_in([str(s) for s in CLOSED_STATUSES]),
+        _MENTEE.id == invite.mentee_id,
+        _MENTOR.id == invite.mentor_id,
+        live(_MENTEE),
+        live(_MENTOR),
+    ]
+
+
+async def find_open_invite(session: AsyncSession, digest: bytes) -> OpenInvite | None:
+    """The invite ``digest`` opens, or ``None`` for any link that opens nothing."""
+    invite = ThankYouVideoInvite
+    row = (
+        await session.execute(
+            select(invite.id, invite.status, _MENTEE.first_name, _MENTOR.first_name).where(
+                *_open_invite(digest)
+            )
+        )
+    ).one_or_none()
+    if row is None:
+        return None
+    return OpenInvite(id=row[0], status=row[1], mentee_first_name=row[2], mentor_first_name=row[3])
+
+
+async def start_upload(
+    session: AsyncSession,
+    digest: bytes,
+    *,
+    consent_version: str,
+    video_provider: VideoProvider,
+    video_upload_id: str,
+) -> bool:
+    """Store a new upload on the invite ``digest`` opens, while it is still
+    ``invited``; whether it was stored.
+
+    The first consent stands: its time and its wording's version are kept
+    together, so they always describe one agreement. An earlier upload id is
+    replaced, since that upload never finished (the status says so), and so is
+    any asset it noted: that asset's clip will be deleted when it arrives.
+    """
+    invite = ThankYouVideoInvite
+    first = invite.consent_at.is_(None)
+    stored = await session.execute(
+        update(invite)
+        .where(*_open_invite(digest), invite.status == ThankYouInviteStatus.INVITED)
+        .values(
+            consent_at=func.coalesce(invite.consent_at, func.now()),
+            consent_version=case((first, consent_version), else_=invite.consent_version),
+            video_provider=video_provider,
+            video_upload_id=video_upload_id,
+            video_asset_id=None,
+        )
+        .returning(invite.id)
+    )
+    return stored.scalar_one_or_none() is not None
+
+
+async def lock_clip_state(session: AsyncSession, invite_id: UUID) -> ClipState | None:
+    """The invite an asset's label names, locked until the caller commits, so
+    two deliveries about it decide one after the other; ``None`` if it is gone."""
+    invite = ThankYouVideoInvite
+    row = (
+        await session.execute(
+            select(
+                invite.status,
+                invite.video_upload_id,
+                invite.video_asset_id,
+                _MENTEE.email,
+                live(_MENTEE),
+            )
+            .join(_MENTEE, _MENTEE.id == invite.mentee_id)
+            .where(invite.id == invite_id)
+            .with_for_update(of=invite)
+        )
+    ).one_or_none()
+    if row is None:
+        return None
+    status, upload_id, asset_id, email, mentee_live = row
+    return ClipState(
+        invite_id=invite_id,
+        status=status,
+        video_upload_id=upload_id,
+        video_asset_id=asset_id,
+        mentee_email=email if mentee_live else None,
+    )
+
+
+async def note_asset(session: AsyncSession, invite_id: UUID, video_asset_id: str) -> None:
+    """The asset the current upload became, before it is ready, so a clip
+    that never gets ready can still be found and deleted."""
+    invite = ThankYouVideoInvite
+    await session.execute(
+        update(invite).where(invite.id == invite_id).values(video_asset_id=video_asset_id)
+    )
+
+
+async def forget_asset(session: AsyncSession, invite_id: UUID, video_asset_id: str) -> None:
+    """Drop a refused clip's asset id, leaving the invite ``invited``."""
+    invite = ThankYouVideoInvite
+    await session.execute(
+        update(invite)
+        .where(invite.id == invite_id, invite.video_asset_id == video_asset_id)
+        .values(video_asset_id=None)
+    )
+
+
+async def record_clip(
+    session: AsyncSession,
+    invite_id: UUID,
+    *,
+    video_asset_id: str,
+    video_playback_id: str,
+    duration_seconds: int | None,
+) -> None:
+    """The invite's clip is in: its ids stored, the invite ``uploaded``."""
+    invite = ThankYouVideoInvite
+    await session.execute(
+        update(invite)
+        .where(invite.id == invite_id)
+        .values(
+            status=ThankYouInviteStatus.UPLOADED,
+            video_asset_id=video_asset_id,
+            video_playback_id=video_playback_id,
+            duration_seconds=duration_seconds,
+        )
+    )
+
+
+#: The statuses a reviewer may act on, as the column stores them.
+_REVIEWABLE = sorted(str(status) for status in REVIEWABLE_STATUSES)
+
+
+def _watchable() -> Any:
+    """A clip a reviewer may watch: received, reviewable, and playable."""
+    invite = ThankYouVideoInvite
+    return invite.video_playback_id.is_not(None) & invite.status.in_(_REVIEWABLE)
+
+
+def _admin_columns() -> list[Any]:
+    """What a reviewer sees of an invite: never the digest or the host's ids."""
+    invite = ThankYouVideoInvite
+    return [
+        invite.id,
+        invite.campaign,
+        invite.status,
+        _MENTEE.first_name.label("mentee_first_name"),
+        _MENTEE.last_name.label("mentee_last_name"),
+        invite.mentor_id,
+        _MENTOR.first_name.label("mentor_first_name"),
+        _MENTOR.last_name.label("mentor_last_name"),
+        invite.consent_at,
+        invite.consent_version,
+        invite.duration_seconds,
+        _watchable().label("has_clip"),
+        invite.created_at,
+        invite.updated_at,
+        invite.reviewed_by,
+        invite.reviewed_at,
+        invite.review_reason,
+    ]
+
+
+def _both_live() -> Any:
+    """Both people on the invite still live. A reviewer never lists, watches
+    or judges a soft-deleted account's clip; only withdrawal reaches it, so it
+    can be removed before the purge."""
+    invite = ThankYouVideoInvite
+    mentee, mentor = aliased(User), aliased(User)
+    return and_(
+        select(mentee.id).where(mentee.id == invite.mentee_id, live(mentee)).exists(),
+        select(mentor.id).where(mentor.id == invite.mentor_id, live(mentor)).exists(),
+    )
+
+
+def _admin_select(*, deleted_too: bool = False) -> Any:
+    invite = ThankYouVideoInvite
+    query = (
+        select(*_admin_columns())
+        .join(_MENTEE, _MENTEE.id == invite.mentee_id)
+        .join(_MENTOR, _MENTOR.id == invite.mentor_id)
+    )
+    return query if deleted_too else query.where(_both_live())
+
+
+async def list_invites(
+    session: AsyncSession,
+    *,
+    campaign: str,
+    status: ThankYouInviteStatus | None,
+    after: UUID | None,
+    limit: int,
+) -> tuple[list[dict[str, Any]], bool]:
+    """A campaign's invites in the order they were made (ids are v7), and
+    whether more follow."""
+    invite = ThankYouVideoInvite
+    query = _admin_select().where(invite.campaign == campaign)
+    if status is not None:
+        query = query.where(invite.status == status)
+    if after is not None:
+        query = query.where(invite.id > after)
+    rows = (await session.execute(query.order_by(invite.id).limit(limit + 1))).mappings().all()
+    return [dict(found) for found in rows[:limit]], len(rows) > limit
+
+
+async def admin_invite(
+    session: AsyncSession, invite_id: UUID, *, deleted_too: bool = False
+) -> dict[str, Any] | None:
+    """One invite as a reviewer sees it, or ``None``; ``deleted_too`` only for
+    the withdrawal's answer (``_both_live``)."""
+    query = _admin_select(deleted_too=deleted_too).where(ThankYouVideoInvite.id == invite_id)
+    found = (await session.execute(query)).mappings().one_or_none()
+    return None if found is None else dict(found)
+
+
+async def review(
+    session: AsyncSession,
+    invite_id: UUID,
+    *,
+    verdict: ThankYouInviteStatus,
+    reviewer: UUID,
+    reason: str | None,
+) -> UUID | None:
+    """Store ``verdict`` while the clip is reviewable; the id, or ``None`` if
+    nothing was written. The reviewer, the time and the reason are replaced
+    together, so an earlier reason never explains a later verdict."""
+    invite = ThankYouVideoInvite
+    written = await session.execute(
+        update(invite)
+        .where(invite.id == invite_id, invite.status.in_(_REVIEWABLE), _both_live())
+        .values(status=verdict, reviewed_by=reviewer, reviewed_at=func.now(), review_reason=reason)
+        .returning(invite.id)
+    )
+    return written.scalar_one_or_none()
+
+
+async def playable(session: AsyncSession, invite_id: UUID) -> str | None:
+    """The playback id of an invite's clip a reviewer may watch, or ``None``."""
+    invite = ThankYouVideoInvite
+    found = await session.execute(
+        select(invite.video_playback_id).where(invite.id == invite_id, _watchable(), _both_live())
+    )
+    return found.scalar_one_or_none()
+
+
+async def lock_for_withdrawal(
+    session: AsyncSession, invite_id: UUID
+) -> tuple[ThankYouInviteStatus, str | None] | None:
+    """The invite's status and the asset to delete, locked until the caller
+    commits; ``None`` if there is no such invite."""
+    invite = ThankYouVideoInvite
+    found = (
+        await session.execute(
+            select(invite.status, invite.video_asset_id)
+            .where(invite.id == invite_id)
+            .with_for_update()
+        )
+    ).one_or_none()
+    return None if found is None else (found[0], found[1])
+
+
+async def withdraw(session: AsyncSession, invite_id: UUID) -> None:
+    """Close the invite and forget its clip, which the caller has deleted at
+    the host. The consent and any review stay, as the record of what happened."""
+    invite = ThankYouVideoInvite
+    await session.execute(
+        update(invite)
+        .where(invite.id == invite_id, invite.status != ThankYouInviteStatus.WITHDRAWN)
+        .values(
+            status=ThankYouInviteStatus.WITHDRAWN,
+            video_upload_id=None,
+            video_asset_id=None,
+            video_playback_id=None,
+        )
+    )
+
+
+async def lock_clip_assets(session: AsyncSession, user_id: UUID) -> list[str]:
+    """Every clip at the host on an invite naming ``user_id``, as mentee or
+    mentor, with **every** such invite locked until the caller commits (the
+    purge): one with an upload in flight too, so its clip's webhook waits,
+    finds the invite gone and deletes the clip itself."""
+    invite = ThankYouVideoInvite
+    found = await session.scalars(
+        select(invite.video_asset_id)
+        .where(or_(invite.mentee_id == user_id, invite.mentor_id == user_id))
+        .order_by(invite.id)
+        .with_for_update()
+    )
+    return [asset for asset in found.all() if asset is not None]

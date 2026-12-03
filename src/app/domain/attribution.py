@@ -18,17 +18,12 @@ from enum import StrEnum
 from app.domain.enums import AuthMethod, ConsentMethod, EntryPoint, SignupChannel, SignupSource
 
 __all__ = [
-    "CONSENT_VERSION_MAX_LENGTH",
     "auth_method_from",
     "entry_point_or_none",
     "method_fits",
     "signup_channel",
     "signup_source",
 ]
-
-
-#: The longest consent-text version an analytics answer may name.
-CONSENT_VERSION_MAX_LENGTH = 64
 
 
 #: What a visitor may claim as their source: every source but `migrated`.

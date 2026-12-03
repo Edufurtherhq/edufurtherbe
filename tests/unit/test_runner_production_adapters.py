@@ -9,7 +9,7 @@ from pydantic import SecretStr
 from app.core.config import Settings
 from app.core.errors import ConfigurationError
 from app.infra.clients.meetings import DailyRooms, GoogleCalendar, NullCalendar, NullRooms
-from app.infra.clients.notifications import LoopsNotifier, NullNotifier
+from app.infra.clients.notifications import EmailNotifier, NullNotifier
 from app.infra.jobs.runner import RuntimeJobs
 
 LIVE = {
@@ -41,7 +41,7 @@ def test_production_refuses_a_null_adapter_and_names_the_setting(adapter: str, n
 def test_production_with_the_providers_set_gets_the_real_adapters() -> None:
     runner = jobs(environment="production", **LIVE)
 
-    assert isinstance(runner._notifier(), LoopsNotifier)
+    assert isinstance(runner._notifier(), EmailNotifier)
     assert isinstance(runner._calendar(), GoogleCalendar)
     assert isinstance(runner._rooms(), DailyRooms)
 

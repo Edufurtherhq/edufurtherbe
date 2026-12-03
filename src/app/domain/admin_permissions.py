@@ -13,7 +13,7 @@ from collections.abc import Iterable
 
 from app.domain.enums import AdminRole
 
-__all__ = ["EVERY_GRANT", "PREVIEW", "REVEAL", "holds_any"]
+__all__ = ["EVERY_GRANT", "PREVIEW", "REVEAL", "THANK_YOU_REVIEW", "holds_any"]
 
 #: Every live grant: support work whoever is on shift may do (credits, the
 #: queues, the Mentors page).
@@ -24,6 +24,11 @@ PREVIEW: frozenset[AdminRole] = EVERY_GRANT
 
 #: Revealing a previewed user's messages (decision 309).
 REVEAL: frozenset[AdminRole] = EVERY_GRANT
+
+#: Reviewing mentees' thank-you clips: listing, watching, approving, rejecting
+#: and withdrawing them (decision 372). Every grant, so marketing staff may,
+#: whichever grant they were given.
+THANK_YOU_REVIEW: frozenset[AdminRole] = EVERY_GRANT
 
 
 def holds_any(held: Iterable[str], permitted: Iterable[AdminRole]) -> bool:

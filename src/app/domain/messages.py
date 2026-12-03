@@ -71,6 +71,7 @@ __all__ = [
     "LineNote",
     "MessageContext",
     "UnresolvedVariableError",
+    "app_url",
     "build_variables",
     "clock",
     "resolve",
@@ -236,11 +237,12 @@ def _app_link(context: MessageContext, path: str, name: str) -> str:
     Every link goes through here: with no application origin configured a
     link would go out as a bare path that no mail client can open.
     """
-    return _email_link(context, _absolute(_needs(context.app_base_url, name), path))
+    return _email_link(context, app_url(_needs(context.app_base_url, name), path))
 
 
-def _absolute(app_base_url: str, path: str) -> str:
-    """The origin and a path joined: the one place a link into the app is built."""
+def app_url(app_base_url: str, path: str) -> str:
+    """The origin and a path joined: the one place a link into the app is built,
+    for messages and for the thank-you upload link alike."""
     return f"{app_base_url.rstrip('/')}{path}"
 
 
@@ -279,7 +281,7 @@ def session_page_url(app_base_url: str, session_id: str) -> str | None:
     """
     if not app_base_url:
         return None
-    return _absolute(app_base_url, SESSION_PATH.format(session_id=quote(session_id, safe="")))
+    return app_url(app_base_url, SESSION_PATH.format(session_id=quote(session_id, safe="")))
 
 
 def _session_url(context: MessageContext) -> str:

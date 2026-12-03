@@ -7,7 +7,8 @@ worth across a boundary; it holds at most `limit` timestamps.
 
 from __future__ import annotations
 
-from collections import deque
+from collections import OrderedDict, deque
+from collections.abc import Hashable
 from dataclasses import dataclass, field
 
 
@@ -24,8 +25,7 @@ class SlidingWindow:
     def allow(self, now: float) -> bool:
         """Record an event at `now` if one is allowed, and say whether it was.
         A refusal is not recorded, so it costs nothing against the window."""
-        while self._events and self._events[0] <= now - self.window_seconds:
-            self._events.popleft()
+        self._prune(now)
         if len(self._events) >= self.limit:
             self.refusals += 1
             return False
@@ -38,3 +38,42 @@ class SlidingWindow:
         a caller logs, so a flood never becomes a log flood."""
         allowed = self.allow(now)
         return allowed, not allowed and self.refusals == 1
+
+    def _prune(self, now: float) -> None:
+        while self._events and self._events[0] <= now - self.window_seconds:
+            self._events.popleft()
+
+    def wait(self, now: float) -> float:
+        """Seconds until one more event would be allowed: 0 while one is."""
+        self._prune(now)
+        if len(self._events) < self.limit:
+            return 0.0
+        # It holds at most `limit` events, so the oldest is the one to wait for.
+        return self._events[0] + self.window_seconds - now
+
+
+@dataclass
+class KeyedSlidingWindows:
+    """A `SlidingWindow` per key, such as one per invite, holding at most
+    `max_keys` of them so a stream of new keys cannot grow it without bound.
+
+    Past `max_keys` the least recently used key is forgotten, which can only
+    ever allow an event, never refuse one wrongly.
+    """
+
+    limit: int
+    window_seconds: float
+    max_keys: int
+    _windows: OrderedDict[Hashable, SlidingWindow] = field(default_factory=OrderedDict)
+
+    def window(self, key: Hashable) -> SlidingWindow:
+        """The key's window, made on first use and marked recently used."""
+        found = self._windows.get(key)
+        if found is not None:
+            self._windows.move_to_end(key)
+            return found
+        made = SlidingWindow(self.limit, self.window_seconds)
+        self._windows[key] = made
+        while len(self._windows) > self.max_keys:
+            self._windows.popitem(last=False)
+        return made

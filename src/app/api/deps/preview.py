@@ -17,6 +17,7 @@ from uuid import UUID
 from fastapi import Depends
 
 from app.api.deps.core import (
+    NO_SUCH_ENDPOINT,
     ClaimsDep,
     CurrentUserDep,
     SessionDep,
@@ -50,7 +51,7 @@ PreviewOnDep = Annotated[bool, Depends(preview_switched_on)]
 def require_preview_on(on: PreviewOnDep) -> None:
     """Every preview endpoint is `404` while the feature is off."""
     if not on:
-        raise NotFoundError("no such endpoint")
+        raise NotFoundError(NO_SUCH_ENDPOINT)
 
 
 def can_preview_as_user(user: CurrentUserDep, on: PreviewOnDep) -> bool:
@@ -93,7 +94,7 @@ def reveal_caller(caller: PreviewCallerDep) -> PreviewCaller:
     route answers, and before the body is read. The same `holds_any` over
     REVEAL as `can_reveal`, so the gate and the flag cannot disagree."""
     if not caller.can_reveal:
-        raise NotFoundError("no such endpoint")
+        raise NotFoundError(NO_SUCH_ENDPOINT)
     return caller
 
 

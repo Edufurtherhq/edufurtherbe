@@ -162,6 +162,8 @@ EXPECTED_MODELS = {
     "VisitorDayKey",
     # The one-time notices a user dismissed (decision 356).
     "UserDismissedNotice",
+    # Mentees' thank-you video invites (decision 372).
+    "ThankYouVideoInvite",
 }
 
 TIMESTAMP_COLUMNS = ("created_at", "updated_at")

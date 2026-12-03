@@ -81,6 +81,34 @@ Environment = Literal["local", "ci", "staging", "production"]
 #: default here, so matching them keeps a deployment that never sets
 #: `QSTASH_URL` behaving the way its documentation says it will.
 QSTASH_EU = "https://qstash.upstash.io"
+#: Emailit's public API, version 2 (https://emailit.com/docs/api-reference/).
+EMAILIT_API = "https://api.emailit.com/v2"
+
+#: The senders a template value may name before its id (ADR 0025 section 3), as
+#: ``emailit:tem_abc``. A value with no prefix is the channel's default sender.
+LOOPS = "loops"
+EMAILIT = "emailit"
+ZERNIO = "zernio"
+TEMPLATE_PROVIDERS = frozenset({LOOPS, EMAILIT, ZERNIO})
+
+
+def split_template(value: str) -> tuple[str | None, str]:
+    """``(provider, id)`` from a template value: the one place the prefix is read.
+
+    ``None`` when the value names no provider. **An unknown prefix raises**
+    rather than being stripped: a typo such as ``emialit:`` would otherwise send
+    through the default provider a template id it does not know.
+    """
+    head, sep, tail = value.partition(":")
+    if not sep:
+        return None, value
+    provider = head.strip().lower()
+    if provider not in TEMPLATE_PROVIDERS:
+        raise ValueError(
+            f"template {value!r} names an unknown provider {head!r}; "
+            f"use one of {sorted(TEMPLATE_PROVIDERS)} or no prefix"
+        )
+    return provider, tail.strip()
 
 
 #: The ceiling on every rung of the credit ladder.
@@ -151,9 +179,14 @@ _PROXY_SECRET = re.compile(rf"[!-~]{{{EDGE_PROXY_SECRET_MIN_LENGTH},}}")
 VAPID_PUBLIC_KEY_BYTES = 65
 VAPID_PRIVATE_KEY_BYTES = 32
 
+#: The URL-safe base64 alphabet, as a regex character class's body: what
+#: `secrets.token_urlsafe` draws from. The one spelling of it (non-negotiable
+#: 8); here because `core` is the lowest layer every user of it may import.
+URL_SAFE_CHARACTERS = "A-Za-z0-9_-"
+
 #: The base64url alphabet, optionally padded: the server's VAPID keys and a
 #: browser's push keys both come in it (`domain.push.KEY_PATTERN` is this).
-BASE64URL_PATTERN = "^[A-Za-z0-9_-]+={0,2}$"
+BASE64URL_PATTERN = f"^[{URL_SAFE_CHARACTERS}]+={{0,2}}$"
 
 
 def base64url_bytes(value: str) -> bytes | None:
@@ -207,6 +240,10 @@ class Settings(BaseSettings):
         # is the *prefixed* one, which is a stale key, and the guard rejects it.
         populate_by_name=True,
         extra="ignore",
+        # A refused setting's error names the field and the rule, never the
+        # value: a model validator's error otherwise carries every raw input,
+        # secrets included, into the start-up log.
+        hide_input_in_errors=True,
     )
 
     environment: Environment = "local"
@@ -439,7 +476,16 @@ class Settings(BaseSettings):
         default_factory=dict, validation_alias=env_key("whatsapp_templates")
     )
 
-    @field_validator("email_templates", "whatsapp_templates", mode="before")
+    #: Who is BCC'd on an email Emailit sends, as ``{notification: address}``
+    #: (one address, or several comma-separated in the JSON spelling). Emailit
+    #: only: a Loops template carries its own BCC, set in Loops. Only an email
+    #: only staff receive may carry one, checked at start-up
+    #: (`notifications.email_bcc_gaps`; ``core`` cannot name the emails).
+    email_bcc: Annotated[dict[str, str], NoDecode] = Field(
+        default_factory=dict, validation_alias=env_key("email_bcc")
+    )
+
+    @field_validator("email_templates", "whatsapp_templates", "email_bcc", mode="before")
     @classmethod
     def accept_json_or_key_value_pairs(cls, value: object) -> object:
         """Take either spelling, because both have a legitimate author.
@@ -485,7 +531,7 @@ class Settings(BaseSettings):
             raise ValueError("DAILY_WEBHOOK_SECRET must decode to at least 16 bytes")
         return value
 
-    @field_validator("app_base_url", "analytics_host", "analytics_api_host")
+    @field_validator("app_base_url", "analytics_host", "analytics_api_host", "emailit_api_base")
     @classmethod
     def an_absolute_web_origin(cls, value: str | None, info: ValidationInfo) -> str | None:
         """Every link into the app is this with a path appended, in emails and on
@@ -607,6 +653,17 @@ class Settings(BaseSettings):
     #: chose not to send it. Production refuses to start without it
     #: (`production_gaps`).
     loops_api_key: SecretStr | None = Field(default=None, validation_alias=env_key("loops_api_key"))
+
+    #: Emailit's key, for marketing audiences and non-core service mail (ADR
+    #: 0025, 2026-12-02 amendment). Needs Emailit's `full` scope. Unset means
+    #: `NullAudiences`: nothing is sent to Emailit.
+    emailit_api_key: SecretStr | None = Field(
+        default=None, validation_alias=env_key("emailit_api_key")
+    )
+    #: Emailit's API root, path included. Blank falls back to the default.
+    emailit_api_base: str | None = Field(
+        default=EMAILIT_API, validation_alias=env_key("emailit_api_base")
+    )
 
     #: The platform's own Google account, which creates every session's calendar
     #: event and invites both parties as guests.
@@ -922,6 +979,84 @@ class Settings(BaseSettings):
         default="edufurther-platform-2026", validation_alias=env_key("ai_router_key_id")
     )
 
+    #: Mux, which hosts recorded videos (`infra.clients.video_host`). **All five
+    #: or none**: unset, `NullVideoHost` uploads nothing and verifies no webhook;
+    #: half set refuses to start (`mux_all_or_none`). The API token pair comes
+    #: from Mux's Settings -> Access Tokens.
+    mux_token_id: str | None = Field(default=None, validation_alias=env_key("mux_token_id"))
+    mux_token_secret: SecretStr | None = Field(
+        default=None, validation_alias=env_key("mux_token_secret")
+    )
+    #: The webhook endpoint's signing secret: the whole authorization of a Mux
+    #: delivery, which says a video is ready to play.
+    mux_webhook_secret: SecretStr | None = Field(
+        default=None, validation_alias=env_key("mux_webhook_secret")
+    )
+    #: The signing key that signs playback tokens: its id, sent as `kid`, and
+    #: its private half **as Mux gives it**, a base64-encoded PEM.
+    mux_signing_key_id: str | None = Field(
+        default=None, validation_alias=env_key("mux_signing_key_id")
+    )
+    mux_signing_private_key: SecretStr | None = Field(
+        default=None, validation_alias=env_key("mux_signing_private_key")
+    )
+
+    #: Mentors see their thank-you videos (decision 373). **Off by default**,
+    #: and off `GET /me/thank-you` answers `404` to everyone. On, production
+    #: also needs the team video and Mux (`production_gaps`).
+    thank_you_reveal_enabled: bool = Field(
+        default=False, validation_alias=env_key("thank_you_reveal_enabled")
+    )
+    #: The team's own thank-you video on Mux, a **signed** playback id. Unset,
+    #: the reveal is not ready and answers `404`, so no mentor sees half of it.
+    thank_you_team_playback_id: str | None = Field(
+        default=None, validation_alias=env_key("thank_you_team_playback_id")
+    )
+
+    @field_validator(
+        "mux_token_id",
+        "mux_token_secret",
+        "mux_webhook_secret",
+        "mux_signing_key_id",
+        "mux_signing_private_key",
+        mode="before",
+    )
+    @classmethod
+    def mux_blank_means_unset(cls, value: object) -> object:
+        """A cleared variable is unset: an HMAC under an empty secret is one any
+        caller can compute."""
+        return None if isinstance(value, str) and not value.strip() else value
+
+    @model_validator(mode="after")
+    def mux_all_or_none(self) -> Settings:
+        """Mux's five settings together, and the signing key in Mux's own form.
+
+        Half a configuration would upload videos nobody could play, or accept
+        uploads whose ready webhook nothing could verify.
+        """
+        values = (
+            self.mux_token_id,
+            self.mux_token_secret,
+            self.mux_webhook_secret,
+            self.mux_signing_key_id,
+            self.mux_signing_private_key,
+        )
+        if all(value is None for value in values):
+            return self
+        private_key = self.mux_signing_private_key
+        if private_key is None or any(value is None for value in values):
+            raise ValueError(
+                "MUX_TOKEN_ID, MUX_TOKEN_SECRET, MUX_WEBHOOK_SECRET, MUX_SIGNING_KEY_ID "
+                "and MUX_SIGNING_PRIVATE_KEY go together"
+            )
+        try:
+            pem = base64.b64decode(private_key.get_secret_value(), validate=True)
+        except binascii.Error, ValueError:
+            pem = b""
+        if not pem.startswith(b"-----BEGIN"):
+            raise ValueError("MUX_SIGNING_PRIVATE_KEY must be the base64-encoded PEM Mux gives")
+        return self
+
     #: Web Push's VAPID key pair (RFC 8292, #386): the public half as the
     #: browser takes it (base64url, an uncompressed P-256 point), the private
     #: half as the raw 32-byte scalar in base64url. **All three or none**: unset,
@@ -998,6 +1133,8 @@ class Settings(BaseSettings):
         "analytics_api_key",
         "analytics_api_host",
         "analytics_project_id",
+        "emailit_api_base",
+        "thank_you_team_playback_id",
         mode="before",
     )
     @classmethod
@@ -1201,6 +1338,10 @@ PRODUCTION_REQUIRED = (
 #: What production needs once `WRITING_ASSIST_ENABLED` is on (decision 267).
 WRITING_ASSIST_REQUIRED = ("ai_router_url", "ai_router_private_key")
 
+#: What production needs once `THANK_YOU_REVEAL_ENABLED` is on (decision 373):
+#: the team video, and Mux to sign it (its five settings are all or none).
+THANK_YOU_REVEAL_REQUIRED = ("thank_you_team_playback_id", "mux_token_id")
+
 
 #: What analytics needs once `ANALYTICS_ENABLED` is on, in every environment.
 ANALYTICS_REQUIRED = ("analytics_host", "analytics_project_token")
@@ -1248,9 +1389,27 @@ def production_gaps(settings: Settings) -> list[str]:
         gaps.append("CORS_ORIGINS is empty")
     if settings.debug:
         gaps.append(f"{env_key('debug')} is on")
+    # Every template value's prefix is read here, so a typo such as
+    # ``emialit:`` stops the deploy rather than failing each send.
+    routed: list[str | None] = []
+    for name, templates in (
+        ("email_templates", settings.email_templates),
+        ("whatsapp_templates", settings.whatsapp_templates),
+    ):
+        for key, value in templates.items():
+            try:
+                routed.append(split_template(value)[0])
+            except ValueError as exc:
+                gaps.append(f"{env_key(name)} {key}: {exc}")
+    # Required once any email is routed to Emailit: without the key each of
+    # those sends fails, where Loops' key alone looks configured.
+    if EMAILIT in routed and not _is_set(settings.emailit_api_key):
+        gaps.append(f"{env_key('emailit_api_key')} is not set but an email template is emailit:")
     # Required only while the writing assistant is on: off, nothing calls it.
     if settings.writing_assist_enabled:
         gaps += _unset(settings, WRITING_ASSIST_REQUIRED)
+    if settings.thank_you_reveal_enabled:
+        gaps += _unset(settings, THANK_YOU_REVEAL_REQUIRED)
     return gaps
 
 

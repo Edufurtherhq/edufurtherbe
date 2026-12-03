@@ -454,6 +454,21 @@ class PushUnavailableError(AppError):
     """
 
 
+class VideoAlreadyReceivedError(ConflictError):
+    """A thank-you invite's clip was already received or reviewed, so its link
+    takes no new upload (decision 372)."""
+
+
+class VideoNotReviewableError(ConflictError):
+    """A thank-you invite has no clip to approve or reject: none received yet,
+    or withdrawn (decision 372)."""
+
+
+class VideoUploadUnavailableError(AppError):
+    """No video host is configured here, so no upload can start (decision 372).
+    A `503`: this service's own state, as push's is."""
+
+
 class EmailNotFoundError(NotFoundError):
     """No registered email has this key, or it has no such variant (PRD 28)."""
 

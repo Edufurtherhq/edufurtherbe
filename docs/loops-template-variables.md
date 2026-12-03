@@ -302,6 +302,13 @@ what the live template declared when read from Loops on 2026-11-10, after the
 theme and every pre-`App:` template are unchanged); the backend reads them
 again from Loops at send time, so this column is a record, not a contract.
 
+**Seven rows are on Emailit since 2026-12-02** (decision 375): every credit
+email, the three message emails and the new mentor application. Their ids carry
+the `emailit:` prefix, their variables are the Loops twin's names (read from
+the Emailit template's placeholders at send time), and the Loops `App:
+Credits`, `App: Messages` and `App: New mentor application` templates are no
+longer mapped.
+
 | member | Loops template | id | receives it | variables |
 |---|---|---|---|---|
 | `session_booked` | App: Session confirmed | `cmw9tssbg01t20j028kz2wkl4` | both | `attendee`, `buttonLabel`, `buttonUrl`, `emailHeading`, `answeredQuestions`, `emailSubject`, `location`, `menteeName`, `mentorName`, `recipientFirstName`, `sessionDate`, `sessionDetail`, `sessionTime`, `sessionTimezone`, `sessionTopic` |
@@ -317,10 +324,10 @@ again from Loops at send time, so this column is a record, not a contract.
 | `session_last_reminder` | App: Session reminders | `cmw9tvg2n01xv0j0unltcedbe` | both | as `session_reminder` |
 | `review_requested` | App: Review requested | `cmwasg7ig00nm0j1t5n98vs6x` | mentee | `mentorName`, `recipientFirstName`, `sessionDate`, `sessionTopic`, `sessionUrl` |
 | `review_received` | App: Review received | `cmwasg80g00qh0j0k9fgsc884` | mentor | `menteeName`, `recipientFirstName`, `sessionDate`, `sessionTopic`, `sessionUrl` |
-| `credits_granted` | App: Credits | `cmw9sjloa006r0jy744lviabb` | the user | `buttonLabel`, `buttonUrl`, `creditCount`, `emailHeading`, `emailSubject`, `intervalTime`, `recipientFirstName` |
-| `credits_renewed` | App: Credits | `cmw9sjloa006r0jy744lviabb` | the user | as `credits_granted` |
-| `credits_expiring` | App: Credits | `cmw9sjloa006r0jy744lviabb` | the user | as `credits_granted` |
-| `mentor_application_received` | App: New mentor application | `cmw9un4eg02yv0j0uo3e8dn2j` | admins who can decide it, never the applicant | `adminMentorsUrl`, `mentorName`, `recipientFirstName` |
+| `credits_granted` | Emailit: Credits granted | `emailit:tem_4MwPFeNpiX7O8cGmc6NQGRtMN5y` | the user | `buttonLabel`, `buttonUrl`, `creditCount`, `emailHeading`, `emailSubject`, `intervalTime`, `recipientFirstName` |
+| `credits_renewed` | Emailit: Credits renewed | `emailit:tem_4MwMnyCGcJhemzdIyZhOSJcXVzJ` | the user | as `credits_granted` |
+| `credits_expiring` | Emailit: Credits expiring | `emailit:tem_4MwMo5zKeWy0sTJ4rOZToBzXFtQ` | the user | as `credits_granted` |
+| `mentor_application_received` | Emailit: New mentor application | `emailit:tem_4MwMoDmOgkEMxwyr5PJajlORzDe` | admins who can decide it, never the applicant | `adminMentorsUrl`, `mentorName`, `recipientFirstName` |
 | `mentor_declined` | App: Mentor status | `cmw9sm2jj00bh0jx9f2vzhle3` | the applicant | as `mentor_approved` |
 | `mentor_paused_by_admin` | App: Mentor status | `cmw9sm2jj00bh0jx9f2vzhle3` | the paused mentor | as `mentor_approved` |
 | `mentor_response_reminder` | App: Request awaiting an answer | `cmw9t5xib012p0jx7a3hmthex` | mentor | as `session_requested` |
@@ -328,9 +335,9 @@ again from Loops at send time, so this column is a record, not a contract.
 | `session_time_suggested` | App: Suggested time | `cmw9snfwr00b60j1l5gbgmsku` | mentee | `buttonLabel`, `buttonUrl`, `emailHeading`, `emailSubject`, `holdUntilTime`, `mentorName`, `reasonMessage`, `recipientFirstName`, `sessionDate`, `sessionTime`, `suggestedDate`, `suggestedTime`, `suggestedTimezone` |
 | `session_suggestion_reminder` | App: Suggested time | `cmw9snfwr00b60j1l5gbgmsku` | mentee | as `session_time_suggested` |
 | `mentee_request_reminder` | App: Request awaiting an answer | `cmw9t5xib012p0jx7a3hmthex` | mentor | as `session_requested` |
-| `message_unread_few` | App: Messages | `cmw9twkjg02190jzrf5176hyw` | the person the messages were sent to | `buttonLabel`, `buttonUrl`, `emailHeading`, `emailSubject`, `message1FileName`, `message1Name`, `message1Text`, `message1Time`, `message2FileName`, `message2Name`, `message2Text`, `message2Time`, `otherSenders`, `sender1Count`, `sender1Name`, `sender2Count`, `sender2Name`, `sender3Count`, `sender3Name`, `sender4Count`, `sender4Name`, `sender5Count`, `sender5Name`, `sessionDate`, `sessionDuration`, `sessionName`, `sessionTime`, `sessionTimezone`, `settingsUrl` |
-| `message_unread_many` | App: Messages | `cmw9twkjg02190jzrf5176hyw` | the person the messages were sent to | as `message_unread_few` |
-| `message_in_session_window` | App: Messages | `cmw9twkjg02190jzrf5176hyw` | the person the message was sent to | as `message_unread_few` |
+| `message_unread_few` | Emailit: Messages | `emailit:tem_4MwMs7JPnNPPhmrjLBDlDMBjJ7A` | the person the messages were sent to | `buttonLabel`, `buttonUrl`, `emailHeading`, `emailSubject`, `message1FileName`, `message1Name`, `message1Text`, `message1Time`, `message2FileName`, `message2Name`, `message2Text`, `message2Time`, `otherSenders`, `sender1Count`, `sender1Name`, `sender2Count`, `sender2Name`, `sender3Count`, `sender3Name`, `sender4Count`, `sender4Name`, `sender5Count`, `sender5Name`, `sessionDate`, `sessionDuration`, `sessionName`, `sessionTime`, `sessionTimezone`, `settingsUrl` |
+| `message_unread_many` | Emailit: Messages | `emailit:tem_4MwMs7JPnNPPhmrjLBDlDMBjJ7A` | the person the messages were sent to | as `message_unread_few` |
+| `message_in_session_window` | Emailit: Messages | `emailit:tem_4MwMs7JPnNPPhmrjLBDlDMBjJ7A` | the person the message was sent to | as `message_unread_few` |
 
 **`teamNote` (decision 350)** is the team's optional note on an admin decision,
 plain text (escaped on the way out, decision 355), empty when none was left. App: Mentor status may ask for it on all
@@ -345,11 +352,14 @@ before that, a template asking for `teamNote` refuses every send.
 
 ### Paste-ready
 
-Every mapped id, as one value. `EMAIL_TEMPLATES` **replaces the whole map**:
+Every mapped id, as one value. The `emailit:` ones send through Emailit
+(decision 375) and need `EMAILIT_API_KEY`; `mentor_application_received` also
+needs `EMAIL_BCC={"mentor_application_received":"mentorteam@edufurther.org"}`
+to keep the mentor team's copy. `EMAIL_TEMPLATES` **replaces the whole map**:
 there is no merge, so adding a message means re-stating them all.
 
 ```
-EMAIL_TEMPLATES={"calendar_disconnected":"cmw9un43803310jyhz2fbuswx","credits_expiring":"cmw9sjloa006r0jy744lviabb","credits_granted":"cmw9sjloa006r0jy744lviabb","credits_renewed":"cmw9sjloa006r0jy744lviabb","mentee_request_reminder":"cmw9t5xib012p0jx7a3hmthex","mentor_application_received":"cmw9un4eg02yv0j0uo3e8dn2j","mentor_approved":"cmw9sm2jj00bh0jx9f2vzhle3","mentor_declined":"cmw9sm2jj00bh0jx9f2vzhle3","mentor_paused_by_admin":"cmw9sm2jj00bh0jx9f2vzhle3","mentor_response_reminder":"cmw9t5xib012p0jx7a3hmthex","mentor_return_reminder":"cmwasg71800m80j0bq0mactem","message_in_session_window":"cmw9twkjg02190jzrf5176hyw","message_unread_few":"cmw9twkjg02190jzrf5176hyw","message_unread_many":"cmw9twkjg02190jzrf5176hyw","request_accepted":"cmw9tssbg01t20j028kz2wkl4","request_declined":"cmw9tu8od01w00j0unlhvxzt1","request_expired":"cmw9un3sx030c0jyo2stnkl1w","request_withdrawn":"cmw9tu8od01w00j0unlhvxzt1","review_received":"cmwasg80g00qh0j0k9fgsc884","review_requested":"cmwasg7ig00nm0j1t5n98vs6x","session_booked":"cmw9tssbg01t20j028kz2wkl4","session_cancelled":"cmwasg6h600ok0jwr274zn3pr","session_last_reminder":"cmw9tvg2n01xv0j0unltcedbe","session_reminder":"cmw9tvg2n01xv0j0unltcedbe","session_requested":"cmw9t5xib012p0jx7a3hmthex","session_suggestion_reminder":"cmw9snfwr00b60j1l5gbgmsku","session_time_suggested":"cmw9snfwr00b60j1l5gbgmsku"}
+EMAIL_TEMPLATES={"calendar_disconnected":"cmw9un43803310jyhz2fbuswx","credits_expiring":"emailit:tem_4MwMo5zKeWy0sTJ4rOZToBzXFtQ","credits_granted":"emailit:tem_4MwPFeNpiX7O8cGmc6NQGRtMN5y","credits_renewed":"emailit:tem_4MwMnyCGcJhemzdIyZhOSJcXVzJ","mentee_request_reminder":"cmw9t5xib012p0jx7a3hmthex","mentor_application_received":"emailit:tem_4MwMoDmOgkEMxwyr5PJajlORzDe","mentor_approved":"cmw9sm2jj00bh0jx9f2vzhle3","mentor_declined":"cmw9sm2jj00bh0jx9f2vzhle3","mentor_paused_by_admin":"cmw9sm2jj00bh0jx9f2vzhle3","mentor_response_reminder":"cmw9t5xib012p0jx7a3hmthex","mentor_return_reminder":"cmwasg71800m80j0bq0mactem","message_in_session_window":"emailit:tem_4MwMs7JPnNPPhmrjLBDlDMBjJ7A","message_unread_few":"emailit:tem_4MwMs7JPnNPPhmrjLBDlDMBjJ7A","message_unread_many":"emailit:tem_4MwMs7JPnNPPhmrjLBDlDMBjJ7A","request_accepted":"cmw9tssbg01t20j028kz2wkl4","request_declined":"cmw9tu8od01w00j0unlhvxzt1","request_expired":"cmw9un3sx030c0jyo2stnkl1w","request_withdrawn":"cmw9tu8od01w00j0unlhvxzt1","review_received":"cmwasg80g00qh0j0k9fgsc884","review_requested":"cmwasg7ig00nm0j1t5n98vs6x","session_booked":"cmw9tssbg01t20j028kz2wkl4","session_cancelled":"cmwasg6h600ok0jwr274zn3pr","session_last_reminder":"cmw9tvg2n01xv0j0unltcedbe","session_reminder":"cmw9tvg2n01xv0j0unltcedbe","session_requested":"cmw9t5xib012p0jx7a3hmthex","session_suggestion_reminder":"cmw9snfwr00b60j1l5gbgmsku","session_time_suggested":"cmw9snfwr00b60j1l5gbgmsku"}
 ```
 
 ### Values that may be absent

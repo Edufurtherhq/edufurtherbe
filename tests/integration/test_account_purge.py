@@ -15,6 +15,7 @@ import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
+from tests.emailit_fakes import FakeAudiences
 from tests.integration.factories import (
     add_availability,
     add_session_type,
@@ -22,6 +23,7 @@ from tests.integration.factories import (
     token_for,
 )
 from tests.integration.test_api_session_transitions import a_booking
+from tests.integration.thank_you_fakes import Mux, an_invite, mux_host
 
 from app.domain.analytics_events import AnalyticsEvent
 from app.infra.auth.admin import AdminApiError
@@ -140,7 +142,18 @@ async def a_full_account(engine: AsyncEngine, tag: str) -> tuple[UUID, UUID]:
                 text(statement),
                 {"u": user, "a": AVATAR if "avatar_url" in statement else str(user)},
             )
+        # Their own mentor, so no other test's account is named (decision 372).
+        mentor = await add_user(conn, f"purge-mentor-{tag}@example.test", primary_role="mentor")
+        await conn.execute(text(INVITE), {"mentee": user, "mentor": mentor, "seed": str(user)})
     return user, auth
+
+
+#: A thank-you video invite between two people (decision 372).
+INVITE = (
+    "INSERT INTO thank_you_video_invites (campaign, mentee_id, mentor_id, token_hash, expires_at) "
+    "VALUES ('thank-you-2026', :mentee, :mentor, sha256(convert_to(:seed, 'UTF8')), "
+    "now() + interval '30 days')"
+)
 
 
 PURGED_TABLES = (
@@ -156,6 +169,7 @@ PURGED_TABLES = (
     ("user_links", "user_id"),
     ("user_activity_days", "user_id"),
     ("user_dismissed_notices", "user_id"),
+    ("thank_you_video_invites", "mentee_id"),
     ("mentor_profile_visits", "mentor_user_id"),
     ("mentor_profile_shares", "mentor_user_id"),
 )
@@ -170,12 +184,16 @@ async def purge(
     admin: FakeAdmin,
     storage: FakeStorage,
     contacts: FakeContacts | None = None,
+    audiences: FakeAudiences | None = None,
+    mux: Mux | None = None,
     **kw: Any,
 ) -> Any:
     return await purge_due_accounts(
         factory(engine),
         admin=admin,
         contacts=contacts or FakeContacts(),
+        audiences=audiences or FakeAudiences(),
+        video_host=mux_host(mux or Mux()),
         storage=storage,
         now=dt.datetime.now(dt.UTC),
         **kw,
@@ -200,8 +218,9 @@ async def test_a_due_account_is_purged_and_its_history_kept_unnamed(
     await deleted(db_engine, user, purge_in=-DAY)
     await deleted(db_engine, booked["mentee_id"], purge_in=-DAY)
     admin, storage, contacts = FakeAdmin(), FakeStorage(), FakeContacts()
+    audiences = FakeAudiences()
 
-    counts = await purge(db_engine, admin, storage, contacts)
+    counts = await purge(db_engine, admin, storage, contacts, audiences)
 
     assert counts == {"due": 2, "purged": 2, "failed": 0}
     for table, column in PURGED_TABLES:
@@ -234,10 +253,91 @@ async def test_a_due_account_is_purged_and_its_history_kept_unnamed(
     # The email provider's copy goes too, found by the real address before it
     # was tombstoned.
     assert "purge-due@example.test" in contacts.deleted
+    # And the marketing provider's (decision 372).
+    assert "purge-due@example.test" in audiences.deleted
     assert storage.dropped == [AVATAR]
     # The session stays, as history.
     kept = await one(db_engine, "SELECT status FROM sessions WHERE id = :s", s=booked["id"])
     assert kept["status"] == "completed"
+
+
+async def test_a_purged_mentor_takes_the_invites_naming_them(db_engine: AsyncEngine) -> None:
+    """Decision 372: an invite to thank a purged mentor goes with them, and an
+    invite to thank someone else stays."""
+    async with db_engine.begin() as conn:
+        mentor = await add_user(
+            conn, "purge-ty-mentor@example.test", auth_id=uuid4(), primary_role="mentor"
+        )
+        other = await add_user(conn, "purge-ty-other@example.test", primary_role="mentor")
+        mentee = await add_user(conn, "purge-ty-mentee@example.test", primary_role="mentee")
+        second = await add_user(conn, "purge-ty-second@example.test", primary_role="mentee")
+        await conn.execute(text(INVITE), {"mentee": mentee, "mentor": mentor, "seed": "m1"})
+        await conn.execute(text(INVITE), {"mentee": second, "mentor": other, "seed": "m2"})
+    assert await count(db_engine, "thank_you_video_invites", "mentor_id", mentor) == 1
+    await deleted(db_engine, mentor, purge_in=-DAY)
+
+    counts = await purge(db_engine, FakeAdmin(), FakeStorage())
+
+    assert counts["purged"] == 1
+    assert await count(db_engine, "thank_you_video_invites", "mentor_id", mentor) == 0
+    assert await count(db_engine, "thank_you_video_invites", "mentor_id", other) == 1
+
+
+async def test_a_purged_mentee_s_clip_is_deleted_at_the_host(db_engine: AsyncEngine) -> None:
+    """Decision 372: the clip goes from the video host before the row that
+    names it, whatever its status."""
+    clip = await an_invite(db_engine, status="approved")
+    await deleted(db_engine, clip.mentee_id, purge_in=-DAY)
+    mux = Mux()
+
+    counts = await purge(db_engine, FakeAdmin(), FakeStorage(), mux=mux)
+
+    assert counts == {"due": 1, "purged": 1, "failed": 0}
+    assert mux.deleted == ["old-asset"]
+    assert await count(db_engine, "thank_you_video_invites", "mentee_id", clip.mentee_id) == 0
+
+
+async def test_a_purged_mentor_s_clips_from_their_mentees_are_deleted_at_the_host(
+    db_engine: AsyncEngine,
+) -> None:
+    """Every clip addressed to a purged mentor goes; another mentor's stays,
+    and an invite with no clip calls nobody."""
+    first = await an_invite(db_engine, status="uploaded")
+    await an_invite(db_engine, mentor_id=first.mentor_id)
+    other = await an_invite(db_engine, status="approved")
+    async with db_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE thank_you_video_invites SET video_asset_id = 'other-asset' WHERE id = :i"),
+            {"i": other.id},
+        )
+    await deleted(db_engine, first.mentor_id, purge_in=-DAY)
+    mux = Mux()
+
+    counts = await purge(db_engine, FakeAdmin(), FakeStorage(), mux=mux)
+
+    assert counts["purged"] == 1
+    assert mux.deleted == ["old-asset"]
+    assert await count(db_engine, "thank_you_video_invites", "mentor_id", first.mentor_id) == 0
+    assert await count(db_engine, "thank_you_video_invites", "mentor_id", other.mentor_id) == 1
+
+
+async def test_a_video_host_failure_leaves_the_account_for_the_next_run(
+    db_engine: AsyncEngine,
+) -> None:
+    """Like the other providers: the clip is found through the row the purge
+    deletes, so a failed deletion must leave the account and the row."""
+    clip = await an_invite(db_engine, status="uploaded")
+    await deleted(db_engine, clip.mentee_id, purge_in=-DAY)
+    failing = Mux()
+    failing.failing = True
+
+    counts = await purge(db_engine, FakeAdmin(), FakeStorage(), mux=failing)
+
+    assert counts == {"due": 1, "purged": 0, "failed": 1}
+    assert await count(db_engine, "thank_you_video_invites", "mentee_id", clip.mentee_id) == 1
+    mux = Mux()
+    assert (await purge(db_engine, FakeAdmin(), FakeStorage(), mux=mux))["purged"] == 1
+    assert mux.deleted == ["old-asset"]
 
 
 async def test_only_accounts_past_their_purge_date_are_touched(
@@ -293,6 +393,26 @@ async def test_a_loops_failure_leaves_the_account_for_the_next_run(
     assert counts == {"due": 1, "purged": 0, "failed": 1}
     assert admin.deleted == []
     assert await count(db_engine, "user_profiles", "user_id", user) == 1
+
+
+async def test_an_emailit_failure_leaves_the_account_for_the_next_run(
+    db_engine: AsyncEngine,
+) -> None:
+    """Like Loops: the Emailit contact is found by the real address, which the
+    purge tombstones, so a failed delete must leave the account for a retry."""
+    user, _ = await a_full_account(db_engine, "emailit")
+    await deleted(db_engine, user, purge_in=-DAY)
+    admin = FakeAdmin()
+
+    counts = await purge(db_engine, admin, FakeStorage(), audiences=FakeAudiences(fail_all=True))
+
+    assert counts == {"due": 1, "purged": 0, "failed": 1}
+    assert admin.deleted == []
+    assert await count(db_engine, "user_profiles", "user_id", user) == 1
+
+    audiences = FakeAudiences()
+    assert (await purge(db_engine, FakeAdmin(), FakeStorage(), audiences=audiences))["purged"] == 1
+    assert audiences.deleted == ["purge-emailit@example.test"]
 
 
 async def test_one_account_failing_in_the_database_does_not_stop_the_rest(
@@ -526,10 +646,11 @@ async def test_a_loops_contact_a_live_account_shares_is_kept(db_engine: AsyncEng
     await deleted(db_engine, user, purge_in=-DAY)
     async with db_engine.begin() as conn:
         await add_user(conn, "purge-shared@example.test", auth_id=uuid4(), first_name="Bo")
-    contacts = FakeContacts()
+    contacts, audiences = FakeContacts(), FakeAudiences()
 
-    assert (await purge(db_engine, FakeAdmin(), FakeStorage(), contacts))["purged"] == 1
+    assert (await purge(db_engine, FakeAdmin(), FakeStorage(), contacts, audiences))["purged"] == 1
     assert contacts.deleted == []
+    assert audiences.deleted == []
 
 
 async def test_an_account_restored_after_being_listed_keeps_its_sign_in(
@@ -556,11 +677,12 @@ async def test_an_account_restored_after_being_listed_keeps_its_sign_in(
         return await real(session, user_id, now=now)
 
     monkeypatch.setattr(account_purge, "_lock_due", restored_first)
-    admin, contacts = FakeAdmin(), FakeContacts()
+    admin, contacts, audiences = FakeAdmin(), FakeContacts(), FakeAudiences()
 
-    counts = await purge(db_engine, admin, FakeStorage(), contacts)
+    counts = await purge(db_engine, admin, FakeStorage(), contacts, audiences)
 
     assert counts == {"due": 2, "purged": 1, "failed": 0}
     assert second_auth not in admin.deleted
     assert "purge-listed-restored@example.test" not in contacts.deleted
+    assert "purge-listed-restored@example.test" not in audiences.deleted
     assert await count(db_engine, "user_profiles", "user_id", second) == 1

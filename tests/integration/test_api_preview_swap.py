@@ -49,6 +49,9 @@ NO_CALLER = {
     ("POST", "/api/v1/callbacks/message-emails"),
     ("POST", "/api/v1/callbacks/push-messages"),
     ("POST", "/api/v1/internal/jobs/{job_name}"),
+    ("POST", "/api/v1/callbacks/mux"),
+    # Authenticated by its one-time link, not a user: no preview reaches it.
+    ("POST", "/api/v1/thank-you-videos/invites/{token}/upload"),
 }
 
 

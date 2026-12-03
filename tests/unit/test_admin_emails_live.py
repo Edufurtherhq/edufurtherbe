@@ -13,6 +13,7 @@ from app.api.deps import admin_emails
 from app.core.config import Settings
 from app.core.errors import UpstreamError
 from app.domain.notifications import Notification
+from app.infra.clients.notifications import ProviderTemplates, TemplateRoute
 
 GRANTED = Notification.CREDITS_GRANTED
 RENEWED = Notification.CREDITS_RENEWED
@@ -23,10 +24,10 @@ class Declared:
         self.by_template = by_template
         self.fail = fail
 
-    def declared(self, template: str) -> frozenset[str]:
+    def declared(self, route: TemplateRoute) -> frozenset[str]:
         if self.fail:
             raise UpstreamError("Loops is down")
-        return frozenset(self.by_template.get(template, set()))
+        return frozenset(self.by_template.get(route.id, set()))
 
 
 def settings(**templates: str) -> Settings:
@@ -58,3 +59,33 @@ def test_loops_down_is_an_upstream_error_not_an_email_not_set_up(
     monkeypatch.setattr(admin_emails, "template_variables", lambda _s: Declared({}, fail=True))
     with pytest.raises(UpstreamError):
         admin_emails._live(settings(credits_granted="shared"))
+
+
+class ById:
+    """One sender's templates, keyed by the id without its prefix."""
+
+    def __init__(self, by_template: dict[str, set[str]]) -> None:
+        self.by_template = by_template
+
+    def declared(self, template: str) -> frozenset[str]:
+        return frozenset(self.by_template.get(template, set()))
+
+
+def test_an_emailit_template_is_asked_of_emailit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An ``emailit:`` value is read from Emailit's templates, by its bare id,
+    and Loops is never asked about it."""
+    found = ProviderTemplates(
+        {"loops": ById({"tem_x": {"emailSubject"}}), "emailit": ById({"tem_x": {"emailSubject"}})}
+    )
+    monkeypatch.setattr(admin_emails, "template_variables", lambda _s: found)
+    live = admin_emails._live(settings(credits_renewed="emailit:tem_x", credits_granted="tem_y"))
+    assert live == frozenset({RENEWED})
+
+
+def test_an_email_routed_to_a_sender_with_no_key_is_not_live(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No send would use it, so its lines are not editable as Live."""
+    found = ProviderTemplates({"loops": ById({"tem_x": {"emailSubject"}})})
+    monkeypatch.setattr(admin_emails, "template_variables", lambda _s: found)
+    assert admin_emails._live(settings(credits_renewed="emailit:tem_x")) == frozenset()

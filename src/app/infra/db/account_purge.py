@@ -7,14 +7,17 @@ job removes what the person put on the platform and anonymises the account row.
 WHAT GOES AND WHAT STAYS
 ========================
 **Goes**: the PRD's list (profile, goals, education, languages, avatar files,
-the Supabase account), the contact a migrated account has at Loops, the person
+the Supabase account), the contact a migrated account has at Loops and the one
+at Emailit (marketing, decision 372), every thank-you clip at the video host on
+an invite naming them, as mentee or as mentor (decision 372), the person
 and their events in product analytics (PRD 30), and the rest
 that is only theirs and that nothing kept points at: sign-in identities, calendar
 tokens, social links, awards, onboarding, interest, writing-assist counts,
 idempotency keys, a mentor's availability, listings, guide countries and
 personal meeting links, their browsers' push subscriptions, the notices they
 dismissed, their analytics
-cookie answer, the days they were active (decision 342) and the analytics
+cookie answer, the days they were active (decision 342), their thank-you video
+invites and those naming them as mentor (decision 372), and the analytics
 events about them not yet sent. Every handle
 their invite link carried goes too, and the address of the invite they arrived
 through (decision 305).
@@ -49,7 +52,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.core.errors import ConflictError, UpstreamError
 from app.domain.ports import AnalyticsSink
 from app.infra.auth.admin import AdminApiError
+from app.infra.clients.emailit_audiences import AudiencesPort
 from app.infra.clients.loops_contacts import ContactsError
+from app.infra.clients.video_host import VideoHostPort
 from app.infra.db.invite_links import forget_invite_link
 from app.infra.db.models.availability import (
     AvailabilityException,
@@ -80,6 +85,7 @@ from app.infra.db.models.push import PushSubscription
 from app.infra.db.models.referrals import Referral
 from app.infra.db.models.scholarships import UserAward
 from app.infra.db.models.sessions import SessionType
+from app.infra.db.models.thank_you_videos import ThankYouVideoInvite
 from app.infra.db.models.user import (
     AuthIdentity,
     User,
@@ -92,6 +98,7 @@ from app.infra.db.models.writing_assist import WritingAssistRequest
 from app.infra.db.outbox import forget_unsent_analytics
 from app.infra.db.predicates import LIVE, purge_passed, restorable
 from app.infra.db.slugs import give_slug
+from app.infra.db.thank_you_video_store import lock_clip_assets
 
 logger = logging.getLogger(__name__)
 
@@ -129,6 +136,10 @@ _OWN_ROWS: tuple[tuple[Any, Any], ...] = (
     # A purged mentor's link visits and shares count nothing (decision 346).
     (MentorProfileVisit, MentorProfileVisit.mentor_user_id),
     (MentorProfileShare, MentorProfileShare.mentor_user_id),
+    # A purged mentee's thank-you invites, and those naming a purged mentor
+    # (decision 372); `purge_due_accounts` deleted their clips at the host first.
+    (ThankYouVideoInvite, ThankYouVideoInvite.mentee_id),
+    (ThankYouVideoInvite, ThankYouVideoInvite.mentor_id),
 )
 
 
@@ -252,9 +263,9 @@ async def _lock_due(
     return None if row is None else (row.auth_id, row.email)
 
 
-async def _loops_contact(session: AsyncSession, user_id: UUID, email: str) -> str | None:
-    """The address to delete at Loops, unless a live account now holds it too:
-    the contact would then be theirs as much as this one's."""
+async def _contact_address(session: AsyncSession, user_id: UUID, email: str) -> str | None:
+    """The address to delete at Loops and Emailit, unless a live account now
+    holds it too: the contact would then be theirs as much as this one's."""
     shared = await session.execute(
         select(User.id).where(User.email == email, User.id != user_id, LIVE).limit(1)
     )
@@ -266,6 +277,8 @@ async def purge_due_accounts(
     *,
     admin: AuthAccounts,
     contacts: Contacts | None,
+    audiences: AudiencesPort,
+    video_host: VideoHostPort,
     storage: Images,
     now: dt.datetime,
     analytics: AnalyticsSink | None = None,
@@ -273,14 +286,17 @@ async def purge_due_accounts(
 ) -> dict[str, int]:
     """Purge every due account, one transaction each. The daily job.
 
-    **The providers first, then ours.** The Loops contact is found by the real
-    address and the Supabase sign-in by `auth_id`, both of which our purge
-    clears, so if either provider refuses, our row is left as it was and the
-    next run tries again. Already gone counts as removed at both, so a run that
+    **The providers first, then ours.** The Loops and Emailit contacts are found
+    by the real address and the Supabase sign-in by `auth_id`, all of which our
+    purge clears, so if any provider refuses, our row is left as it was and the
+    next run tries again. Already gone counts as removed at each, so a run that
     died between a provider and our commit simply finishes next time. The
     analytics person (by `users.id`, which stays) is erased the same way, so a
     refusal there defers the account like the others: an erase repeated for a
-    person already gone finds nobody and is accepted.
+    person already gone finds nobody and is accepted. Thank-you clips are found
+    through the invites the purge deletes, so a host refusal defers the account
+    too; the invites stay locked until the commit, so a clip the webhook records
+    meanwhile waits, then finds its invite gone and is deleted by the webhook.
 
     **One account's failure is that account's.** A database error rolls its
     transaction back, counts it failed and moves on: the earliest-due account is
@@ -289,7 +305,10 @@ async def purge_due_accounts(
     Images go after the commit: dropped first, a failed commit would leave a
     profile pointing at nothing. `drop_url` never raises. ``contacts`` is
     ``None`` where Loops is not configured, and the contact is then kept;
+    ``audiences`` is `NullAudiences` where Emailit is not, which deletes nothing;
     ``analytics`` is ``None`` while analytics is off, and nothing is erased;
+    ``video_host`` is `NullVideoHost` where Mux is not, which refuses, so an
+    account holding a clip waits until the host is set (none can hold one then);
     on without the erase's settings, every account is deferred until they are set.
     """
     async with factory() as session:
@@ -315,10 +334,13 @@ async def purge_due_accounts(
                 if held is None:
                     continue
                 auth_id, email = held
-                if contacts is not None:
-                    address = await _loops_contact(session, user_id, email)
-                    if address is not None:
+                address = await _contact_address(session, user_id, email)
+                if address is not None:
+                    if contacts is not None:
                         await asyncio.to_thread(contacts.delete, address)
+                    await asyncio.to_thread(audiences.delete_contact, address)
+                for asset_id in await lock_clip_assets(session, user_id):
+                    await asyncio.to_thread(video_host.delete_asset, asset_id)
                 if analytics is not None:
                     await asyncio.to_thread(analytics.delete_person, user_id)
                 if auth_id is not None:

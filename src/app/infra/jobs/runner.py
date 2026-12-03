@@ -22,6 +22,7 @@ from app.domain.availability import booking_window
 from app.domain.credits import credit_ladder
 from app.domain.institutions import CatalogueError, CatalogueRow, to_catalogue_row
 from app.infra.auth.admin import auth_admin_for
+from app.infra.clients.emailit_audiences import audiences_for
 from app.infra.clients.hipolabs import FileCatalogue, HipolabsCatalogue
 from app.infra.clients.loops_contacts import loops_contacts_for
 from app.infra.clients.meetings import (
@@ -33,9 +34,10 @@ from app.infra.clients.meetings import (
     free_busy,
     rooms_for,
 )
-from app.infra.clients.notifications import LoopsNotifier, NullNotifier, notifier_for
+from app.infra.clients.notifications import EmailNotifier, NullNotifier, notifier_for
 from app.infra.clients.posthog import live_analytics_sink
 from app.infra.clients.posthog_admin import PostHogAdmin, posthog_admin_for
+from app.infra.clients.video_host import video_host_for
 from app.infra.clients.web_push import live_web_push
 from app.infra.db.account_purge import purge_counts, purge_due_accounts
 from app.infra.db.calendar_store import check_connections, free_busy_reader
@@ -196,8 +198,8 @@ class RuntimeJobs:
             )
         return adapter
 
-    def _notifier(self) -> LoopsNotifier | NullNotifier:
-        notifier: LoopsNotifier | NullNotifier = self._live_in_production(
+    def _notifier(self) -> EmailNotifier | NullNotifier:
+        notifier: EmailNotifier | NullNotifier = self._live_in_production(
             notifier_for(self.settings), NullNotifier, "LOOPS_API_KEY"
         )
         return notifier
@@ -449,8 +451,9 @@ class RuntimeJobs:
 
         **Never without Supabase**: purging our row while Supabase keeps the
         sign-in would orphan it, so an unconfigured run purges nothing and says
-        so. The image bucket rides on the same two settings. Without a Loops key
-        the contact is kept, which only an unconfigured local run meets.
+        so. The image bucket rides on the same two settings. Without a Loops or
+        Emailit key that contact is kept, which only an unconfigured local run meets.
+        Without Mux, an account whose invites hold a clip is deferred (none can).
         """
         with httpx.Client(timeout=CATALOGUE_TIMEOUT) as client:
             admin = auth_admin_for(self.settings)
@@ -464,6 +467,8 @@ class RuntimeJobs:
                     create_session_factory(engine),
                     admin=admin,
                     contacts=loops_contacts_for(self.settings),
+                    audiences=audiences_for(self.settings),
+                    video_host=video_host_for(self.settings),
                     storage=storage,
                     analytics=live_analytics_sink(self.settings),
                     now=dt.datetime.now(dt.UTC),

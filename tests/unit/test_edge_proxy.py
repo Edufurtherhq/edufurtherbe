@@ -271,6 +271,7 @@ def test_every_route_is_locked_unless_it_is_a_named_machine_route(
         ("POST", "/api/v1/callbacks/bio-drafts"),
         ("POST", "/api/v1/callbacks/daily"),
         ("POST", "/api/v1/callbacks/message-emails"),
+        ("POST", "/api/v1/callbacks/mux"),
         ("POST", "/api/v1/callbacks/push-messages"),
         ("POST", "/api/v1/callbacks/reminders"),
         ("POST", "/api/v1/internal/jobs/{job_name}"),

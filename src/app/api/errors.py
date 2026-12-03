@@ -76,6 +76,9 @@ from app.core.errors import (
     SessionNotMissedError,
     SessionTypeLimitReachedError,
     UpstreamError,
+    VideoAlreadyReceivedError,
+    VideoNotReviewableError,
+    VideoUploadUnavailableError,
     WebsiteLimitReachedError,
     WritingAssistUnavailableError,
 )
@@ -129,6 +132,8 @@ STATUS_BY_ERROR: dict[type[AppError], int] = {
     PushUnavailableError: status.HTTP_503_SERVICE_UNAVAILABLE,
     # 503 likewise: product analytics unconfigured or unreachable (decision 331).
     AnalyticsUpstreamError: status.HTTP_503_SERVICE_UNAVAILABLE,
+    # 503 likewise: no video host is configured here (decision 372).
+    VideoUploadUnavailableError: status.HTTP_503_SERVICE_UNAVAILABLE,
     # 423: the email exists, but its lines are locked until its template is
     # the shared one (PRD 28).
     EmailNotSetUpError: status.HTTP_423_LOCKED,
@@ -229,6 +234,9 @@ TYPE_BY_ERROR: dict[type[AppError], str] = {
     EmailLineInvalidError: "/problems/email-line-invalid",
     AnalyticsWindowError: "/problems/analytics-window",
     AnalyticsUpstreamError: "/problems/analytics-upstream",
+    VideoAlreadyReceivedError: "/problems/video-already-received",
+    VideoNotReviewableError: "/problems/video-not-reviewable",
+    VideoUploadUnavailableError: "/problems/video-upload-unavailable",
 }
 
 # An operator fault, never a caller fault. Mapping a missing setting to a 4xx
