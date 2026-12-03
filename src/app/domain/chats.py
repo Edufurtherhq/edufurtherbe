@@ -9,7 +9,9 @@ query (`infra/db/chat_store.py` and `chat_writer.py`).
 from __future__ import annotations
 
 import datetime as dt
+from collections.abc import Iterable
 from enum import StrEnum
+from typing import NamedTuple
 from uuid import UUID
 
 from app.domain.enums import SessionStatus
@@ -28,6 +30,7 @@ __all__ = [
     "ChatLock",
     "ChatRole",
     "LastKind",
+    "UnreadTotals",
     "chat_lock",
     "file_storage_key",
     "preview",
@@ -89,6 +92,19 @@ class LastKind(StrEnum):
 
     TEXT = "text"
     FILE = "file"
+
+
+class UnreadTotals(NamedTuple):
+    """Unread across a person's chats: ``total`` messages, in ``chats`` chats."""
+
+    total: int
+    chats: int
+
+    @classmethod
+    def of(cls, counts: Iterable[int]) -> UnreadTotals:
+        """The totals of per-chat unread counts, as the inbox's rows carry them."""
+        listed = list(counts)
+        return cls(total=sum(listed), chats=sum(1 for n in listed if n > 0))
 
 
 def chat_lock(*, closed: bool, paused: bool) -> ChatLock | None:

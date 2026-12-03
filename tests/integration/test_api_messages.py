@@ -85,7 +85,12 @@ async def test_a_request_never_agreed_is_no_connection(
     assert read.status_code == 404
     assert read.json()["type"] == "about:blank"
     assert marked.status_code == 404
-    assert inbox.json() == {"data": [], "next_cursor": None, "total_unread": 0}
+    assert inbox.json() == {
+        "data": [],
+        "next_cursor": None,
+        "total_unread": 0,
+        "unread_chats": 0,
+    }
     assert found.json()["data"] == []
     assert await scalar(db_engine, "SELECT count(*) FROM conversations") == 0
 
@@ -131,7 +136,7 @@ async def test_a_third_person_can_never_read_or_write_a_pair_s_chat(
 
     assert theirs.status_code == 200
     assert theirs.json()["items"] == []
-    assert unread.json() == {"total": 0}
+    assert unread.json() == {"total": 0, "chats": 0}
     assert (await api_client.get(ROOT, headers=nobody.headers)).json()["data"] == []
     assert await scalar(db_engine, "SELECT count(*) FROM messages") == 1
 

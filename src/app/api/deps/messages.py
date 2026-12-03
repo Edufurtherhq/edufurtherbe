@@ -33,7 +33,7 @@ from app.api.schemas.messages import (
     ThreadRead,
 )
 from app.core.errors import NotFoundError, ValidationError
-from app.domain.chats import DEFAULT_PAGE, MAX_PAGE
+from app.domain.chats import DEFAULT_PAGE, MAX_PAGE, UnreadTotals
 from app.domain.message_emails import UNREAD_EMAIL_DELAY
 from app.domain.push import MESSAGE_PUSH_DELAY
 from app.infra.db.chat_store import (
@@ -42,7 +42,7 @@ from app.infra.db.chat_store import (
     not_connected,
     people,
     thread_page,
-    unread_total,
+    unread_totals,
 )
 from app.infra.db.chat_writer import mark_read, send_message
 from app.infra.db.message_emails import queue_instant_email
@@ -61,11 +61,12 @@ async def own_chats(
 ) -> ChatPage:
     me: UUID = user["id"]
     rows = [ChatRead.of(row, me, hidden=hidden) for row in await chat_rows(session, me, _now())]
-    return ChatPage(data=rows, total_unread=sum(row.unread for row in rows))
+    totals = UnreadTotals.of(row.unread for row in rows)
+    return ChatPage(data=rows, total_unread=totals.total, unread_chats=totals.chats)
 
 
-async def own_unread(user: CurrentUserDep, session: SessionDep) -> int:
-    return await unread_total(session, user["id"])
+async def own_unread(user: CurrentUserDep, session: SessionDep) -> UnreadTotals:
+    return await unread_totals(session, user["id"])
 
 
 async def own_people(
@@ -201,7 +202,7 @@ async def message_file_download(
 
 
 OwnChatsDep = Annotated[ChatPage, Depends(own_chats)]
-OwnUnreadDep = Annotated[int, Depends(own_unread)]
+OwnUnreadDep = Annotated[UnreadTotals, Depends(own_unread)]
 OwnPeopleDep = Annotated[list[PersonRead], Depends(own_people)]
 OwnThreadDep = Annotated[ThreadRead, Depends(own_thread)]
 SentMessageDep = Annotated[tuple[MessageRead, bool], Depends(sent_message)]
