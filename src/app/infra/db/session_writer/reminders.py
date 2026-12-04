@@ -29,6 +29,7 @@ from app.infra.db.models.sessions import (
     Session,
 )
 from app.infra.db.outbox import enqueue
+from app.infra.db.pending_requests import upcoming_session
 from app.infra.db.review_eligibility import already_reviewed
 
 logger = logging.getLogger(__name__)
@@ -85,6 +86,27 @@ def schedule_session_reminders(
         else:
             published += 1
     return published
+
+
+async def upcoming_confirmed(
+    session: AsyncSession, *, now: dt.datetime
+) -> list[tuple[UUID, dt.datetime]]:
+    """Every confirmed session still ahead, ``(id, starts_at)``, soonest first:
+    whose reminders an operator may publish again.
+
+    For a scheduler that refused some when they were confirmed: QStash's free
+    plan refused any message more than 7 days ahead, so a booking confirmed
+    further out than that lost its later reminders (2026-12-03). Publishing a
+    session's reminders a second time is safe: the callback re-reads the
+    status, and ``uq_outbox_events_reminder`` queues each reminder once per
+    recipient however many callbacks arrive.
+    """
+    rows = await session.execute(
+        select(Session.id, Session.starts_at)
+        .where(*upcoming_session(now))
+        .order_by(Session.starts_at, Session.id)
+    )
+    return [(row.id, row.starts_at) for row in rows]
 
 
 async def remind_before_session(session: AsyncSession, session_id: UUID, kind: str) -> bool:
