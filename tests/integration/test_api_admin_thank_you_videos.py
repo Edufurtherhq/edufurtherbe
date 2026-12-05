@@ -65,6 +65,7 @@ FIELDS = {
     "id",
     "campaign",
     "status",
+    "mentee_id",
     "mentee_first_name",
     "mentee_last_name",
     "mentor_id",
@@ -168,6 +169,7 @@ async def test_the_list_names_both_people_and_never_the_token(
     assert item["status"] == "uploaded"
     assert (item["mentee_first_name"], item["mentee_last_name"]) == ("Amaka", "Okafor")
     assert (item["mentor_first_name"], item["mentor_last_name"]) == ("Tunde", "Bello")
+    assert item["mentee_id"] == str(invite.mentee_id)
     assert item["mentor_id"] == str(invite.mentor_id)
     assert item["consent_version"] == "v0"
     assert item["consent_at"] is not None
@@ -496,6 +498,9 @@ async def test_a_deleted_persons_clip_is_not_listed_watched_or_judged(
     response = await wired.client.post(at(hidden, "withdraw"), headers=headers)
     assert response.status_code == 200, response.text
     assert response.json()["status"] == "withdrawn"
+    # A deleted mentee has no id to credit; a deleted mentor's mentee still does.
+    expected = None if gone == "mentee" else str(hidden.mentee_id)
+    assert response.json()["mentee_id"] == expected
     assert wired.mux.deleted == ["old-asset"]
 
 
