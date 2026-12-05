@@ -44,6 +44,7 @@ def pair(
         mentee_id=uid(mentee),
         sessions_in_window=window,
         sessions_all_time=window if total is None else total,
+        minutes_all_time=45 * (window if total is None else total),
         reviewed=reviewed,
         last_session_at=NOW - dt.timedelta(days=days_ago),
     )

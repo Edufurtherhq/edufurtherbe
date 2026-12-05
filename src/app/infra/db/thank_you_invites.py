@@ -85,7 +85,7 @@ from app.infra.db.models.sessions import Session
 from app.infra.db.models.thank_you_videos import ThankYouVideoInvite
 from app.infra.db.models.user import User
 from app.infra.db.review_stats import published
-from app.infra.db.session_stats import completed
+from app.infra.db.session_stats import completed, counted_minutes
 
 __all__ = [
     "InviteCandidates",
@@ -124,11 +124,13 @@ class InviteCandidates:
 
 @dataclass(frozen=True, slots=True)
 class SeedCampaign:
-    """One run's campaign: its name, Emailit audience, links' expiry and origin."""
+    """One run's campaign: its name, Emailit audience, links' expiry and origin.
+
+    ``expires_at`` is ``None`` only on a dry run, which writes nothing."""
 
     name: str
     audience_id: str
-    expires_at: dt.datetime
+    expires_at: dt.datetime | None
     app_base_url: str
 
 
@@ -160,7 +162,8 @@ async def invite_candidates(
     session: AsyncSession, *, since: dt.datetime, now: dt.datetime
 ) -> InviteCandidates:
     """Every pair of sendable people with a completed session that has started,
-    counted in the window from ``since`` and all time."""
+    counted in the window from ``since`` and all time, with their all-time
+    minutes."""
     reviewed = exists().where(published(Session.mentor_id), Review.reviewed_by == Session.mentee_id)
     rows = await session.execute(
         select(
@@ -168,6 +171,7 @@ async def invite_candidates(
             Session.mentee_id,
             func.count().filter(Session.starts_at >= since).label("in_window"),
             func.count().label("all_time"),
+            func.sum(counted_minutes()).label("minutes"),
             reviewed.label("reviewed"),
             func.max(Session.starts_at).label("last_at"),
             _MENTOR.first_name.label("mentor_first"),
@@ -193,6 +197,7 @@ async def invite_candidates(
                 mentee_id=row.mentee_id,
                 sessions_in_window=row.in_window,
                 sessions_all_time=row.all_time,
+                minutes_all_time=row.minutes,
                 reviewed=row.reviewed,
                 last_session_at=row.last_at,
             )
@@ -287,6 +292,8 @@ async def create_and_push_invites(
     ``reaches`` is `recipient_guard`'s answer: outside production a mentee it
     refuses gets **no invite at all**, since a link nobody can be sent would
     still make every later run skip them as invited."""
+    if campaign.expires_at is None:
+        raise ValueError("an invite's link needs an expiry")
     report = SeedReport()
     trigger = send_tag(campaign.name)
     for pair in chosen:
@@ -320,6 +327,10 @@ async def create_and_push_invites(
                 "mentor_first_name": names["mentor_first_name"],
                 "upload_link": upload_link(campaign.app_base_url, token),
                 "campaign": campaign.name,
+                # "You had 4 sessions with them, 180 minutes": strings, as
+                # every custom field is.
+                "session_count": str(pair.sessions_all_time),
+                "session_minutes": str(pair.minutes_all_time),
             },
         )
         tags = (mentor_tag(mentor.slug, pair.mentor_id), campaign_tag(campaign.name))

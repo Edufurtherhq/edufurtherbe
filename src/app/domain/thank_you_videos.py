@@ -40,7 +40,6 @@ __all__ = [
     "ADMIN_PLAYBACK_LIFETIME",
     "CLOSED_STATUSES",
     "DEFAULT_CAMPAIGN",
-    "DEFAULT_EXPIRES_ON",
     "DEFAULT_TOP",
     "DEFAULT_WINDOW_MONTHS",
     "LENGTH_SLACK_SECONDS",
@@ -90,8 +89,6 @@ UPLOAD_PATH = "/thank-you/{token}"
 DEFAULT_CAMPAIGN = "thank-you-2026"
 DEFAULT_WINDOW_MONTHS = 18
 DEFAULT_TOP = 5
-#: The 2026 links work through the last day of January 2027, UTC.
-DEFAULT_EXPIRES_ON = dt.date(2027, 1, 31)
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,6 +99,10 @@ class PairStats:
     mentee_id: UUID
     sessions_in_window: int
     sessions_all_time: int
+    #: Their minutes together over those all-time sessions, each counted as
+    #: `session_stats.counted_minutes` counts it: never unknown, since a
+    #: session's booked length is `NOT NULL`.
+    minutes_all_time: int
     #: The mentee left a review of this mentor that still stands.
     reviewed: bool
     last_session_at: dt.datetime

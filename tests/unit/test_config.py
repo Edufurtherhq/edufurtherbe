@@ -563,3 +563,23 @@ def test_thank_you_reviewers_are_a_comma_separated_list_of_addresses() -> None:
 def test_a_thank_you_reviewer_that_is_not_an_address_is_refused_at_start_up() -> None:
     with pytest.raises(PydanticValidationError, match="thank_you_review_emails"):
         Settings(_env_file=None, thank_you_review_emails="a@example.com, not-an-address")
+
+
+def test_the_thank_you_link_expiry_is_a_date_read_from_the_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The seed's default last day the links work: unset (or blank) is no date."""
+    monkeypatch.setenv("THANK_YOU_EXPIRES_ON", "2027-01-31")
+    assert Settings(_env_file=None).thank_you_expires_on == dt.date(2027, 1, 31)
+    monkeypatch.setenv("THANK_YOU_EXPIRES_ON", "  ")
+    assert Settings(_env_file=None).thank_you_expires_on is None
+    monkeypatch.delenv("THANK_YOU_EXPIRES_ON")
+    assert Settings(_env_file=None).thank_you_expires_on is None
+
+
+def test_a_thank_you_link_expiry_that_is_not_a_date_is_refused_at_start_up(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("THANK_YOU_EXPIRES_ON", "31/01/2027")
+    with pytest.raises(PydanticValidationError, match="THANK_YOU_EXPIRES_ON"):
+        Settings(_env_file=None)

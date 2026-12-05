@@ -3,6 +3,12 @@
     railway run uv run python scripts/seed_thank_you_invites.py            # dry run: counts
     railway run uv run python scripts/seed_thank_you_invites.py --apply   # THANK_YOU_AUDIENCE_ID
     railway run uv run python scripts/seed_thank_you_invites.py --apply --audience-id aud_x
+    railway run uv run python scripts/seed_thank_you_invites.py --apply --expires 2027-01-31
+
+The links stop at the end (UTC) of ``--expires``, else of THANK_YOU_EXPIRES_ON;
+with neither, ``--apply`` refuses. Each mentee's Emailit contact carries
+``session_count`` and ``session_minutes``: their completed sessions with the
+mentor, all time, and those sessions' minutes.
 
 Who is invited is `domain.thank_you_videos.choose_invites`; the read and the
 write are `infra.db.thank_you_invites`, whose docstring says how a re-run and a
@@ -26,7 +32,6 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from app.core.config import get_settings
 from app.domain.thank_you_videos import (
     DEFAULT_CAMPAIGN,
-    DEFAULT_EXPIRES_ON,
     DEFAULT_TOP,
     DEFAULT_WINDOW_MONTHS,
     assign_mentors,
@@ -51,6 +56,7 @@ CHECK_TRIGGER = (
     "check in Emailit whether the ty-send tag was applied; if not, add it by hand; "
     "do not re-run for this person"
 )
+UNSET_EXPIRY = "unset: --apply refuses"
 DELETE_BY_HAND = "delete this thank_you_video_invites row by hand; its link was never sent"
 
 
@@ -74,6 +80,8 @@ async def run(
     print(f"mentees assigned     {len(assign_mentors(found.pairs))}")
     print(f"already invited      {len(invited)} (in this campaign, any run)")
     print(f"invites to create    {len(new)}")
+    stops = campaign.expires_at
+    print(f"links stop at        {f'{stops:%Y-%m-%d %H:%M} UTC' if stops else UNSET_EXPIRY}")
     per_mentor = Counter(pair.mentor_id for pair in new)
     for mentor_id, n in sorted(per_mentor.items(), key=lambda item: (-item[1], str(item[0]))):
         name = (found.people[mentor_id].first_name or "").strip() or NO_NAME
@@ -114,9 +122,15 @@ async def _main(args: argparse.Namespace) -> int:
     audiences = audiences_for(settings)
     # One audience for the seed and the reminders: the setting, unless named here.
     audience_id = args.audience_id or settings.thank_you_audience_id
+    # The flag, else the setting; never a built-in date (a stale one sends
+    # live links that die early).
+    expires_on = args.expires or settings.thank_you_expires_on
     if args.apply:
         if not audience_id:
             print("--apply needs --audience-id or THANK_YOU_AUDIENCE_ID")
+            return EXIT_REFUSED
+        if expires_on is None:
+            print("--apply needs --expires or THANK_YOU_EXPIRES_ON: the links would never stop")
             return EXIT_REFUSED
         if isinstance(audiences, NullAudiences):
             print("--apply needs EMAILIT_API_KEY: nothing would reach Emailit")
@@ -127,7 +141,7 @@ async def _main(args: argparse.Namespace) -> int:
     campaign = SeedCampaign(
         name=args.campaign,
         audience_id=audience_id or "",
-        expires_at=end_of_day(args.expires),
+        expires_at=end_of_day(expires_on) if expires_on else None,
         app_base_url=settings.app_base_url or "",
     )
     engine = create_database_engine(settings)
@@ -159,8 +173,10 @@ def main() -> int:
     parser.add_argument(
         "--expires",
         type=dt.date.fromisoformat,
-        default=DEFAULT_EXPIRES_ON,
-        help="Last day the links work, YYYY-MM-DD, through its end in UTC.",
+        help=(
+            "Last day the links work, YYYY-MM-DD, through its end in UTC; "
+            "THANK_YOU_EXPIRES_ON if not given. Needed with --apply."
+        ),
     )
     args = parser.parse_args()
     configure_streams()

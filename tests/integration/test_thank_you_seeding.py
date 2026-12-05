@@ -26,7 +26,7 @@ from tests.emailit_fakes import FakeAudiences
 from tests.integration.factories import add_session
 
 from app.core.config import Settings
-from app.domain.thank_you_videos import PairStats, choose_invites
+from app.domain.thank_you_videos import PairStats, choose_invites, end_of_day
 from app.infra.clients.emailit_audiences import (
     AudienceOutcome,
     EmailitError,
@@ -85,8 +85,11 @@ async def session_at(
     starts_at: dt.datetime,
     *,
     status: str = "completed",
-) -> None:
-    await add_session(engine, mentor, mentee=mentee, starts_at=starts_at, status=status)
+    minutes: int = 45,
+) -> UUID:
+    return await add_session(
+        engine, mentor, mentee=mentee, starts_at=starts_at, status=status, minutes=minutes
+    )
 
 
 async def candidates(engine: AsyncEngine, since: dt.datetime = SINCE) -> InviteCandidates:
@@ -146,6 +149,7 @@ async def test_a_pairs_stats_are_read(db_engine: AsyncEngine) -> None:
         mentee_id=mentee,
         sessions_in_window=2,
         sessions_all_time=3,
+        minutes_all_time=135,
         reviewed=True,
         last_session_at=last,
     )
@@ -185,6 +189,29 @@ async def test_only_completed_sessions_that_have_started_count(db_engine: AsyncE
 
     assert pair is not None
     assert (pair.sessions_in_window, pair.sessions_all_time) == (1, 1)
+
+
+async def test_a_pairs_minutes_are_its_completed_sessions_counted_minutes(
+    db_engine: AsyncEngine,
+) -> None:
+    """All time, the sessions the count reads, each the longer of booked and
+    measured (`session_stats.counted_minutes`), as the mentee's dashboard sums."""
+    mentor, mentee = await person(db_engine, "mentor"), await person(db_engine, "mentee")
+    await session_at(db_engine, mentor, mentee, NOW - dt.timedelta(days=5), minutes=45)
+    measured = await session_at(db_engine, mentor, mentee, NOW - dt.timedelta(days=400), minutes=60)
+    await sql(db_engine, "UPDATE sessions SET measured_minutes = 75 WHERE id = :s", s=measured)
+    shorter = await session_at(db_engine, mentor, mentee, NOW - dt.timedelta(days=9), minutes=30)
+    await sql(db_engine, "UPDATE sessions SET measured_minutes = 10 WHERE id = :s", s=shorter)
+    for status in ("cancelled", "no_show"):
+        await session_at(
+            db_engine, mentor, mentee, NOW - dt.timedelta(days=6), status=status, minutes=50
+        )
+    await session_at(db_engine, mentor, mentee, NOW + dt.timedelta(days=2), minutes=40)
+
+    pair = pair_of(await candidates(db_engine), mentor, mentee)
+
+    assert pair is not None
+    assert (pair.sessions_all_time, pair.minutes_all_time) == (3, 45 + 75 + 30)
 
 
 async def test_a_pair_with_no_completed_session_is_absent(db_engine: AsyncEngine) -> None:
@@ -291,6 +318,8 @@ async def test_an_invite_is_created_and_pushed(db_engine: AsyncEngine) -> None:
     assert token.encode() not in bytes(invite["token_hash"])
     assert contact.custom_fields["mentor_first_name"] == "Grace"
     assert contact.custom_fields["campaign"] == run_of.name
+    assert contact.custom_fields["session_count"] == "1"
+    assert contact.custom_fields["session_minutes"] == "45"
     assert audiences.added == [(email, "aud_1")]
     assert audiences.tags == [
         (email, (f"ty-mentor-grace-{mentor.hex}", f"ty-{run_of.name}")),
@@ -647,11 +676,36 @@ def args(**kw: Any) -> argparse.Namespace:
     return argparse.Namespace(**{**defaults, **kw})
 
 
-def settings_with(*, key: str | None = "k", origin: str | None = ORIGIN) -> Settings:
+def settings_with(
+    *, key: str | None = "k", origin: str | None = ORIGIN, expires_on: dt.date | None = None
+) -> Settings:
     base = Settings(_env_file=None)  # type: ignore[call-arg]
     return base.model_copy(
-        update={"emailit_api_key": SecretStr(key) if key else None, "app_base_url": origin}
+        update={
+            "emailit_api_key": SecretStr(key) if key else None,
+            "app_base_url": origin,
+            "thank_you_expires_on": expires_on,
+        }
     )
+
+
+def recorded_run(monkeypatch: pytest.MonkeyPatch, configured: Settings) -> dict[str, Any]:
+    """`_main` against ``configured``, with `run` replaced by a recorder."""
+    monkeypatch.setattr(script, "get_settings", lambda: configured)
+
+    class Engine:
+        async def dispose(self) -> None:
+            return None
+
+    monkeypatch.setattr(script, "create_database_engine", lambda _s: Engine())
+    given: dict[str, Any] = {}
+
+    async def recorded(**kw: Any) -> int:
+        given.update(kw)
+        return 0
+
+    monkeypatch.setattr(script, "run", recorded)
+    return given
 
 
 @pytest.mark.parametrize(
@@ -674,6 +728,79 @@ async def test_apply_is_refused_without_what_it_needs(
 
     assert await script._main(args(**given)) == EXIT_REFUSED
     assert "--apply needs" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("flag", "setting", "expected"),
+    [
+        (None, dt.date(2027, 2, 28), dt.date(2027, 2, 28)),
+        (dt.date(2027, 3, 15), dt.date(2027, 2, 28), dt.date(2027, 3, 15)),
+        (dt.date(2027, 3, 15), None, dt.date(2027, 3, 15)),
+    ],
+    ids=["setting", "flag-overrides", "flag-alone"],
+)
+async def test_the_links_expire_at_the_end_of_the_flag_s_day_else_the_setting_s(
+    monkeypatch: pytest.MonkeyPatch,
+    flag: dt.date | None,
+    setting: dt.date | None,
+    expected: dt.date,
+) -> None:
+    given = recorded_run(monkeypatch, settings_with(expires_on=setting))
+
+    assert await script._main(args(expires=flag)) == 0
+    assert given["campaign"].expires_at == end_of_day(expected)
+
+
+async def test_apply_is_refused_without_a_link_expiry(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """No built-in default: a stale one would send live links that die early."""
+    given = recorded_run(monkeypatch, settings_with(expires_on=None))
+
+    assert await script._main(args(expires=None)) == EXIT_REFUSED
+    assert "--apply needs --expires or THANK_YOU_EXPIRES_ON" in capsys.readouterr().out
+    assert given == {}
+
+
+async def test_the_dry_run_needs_no_link_expiry(
+    db_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    given = recorded_run(monkeypatch, settings_with(expires_on=None))
+
+    assert await script._main(args(apply=False, expires=None)) == 0
+    assert given["campaign"].expires_at is None
+    given["engine"] = db_engine
+    await run(**given)
+    assert "links stop at        unset: --apply refuses" in capsys.readouterr().out
+
+
+async def test_no_invite_is_written_without_a_link_expiry(db_engine: AsyncEngine) -> None:
+    chosen, found, _, mentee = await a_chosen_pair(db_engine)
+    audiences = FakeAudiences()
+    undated = dataclasses.replace(campaign(), expires_at=None)
+
+    with pytest.raises(ValueError, match="expiry"):
+        await seed(db_engine, chosen, found, audiences=audiences, campaign=undated)
+
+    assert await invites_of(db_engine, mentee) == []
+    assert audiences.calls == []
+
+
+async def test_the_dry_run_prints_the_day_the_links_stop(
+    db_engine: AsyncEngine, capsys: pytest.CaptureFixture[str]
+) -> None:
+    await run(
+        engine=db_engine,
+        audiences=FakeAudiences(),
+        apply=False,
+        campaign=campaign(),
+        window_months=18,
+        top=5,
+        now=NOW,
+        reaches=None,
+    )
+
+    assert "links stop at        2027-02-01 00:00 UTC" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("environment", ["staging", "production"])
