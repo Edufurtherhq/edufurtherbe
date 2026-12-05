@@ -19,7 +19,8 @@ class FakeAudiences:
             raise ``error``; ``outcome`` is what `add_to_audience` answers; ``listed`` is
         what `subscribers` lists, by audience; ``standings`` what `standing`
     answers, by ``(email, audience)`` (``None``, not a member, otherwise);
-    ``missing`` the addresses `tag_contact` finds no contact for."""
+    ``missing`` the addresses `tag_contact` and `untag_contact` find no
+    contact for."""
 
     configured = True
 
@@ -78,6 +79,14 @@ class FakeAudiences:
             return AudienceOutcome.NO_CONTACT
         self.tags.append((email, tuple(tags)))
         return AudienceOutcome.ADDED
+
+    def untag_contact(self, email: str, tags: Sequence[str]) -> AudienceOutcome:
+        """`NO_CONTACT` for an address in ``missing``, else untagged."""
+        self._check("untag_contact", email)
+        if email in self.missing:
+            return AudienceOutcome.NO_CONTACT
+        self.untagged.append((email, tuple(tags)))
+        return AudienceOutcome.REMOVED
 
     def retag(self, email: str, tag: str, audience_id: str) -> AudienceOutcome:
         """Answers ``outcome``; retagged only when that is ``ADDED``."""

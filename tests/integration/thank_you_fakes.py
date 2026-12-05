@@ -116,14 +116,20 @@ async def an_invite(
     mentee_deleted: bool = False,
     campaign: str = "thank-you-2026",
     mentor_id: UUID | None = None,
+    mentee_of: Invite | None = None,
 ) -> Invite:
-    """An invite between a new mentee and a new mentor (or ``mentor_id``).
+    """An invite between a new mentee (or ``mentee_of``'s, in another
+    ``campaign``) and a new mentor (or ``mentor_id``).
     Past ``invited`` it holds a consented clip: asset ``old-asset``, playback
     ``old-playback``, and a review time."""
     token = secrets.token_urlsafe(32)
-    email = f"ty-{uuid4().hex[:8]}@example.test"
+    email = f"ty-{uuid4().hex[:8]}@example.test" if mentee_of is None else mentee_of.mentee_email
     async with engine.begin() as conn:
-        mentee = await add_user(conn, email, first_name="Amaka", last_name="Okafor")
+        mentee = (
+            await add_user(conn, email, first_name="Amaka", last_name="Okafor")
+            if mentee_of is None
+            else mentee_of.mentee_id
+        )
         mentor = mentor_id or await add_user(
             conn, f"m-{uuid4().hex[:8]}@example.test", first_name="Tunde", last_name="Bello"
         )

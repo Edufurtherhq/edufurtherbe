@@ -32,11 +32,15 @@ from sqlalchemy import (
     and_,
     column,
     delete,
+    func,
     literal,
+    literal_column,
+    not_,
     or_,
     select,
     text,
     true,
+    tuple_,
     update,
     values,
 )
@@ -82,7 +86,7 @@ from app.infra.db.models.sessions import Session, SessionType
 from app.infra.db.models.thank_you_videos import ThankYouVideoInvite
 from app.infra.db.models.user import User
 from app.infra.db.pending_requests import request_reminder_state
-from app.infra.db.predicates import LIVE
+from app.infra.db.predicates import LIVE, erased
 from app.infra.db.push_store import forget_gone, subscriptions_for
 from app.infra.db.session_answer_rows import answer_previews
 from app.infra.db.session_store import is_a_party
@@ -104,6 +108,7 @@ __all__ = [
     "enqueue_tag",
     "forget_unsent_about",
     "stop_collecting",
+    "tag_lock_key",
     "undelivered",
 ]
 
@@ -137,6 +142,13 @@ TAG_CHANNELS = (Channel.EMAILIT_TAG,)
 
 #: The `outbox_events.event_type` of a contact tag (`enqueue_tag`).
 EMAILIT_TAG_EVENT = "emailit_tag"
+
+#: The `error_detail` of a tag row a later row for its contact and tag decides.
+SUPERSEDED = "superseded"
+
+#: `_tag`'s answer for a row whose contact and tag another drain holds: left
+#: pending and untouched, never a status written.
+HELD = "held"
 
 #: Members synced per hourly `sync-emailit-members` run: each is about six
 #: Emailit calls, and the run's deadline stops it sooner if they are slow. 24
@@ -209,10 +221,20 @@ async def enqueue_tag(
     entity_id: UUID,
     recipient_id: UUID,
     tag: str,
+    remove: bool = False,
 ) -> None:
-    """Record that this person's Emailit contact is owed ``tag`` (decision
-    372). Does not commit: queued in the transaction of the fact that earns
-    it, so it is owed once. The recipient is an id, as in `enqueue`."""
+    """Record that this person's Emailit contact is owed ``tag``, or with
+    ``remove`` its removal (decision 372). Does not commit: queued in the
+    transaction of the fact that earns or loses it, so it is owed once. The
+    recipient is an id, as in `enqueue`.
+
+    **Stamped when written** (`clock_timestamp()`, not the transaction's
+    start), so a removal that waited on the invite's lock for an add to
+    commit is still later than that add: the drain goes by this order.
+    """
+    payload: dict[str, Any] = {"recipient_id": str(recipient_id), "tag": tag}
+    if remove:
+        payload["remove"] = True
     await _insert(
         session,
         [
@@ -221,7 +243,8 @@ async def enqueue_tag(
                 "entity_type": entity_type,
                 "entity_id": entity_id,
                 "destination": Channel.EMAILIT_TAG,
-                "payload": {"recipient_id": str(recipient_id), "tag": tag},
+                "payload": payload,
+                "created_at": func.clock_timestamp(),
             }
         ],
     )
@@ -624,15 +647,29 @@ async def drain_emailit_tags(
     now: dt.datetime,
     ids: Sequence[UUID] | None = None,
 ) -> dict[str, int]:
-    """Add the queued contact tags (decision 372). Counts by outcome. Does not
-    commit. Narrowed to ``ids`` like `drain`; only `TAG_CHANNELS` rows.
+    """Add or remove the queued contact tags (decision 372), oldest first.
+    Counts by outcome. Does not commit. Narrowed to ``ids`` like `drain`; only
+    `TAG_CHANNELS` rows.
+
+    **The latest row for a contact and tag wins**: a row with a later one for
+    the same recipient and tag, pending or sent, is `skipped` as `SUPERSEDED`,
+    so an add retried after the removal that followed it cannot put the tag
+    back. A later row that ended skipped or failed changed nothing at Emailit,
+    so it decides nothing either.
+
+    **One drain at a time per contact and tag** (`_claim`): a row whose contact
+    and tag another drain holds is left pending, no attempt spent, for the next
+    sweep, so a request's send and the sweep's can never reach Emailit out of
+    order. The check above is made once the claim is held.
 
     **Any failure is that row's**, retried by the next sweep under
     `MAX_ATTEMPTS` as a message is, so one bad row never stops the rest. **No
     contact at Emailit is final** (`AudienceOutcome.NO_CONTACT`, `skipped`): no
     retry can create the contact, and a tag only matters to an automation the
-    contact is in; `undelivered` counts it for the alert. A recipient no longer
-    live is skipped like a message's. Logs carry the entity id, never the address.
+    contact is in; `undelivered` counts an add's for the alert. A recipient no
+    longer live is skipped like a message's, except that a removal still
+    reaches a soft-deleted one until the purge. Logs carry the entity id, never
+    the address.
     """
     counts = {"sent": 0, "skipped": 0, "failed": 0}
     for row in await _pending(session, TAG_CHANNELS, entity_id=None, kind=None, ids=ids):
@@ -640,10 +677,16 @@ async def drain_emailit_tags(
             status, why = await _tag(session, row, audiences)
         except Exception as exc:
             status, why = "failed", str(exc)[:500]
-        if status != "sent":
+        extra = {"entity_id": str(row["entity_id"]), "outcome": status, "reason": why}
+        if status == HELD:
+            logger.info("emailit tag held by another drain", extra=extra)
+            continue
+        if why == SUPERSEDED:
+            logger.info("emailit tag superseded", extra=extra)
+        elif status != "sent":
             logger.warning(
-                "emailit tag not added",
-                extra={"entity_id": str(row["entity_id"]), "outcome": status, "reason": why},
+                "emailit tag not removed" if _removes(row) else "emailit tag not added",
+                extra=extra,
             )
         await _finish(
             session, row["id"], status, row["attempts"], why, sent_at=now if why is None else None
@@ -652,16 +695,68 @@ async def drain_emailit_tags(
     return counts
 
 
+def tag_lock_key(recipient: UUID, tag: str) -> str:
+    """What `_claim` locks for one contact and tag, hashed by the database."""
+    return f"emailit_tag:{recipient}:{tag}"
+
+
+async def _claim(session: AsyncSession, recipient: UUID, tag: str) -> bool:
+    """Hold this contact and tag until the drain commits, or ``False`` if
+    another drain holds it. **The try form, never a wait**: one drain holds
+    several contacts at once, in its own order, so waiting could deadlock."""
+    key = func.hashtextextended(tag_lock_key(recipient, tag), 0)
+    return bool(await session.scalar(select(func.pg_try_advisory_xact_lock(key))))
+
+
+def _removes(row: Any) -> bool:
+    """Whether a tag row removes its tag rather than adding it."""
+    return row["payload"].get("remove") is True
+
+
 async def _tag(session: AsyncSession, row: Any, audiences: AudiencesPort) -> tuple[str, str | None]:
-    """Tag one row's recipient: the outcome and why."""
+    """Add or remove one row's tag at its recipient: the outcome and why, or
+    `HELD` with the row left as it was."""
     recipient = UUID(str(row["payload"]["recipient_id"]))
-    address = await _address_for(session, recipient, Channel.EMAIL)
+    tag = str(row["payload"]["tag"])
+    if not await _claim(session, recipient, tag):
+        return HELD, None
+    if await _superseded(session, row, recipient, tag):
+        return "skipped", SUPERSEDED
+    address = await _address_for(session, recipient, Channel.EMAIL, live_only=not _removes(row))
     if address is None:
         return "skipped", "no address"
-    added = await asyncio.to_thread(audiences.tag_contact, address, [row["payload"]["tag"]])
-    if added is AudienceOutcome.ADDED:
+    if _removes(row):
+        call, done = audiences.untag_contact, AudienceOutcome.REMOVED
+    else:
+        call, done = audiences.tag_contact, AudienceOutcome.ADDED
+    outcome = await asyncio.to_thread(call, address, [tag])
+    if outcome is done:
         return "sent", None
-    return "skipped", added.value
+    return "skipped", outcome.value
+
+
+def _payload_text(key: str) -> ColumnElement[Any]:
+    """``payload ->> 'key'`` with the key a literal, as `ix_outbox_events_tag_contact`
+    is written, so even a generic plan matches the index."""
+    return OutboxEvent.payload.op("->>")(literal_column(f"'{key}'"))
+
+
+async def _superseded(session: AsyncSession, row: Any, recipient: UUID, tag: str) -> bool:
+    """Whether a later tag row, pending or sent, exists for this recipient and
+    tag: that row decides the contact's tag, not this one."""
+    later = await session.scalar(
+        select(OutboxEvent.id)
+        .where(
+            # A literal, so the index's partial predicate is implied.
+            OutboxEvent.destination == literal_column(f"'{Channel.EMAILIT_TAG.value}'"),
+            _payload_text("recipient_id") == str(recipient),
+            _payload_text("tag") == tag,
+            OutboxEvent.status.in_(("pending", "sent")),
+            tuple_(OutboxEvent.created_at, OutboxEvent.id) > tuple_(row["created_at"], row["id"]),
+        )
+        .limit(1)
+    )
+    return later is not None
 
 
 def undelivered() -> ColumnElement[bool]:
@@ -674,6 +769,8 @@ def undelivered() -> ColumnElement[bool]:
             OutboxEvent.destination.in_(TAG_CHANNELS),
             OutboxEvent.status == "skipped",
             OutboxEvent.error_detail == AudienceOutcome.NO_CONTACT.value,
+            # No contact holds no tag: a removal is done, not owed.
+            _payload_text("remove").is_distinct_from("true"),
         ),
     )
 
@@ -779,7 +876,8 @@ async def _pending(
                     OutboxEvent.payload["kind"].astext == kind if kind is not None else true(),
                     OutboxEvent.id.in_(ids) if ids is not None else true(),
                 )
-                .order_by(OutboxEvent.created_at)
+                # The id breaks a tie, so rows written together keep one order.
+                .order_by(OutboxEvent.created_at, OutboxEvent.id)
                 .limit(limit)
                 # **Skip-locked**, so two sweeps overlapping send each message
                 # once between them rather than both sending all of them. The
@@ -1072,8 +1170,11 @@ async def _names_for(
     }
 
 
-async def _address_for(session: AsyncSession, user_id: UUID, channel: Channel) -> str | None:
-    """Where to reach this person on this channel, or ``None``.
+async def _address_for(
+    session: AsyncSession, user_id: UUID, channel: Channel, *, live_only: bool = True
+) -> str | None:
+    """Where to reach this person on this channel, or ``None``. Without
+    ``live_only``, a soft-deleted account too until it is purged (`erased`).
 
     **WhatsApp always returns ``None`` today**, and that is the data rather than
     a stub: the three `phone_*` columns are deferred, so nobody has a number.
@@ -1083,7 +1184,9 @@ async def _address_for(session: AsyncSession, user_id: UUID, channel: Channel) -
     if channel is not Channel.EMAIL:
         return None
     return (
-        await session.execute(select(User.email).where(User.id == user_id, LIVE))
+        await session.execute(
+            select(User.email).where(User.id == user_id, LIVE if live_only else not_(erased(User)))
+        )
     ).scalar_one_or_none()
 
 

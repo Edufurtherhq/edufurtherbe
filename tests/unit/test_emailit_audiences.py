@@ -445,6 +445,33 @@ def test_a_refused_tag_on_a_held_contact_raises() -> None:
 
 def test_tagging_with_no_provider_is_not_configured() -> None:
     assert NullAudiences().tag_contact(EMAIL, ["x"]) is AudienceOutcome.NOT_CONFIGURED
+    assert NullAudiences().untag_contact(EMAIL, ["x"]) is AudienceOutcome.NOT_CONFIGURED
+
+
+def test_untagging_a_contact_reads_it_then_removes_the_tags() -> None:
+    seen: list[httpx.Request] = []
+    client = emailit(
+        {
+            ("GET", f"/v2/contacts/{ENCODED}"): httpx.Response(200, json=contact()),
+            ("DELETE", f"/v2/contacts/{ENCODED}/tags"): httpx.Response(200, json={}),
+        },
+        seen,
+    )
+
+    outcome = client.untag_contact(" Goodness@Example.test ", ["video-approved"])
+
+    assert outcome is AudienceOutcome.REMOVED
+    assert [r.method for r in seen] == ["GET", "DELETE"]
+    assert body(seen[1]) == {"tags": ["video-approved"]}
+
+
+def test_untagging_a_contact_emailit_does_not_hold_is_no_contact_and_sends_nothing() -> None:
+    """The same final outcome as adding (decision 372)."""
+    seen: list[httpx.Request] = []
+    client = emailit({("GET", f"/v2/contacts/{ENCODED}"): NOT_FOUND}, seen)
+
+    assert client.untag_contact(EMAIL, ["video-approved"]) is AudienceOutcome.NO_CONTACT
+    assert [r.method for r in seen] == ["GET"]
 
 
 TAGS = f"/v2/contacts/{ENCODED}/tags"

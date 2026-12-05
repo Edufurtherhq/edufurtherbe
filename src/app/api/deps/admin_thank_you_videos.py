@@ -11,9 +11,13 @@ action; a reason is never logged, since it may name people.
 **A withdrawal deletes the clip at the host first**, holding the invite's lock
 across the call so no clip is recorded between the deletion and the write. A
 host failure answers `502` with the row unchanged, for the admin to retry; a
-second withdrawal is answered as the first, calling nobody. The marketing
-provider is left alone: the mentee keeps the tags they had, since the link
-the automation sent no longer opens.
+second withdrawal is answered as the first, calling nobody.
+
+**The approved tag follows the status** (`APPROVED_TAG`, the first-five bonus
+counts it): becoming approved queues it, for a live mentee, and leaving
+approved, by a rejection or a withdrawal, queues its removal for any mentee
+not yet purged, in the same transaction as the write (`follow_approval`). The
+mentee keeps every other tag they had.
 """
 
 from __future__ import annotations
@@ -49,6 +53,7 @@ from app.domain.thank_you_videos import ADMIN_PLAYBACK_LIFETIME, DEFAULT_CAMPAIG
 from app.infra.clients.video_host import VideoHostPort, VideoHostUnavailableError
 from app.infra.db.thank_you_video_store import (
     admin_invite,
+    follow_approval,
     list_invites,
     lock_for_withdrawal,
     playable,
@@ -133,15 +138,14 @@ def _reviewing(
         body: Annotated[ThankYouReviewWrite | None, Body()] = None,
     ) -> AdminThankYouVideoRead:
         reason = None if body is None else body.reason
-        written = await review(
-            session, invite_id, verdict=verdict, reviewer=admin_id, reason=reason
-        )
-        if written is None:
+        was = await review(session, invite_id, verdict=verdict, reviewer=admin_id, reason=reason)
+        if was is None:
             await session.rollback()
             current = await _read(session, invite_id)
             raise VideoNotReviewableError(
                 f"this invite is {current.status.value}, with no clip to review"
             )
+        await follow_approval(session, invite_id, was, verdict)
         await session.commit()
         logger.info(
             "thank-you clip reviewed",
@@ -181,6 +185,7 @@ async def withdrawn_thank_you_video(
         if asset_id is not None:
             await _delete_clip(video_host(request), invite_id, asset_id)
         await withdraw(session, invite_id)
+        await follow_approval(session, invite_id, status, ThankYouInviteStatus.WITHDRAWN)
         await session.commit()
         logger.info(
             "thank-you clip withdrawn",

@@ -32,34 +32,46 @@ deadlock. A reminder that surely did not go out puts the earlier stamp back
 
 No admin read selects the token's digest or the upload and asset ids.
 
+**The approved tag follows the status** (`follow_approval`): the review,
+the withdrawal and the purge queue it in the transaction that changes it.
+
 Nothing here commits; the caller does.
 """
 
 from __future__ import annotations
 
 import datetime as dt
+from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import and_, case, func, or_, select, update
+from sqlalchemy import and_, case, func, not_, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.domain.enums import ThankYouInviteStatus, UploadRefusal, VideoProvider
 from app.domain.thank_you_reminders import RemindSkip, last_reminded_at, remind_skip
-from app.domain.thank_you_videos import CLOSED_STATUSES, REVIEWABLE_STATUSES
+from app.domain.thank_you_videos import (
+    APPROVED_TAG,
+    CLOSED_STATUSES,
+    REVIEWABLE_STATUSES,
+    approved_tag_removal,
+)
 from app.infra.db.models.thank_you_videos import ThankYouVideoInvite
 from app.infra.db.models.user import User
-from app.infra.db.predicates import live
+from app.infra.db.outbox import THANK_YOU_INVITE, enqueue_tag
+from app.infra.db.predicates import erased, live
 
 __all__ = [
     "Claimed",
     "ClipState",
     "OpenInvite",
     "admin_invite",
+    "approved_with_mentor",
     "claim_reminder",
     "find_open_invite",
+    "follow_approval",
     "list_invites",
     "lock_clip_assets",
     "lock_clip_state",
@@ -371,18 +383,88 @@ async def review(
     verdict: ThankYouInviteStatus,
     reviewer: UUID,
     reason: str | None,
-) -> UUID | None:
-    """Store ``verdict`` while the clip is reviewable; the id, or ``None`` if
-    nothing was written. The reviewer, the time and the reason are replaced
-    together, so an earlier reason never explains a later verdict."""
+) -> ThankYouInviteStatus | None:
+    """Store ``verdict`` while the clip is reviewable; the status it replaced,
+    or ``None`` if nothing was written. The reviewer, the time and the reason
+    are replaced together, so an earlier reason never explains a later verdict.
+
+    The invite is locked first, so the status read is the one the write
+    replaced: two verdicts at once decide one after the other."""
     invite = ThankYouVideoInvite
+    was = await session.scalar(
+        select(invite.status).where(invite.id == invite_id).with_for_update()
+    )
     written = await session.execute(
         update(invite)
         .where(invite.id == invite_id, invite.status.in_(_REVIEWABLE), _both_live())
         .values(status=verdict, reviewed_by=reviewer, reviewed_at=func.now(), review_reason=reason)
         .returning(invite.id)
     )
-    return written.scalar_one_or_none()
+    return None if written.scalar_one_or_none() is None else was
+
+
+async def follow_approval(
+    session: AsyncSession,
+    invite_id: UUID,
+    was: ThankYouInviteStatus,
+    now: ThankYouInviteStatus,
+    *,
+    leaving: Collection[UUID] = (),
+) -> None:
+    """Queue `APPROVED_TAG`, or its removal, when the invite's status enters or
+    leaves approved (`approved_tag_removal`). Does not commit.
+
+    An add only for a live mentee. A removal for any mentee not erased: a
+    soft-deleted contact keeps its tags at Emailit until the purge deletes it.
+    **The tag is the mentee's, not the clip's**: no removal while another
+    approved invite of theirs remains, other than this one and ``leaving``
+    (the purge's). The mentee's row is locked first, so two invites of one
+    mentee changing at once decide one after the other."""
+    remove = approved_tag_removal(was, now)
+    if remove is None:
+        return
+    invite, other = ThankYouVideoInvite, aliased(ThankYouVideoInvite)
+    mentee = await session.scalar(select(invite.mentee_id).where(invite.id == invite_id))
+    if mentee is None:
+        return
+    await session.execute(select(User.id).where(User.id == mentee).with_for_update(key_share=True))
+    still_approved = (
+        select(other.id)
+        .where(
+            other.mentee_id == mentee,
+            other.status == ThankYouInviteStatus.APPROVED,
+            other.id.not_in([invite_id, *leaving]),
+        )
+        .exists()
+    )
+    owed = await session.scalar(
+        select(_MENTEE.id).where(
+            _MENTEE.id == mentee,
+            and_(not_(erased(_MENTEE)), not_(still_approved)) if remove else live(_MENTEE),
+        )
+    )
+    if owed is None:
+        return
+    await enqueue_tag(
+        session,
+        entity_type=THANK_YOU_INVITE,
+        entity_id=invite_id,
+        recipient_id=mentee,
+        tag=APPROVED_TAG,
+        remove=remove,
+    )
+
+
+async def approved_with_mentor(session: AsyncSession, mentor_id: UUID) -> dict[UUID, UUID]:
+    """The approved invites naming ``mentor_id``, by id, each with its mentee:
+    the purge untags those mentees."""
+    invite = ThankYouVideoInvite
+    found = await session.execute(
+        select(invite.id, invite.mentee_id).where(
+            invite.mentor_id == mentor_id, invite.status == ThankYouInviteStatus.APPROVED
+        )
+    )
+    return {row.id: row.mentee_id for row in found}
 
 
 async def playable(session: AsyncSession, invite_id: UUID) -> str | None:
