@@ -25,6 +25,7 @@ optional fields whose absence is silent.
 
 import base64
 import binascii
+import datetime as dt
 import json
 import os
 import re
@@ -1050,6 +1051,13 @@ class Settings(BaseSettings):
     thank_you_audience_id: str | None = Field(
         default=None, validation_alias=env_key("thank_you_audience_id")
     )
+    #: The last day the seeded thank-you links work, through its end in UTC
+    #: (``YYYY-MM-DD``): the seed's ``--expires`` when that flag is not given.
+    #: **No built-in default**: unset, ``--apply`` refuses, since a stale date
+    #: would send live links that die early.
+    thank_you_expires_on: dt.date | None = Field(
+        default=None, validation_alias=env_key("thank_you_expires_on")
+    )
 
     @field_validator(
         "mux_token_id",
@@ -1176,6 +1184,7 @@ class Settings(BaseSettings):
         "emailit_member_audience_incomplete_id",
         "thank_you_team_playback_id",
         "thank_you_audience_id",
+        "thank_you_expires_on",
         mode="before",
     )
     @classmethod
