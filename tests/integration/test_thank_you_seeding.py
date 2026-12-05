@@ -26,7 +26,7 @@ from tests.emailit_fakes import FakeAudiences
 from tests.integration.factories import add_session
 
 from app.core.config import Settings
-from app.domain.thank_you_videos import PairStats, choose_invites, end_of_day
+from app.domain.thank_you_videos import PairStats, choose_invites, end_of_day, send_tag
 from app.infra.clients.emailit_audiences import (
     AudienceOutcome,
     EmailitError,
@@ -52,12 +52,13 @@ ORIGIN = "https://app.example.test"
 EXPIRES = dt.datetime(2027, 2, 1, tzinfo=dt.UTC)
 
 
-def campaign(name: str | None = None) -> SeedCampaign:
+def campaign(name: str | None = None, wave: str | None = None) -> SeedCampaign:
     return SeedCampaign(
         name=name or f"ty-test-{uuid4()}",
         audience_id="aud_1",
         expires_at=EXPIRES,
         app_base_url=ORIGIN,
+        wave=wave,
     )
 
 
@@ -325,7 +326,7 @@ async def test_an_invite_is_created_and_pushed(db_engine: AsyncEngine) -> None:
     assert audiences.added == [(email, "aud_1")]
     assert audiences.tags == [
         (email, (f"ty-mentor-grace-{mentor.hex}", f"ty-{run_of.name}")),
-        (email, (f"ty-send-{run_of.name}",)),
+        (email, (send_tag(run_of.name),)),
     ]
     # The automation's trigger is the very last call.
     assert audiences.calls == ["upsert_contact", "add_to_audience", "add_tags", "add_tags"]
@@ -392,7 +393,7 @@ async def test_a_failure_before_the_trigger_leaves_no_invite_and_a_rerun_mints_a
     assert report.trigger_unknown == []
     assert await invites_of(db_engine, mentee) == []
     assert len(failing.calls) == step
-    assert all(not tag.startswith("ty-send-") for _, tags in failing.tags for tag in tags)
+    assert all(send_tag(run_of.name) not in tags for _, tags in failing.tags)
 
     retry = FakeAudiences()
     report = await seed(db_engine, chosen, found, audiences=retry, campaign=run_of)
@@ -403,7 +404,7 @@ async def test_a_failure_before_the_trigger_leaves_no_invite_and_a_rerun_mints_a
     token = link.rsplit("/", 1)[1]
     assert bytes(invite["token_hash"]) == hashlib.sha256(token.encode()).digest()
     assert all(c.custom_fields["upload_link"] != link for c in failing.contacts)
-    assert retry.tags[-1][1] == (f"ty-send-{run_of.name}",)
+    assert retry.tags[-1][1] == (send_tag(run_of.name),)
 
 
 async def test_a_failed_trigger_keeps_the_invite_and_is_never_pushed_again(
@@ -437,10 +438,12 @@ async def test_apply_names_an_unknown_trigger_by_invite_id_only(
 ) -> None:
     _, found, _, mentee = await a_chosen_pair(db_engine)
     email = found.people[mentee].email
+    run_of = campaign()
+    trigger = send_tag(run_of.name)
 
     class TriggerFails(FakeAudiences):
         def add_tags(self, address: str, tags: Any) -> None:
-            if address == email and any(t.startswith("ty-send-") for t in tags):
+            if address == email and trigger in tags:
                 raise EmailitError("emailit POST failed with 500")
             super().add_tags(address, tags)
 
@@ -448,7 +451,7 @@ async def test_apply_names_an_unknown_trigger_by_invite_id_only(
         engine=db_engine,
         audiences=TriggerFails(),
         apply=True,
-        campaign=campaign(),
+        campaign=run_of,
         window_months=18,
         top=5,
         now=NOW,
@@ -458,7 +461,7 @@ async def test_apply_names_an_unknown_trigger_by_invite_id_only(
     out = capsys.readouterr().out
     [invite] = await invites_of(db_engine, mentee)
     check = (
-        "check in Emailit whether the ty-send tag was applied; if not, add it by hand; "
+        f"check in Emailit whether {trigger} was applied; if not, add it by hand; "
         "do not re-run for this person"
     )
     assert f"{invite['id']}: {check}" in out
@@ -643,11 +646,12 @@ async def test_the_dry_run_prints_counts_and_no_mentee(
     assert choose_invites(chosen) == chosen
     audiences = FakeAudiences()
 
+    run_of = campaign()
     code = await run(
         engine=db_engine,
         audiences=audiences,
         apply=False,
-        campaign=campaign(),
+        campaign=run_of,
         window_months=18,
         top=5,
         now=NOW,
@@ -658,6 +662,7 @@ async def test_the_dry_run_prints_counts_and_no_mentee(
     assert code == 0
     assert "pairs found" in out
     assert "mentees assigned" in out
+    assert f"trigger tag          {send_tag(run_of.name)}\n" in out
     assert "Grace" in out
     assert "dry run" in out
     assert found.people[mentee].email not in out
@@ -674,6 +679,7 @@ def args(**kw: Any) -> argparse.Namespace:
         "expires": dt.date(2027, 1, 31),
         "window_months": 18,
         "top": 5,
+        "wave": None,
     }
     return argparse.Namespace(**{**defaults, **kw})
 
@@ -935,3 +941,89 @@ async def test_names_reach_emailit_escaped_for_html(db_engine: AsyncEngine) -> N
     assert contact.first_name == escaped
     assert contact.last_name == "Obi"
     assert contact.custom_fields["upload_link"].startswith(f"{ORIGIN}/thank-you/")
+
+
+# --------------------------------------------------------------------------
+# A later wave: the same campaign, its own trigger tag
+# --------------------------------------------------------------------------
+
+
+async def test_a_wave_differs_only_in_its_trigger_tag(db_engine: AsyncEngine) -> None:
+    """The wave's contacts start their own automation; the campaign, its tags
+    and the invite row are the campaign's as before."""
+    chosen, found, mentor, mentee = await a_chosen_pair(db_engine)
+    run_of = campaign(wave="2")
+    audiences = FakeAudiences()
+
+    report = await seed(db_engine, chosen, found, audiences=audiences, campaign=run_of)
+
+    assert report.created == 1
+    [invite] = await invites_of(db_engine, mentee)
+    assert invite["campaign"] == run_of.name
+    email = found.people[mentee].email
+    assert audiences.tags == [
+        (email, (f"ty-mentor-grace-{mentor.hex}", f"ty-{run_of.name}")),
+        (email, (f"ty-send-{run_of.name}-wave-2",)),
+    ]
+    assert audiences.contacts[0].custom_fields["campaign"] == run_of.name
+
+
+async def test_a_wave_never_invites_a_mentee_an_earlier_wave_invited(
+    db_engine: AsyncEngine,
+) -> None:
+    chosen, found, _, mentee = await a_chosen_pair(db_engine)
+    first = campaign()
+    await seed(db_engine, chosen, found, audiences=FakeAudiences(), campaign=first)
+    later = FakeAudiences()
+
+    report = await seed(
+        db_engine, chosen, found, audiences=later, campaign=campaign(first.name, wave="2")
+    )
+
+    assert (report.created, report.already_invited) == (0, 1)
+    assert later.calls == []
+    assert len(await invites_of(db_engine, mentee)) == 1
+
+
+async def test_the_dry_run_prints_a_wave_s_trigger_tag(
+    db_engine: AsyncEngine, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run_of = campaign(wave="2")
+
+    code = await run(
+        engine=db_engine,
+        audiences=FakeAudiences(),
+        apply=False,
+        campaign=run_of,
+        window_months=18,
+        top=5,
+        now=NOW,
+        reaches=None,
+    )
+
+    assert code == 0
+    out = capsys.readouterr().out
+    assert f"trigger tag          ty-send-{run_of.name}-wave-2\n" in out
+
+
+@pytest.mark.parametrize("wave", [None, "2"])
+async def test_the_wave_flag_reaches_the_run(
+    monkeypatch: pytest.MonkeyPatch, wave: str | None
+) -> None:
+    given = recorded_run(monkeypatch, settings_with())
+
+    assert await script._main(args(wave=wave)) == 0
+    assert given["campaign"].wave == wave
+
+
+@pytest.mark.parametrize("wave", ["2", "dec"])
+async def test_the_parser_takes_a_wave(wave: str) -> None:
+    assert script.parser().parse_args(["--wave", wave]).wave == wave
+    assert script.parser().parse_args([]).wave is None
+
+
+@pytest.mark.parametrize("wave", ["Wave2", "wave-2", "", "a" * 13])
+async def test_the_parser_refuses_a_bad_wave(wave: str) -> None:
+    with pytest.raises(SystemExit) as refused:
+        script.parser().parse_args(["--wave", wave])
+    assert refused.value.code == 2

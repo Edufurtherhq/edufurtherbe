@@ -15,7 +15,9 @@ the mentor they reviewed, then the most recent session (the mentor's id
 settles a tie past all four, so a re-run assigns the same way). Each mentor
 then keeps their top ``top`` assigned mentees: most sessions in the window,
 then the most recent session. Invites from an earlier run of the campaign
-hold their mentor's slots and keep their mentee with that mentor.
+hold their mentor's slots and keep their mentee with that mentor. A later
+**wave** is such a run with its own trigger tag (`send_tag`): same campaign,
+same one invite per mentee.
 """
 
 from __future__ import annotations
@@ -77,6 +79,7 @@ __all__ = [
     "too_long",
     "upload_link",
     "upload_origin",
+    "wave_name",
     "window_start",
 ]
 
@@ -238,11 +241,26 @@ def campaign_tag(campaign: str) -> str:
     return f"ty-{campaign}"
 
 
-def send_tag(campaign: str) -> str:
+#: A wave's name: short lowercase letters and digits, so its trigger tag stays clean.
+_WAVE = re.compile(r"[a-z0-9]{1,12}")
+
+
+def wave_name(name: str) -> str:
+    """``name`` if it may name a wave, else `ValueError`."""
+    if not _WAVE.fullmatch(name):
+        raise ValueError(f"a wave is 1-12 lowercase letters or digits, not {name!r}")
+    return name
+
+
+def send_tag(campaign: str, wave: str | None = None) -> str:
     """**The Emailit automation's trigger**: added last, only once the invite is
     committed and the contact holds its link, so nobody is emailed a dead link.
-    The automation starts on this tag, never on the audience add."""
-    return f"ty-send-{campaign}"
+    The automation starts on this tag, never on the audience add.
+
+    A later ``wave`` of the campaign gets its own tag, ``ty-send-<campaign>-wave-<wave>``,
+    so its contacts start a different automation; nothing else about it differs."""
+    tag = f"ty-send-{campaign}"
+    return tag if wave is None else f"{tag}-wave-{wave_name(wave)}"
 
 
 #: The longest clip a mentee is asked for; the recorder stops here.

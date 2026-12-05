@@ -11,8 +11,10 @@ rule for anything about a person that leaves for a vendor. A review counts when
 
 NOBODY IS EMAILED A DEAD LINK
 =============================
-**The Emailit automation must start on the trigger tag `send_tag(campaign)`
-(``ty-send-<campaign>``), never on the audience add.** Each invite, in order:
+**The Emailit automation must start on the trigger tag `SeedCampaign.trigger`
+(`send_tag`: ``ty-send-<campaign>``, or ``ty-send-<campaign>-wave-<wave>`` for a
+later wave, which starts its own automation), never on the audience add.** Each
+invite, in order:
 
 1. insert it and **commit**: the link it will carry now opens;
 2. upsert the contact with its ``upload_link``;
@@ -125,7 +127,8 @@ class InviteCandidates:
 
 @dataclass(frozen=True, slots=True)
 class SeedCampaign:
-    """One run's campaign: its name, Emailit audience, links' expiry and origin.
+    """One run's campaign: its name, Emailit audience, links' expiry and origin,
+    and the wave it is, if a later one (only its trigger tag differs).
 
     ``expires_at`` is ``None`` only on a dry run, which writes nothing."""
 
@@ -133,6 +136,12 @@ class SeedCampaign:
     audience_id: str
     expires_at: dt.datetime | None
     app_base_url: str
+    wave: str | None = None
+
+    @property
+    def trigger(self) -> str:
+        """The tag that starts this run's Emailit automation."""
+        return send_tag(self.name, self.wave)
 
 
 @dataclass(slots=True)
@@ -296,7 +305,7 @@ async def create_and_push_invites(
     if campaign.expires_at is None:
         raise ValueError("an invite's link needs an expiry")
     report = SeedReport()
-    trigger = send_tag(campaign.name)
+    trigger = campaign.trigger
     for pair in chosen:
         mentor, mentee = people[pair.mentor_id], people[pair.mentee_id]
         mentor_name = (mentor.first_name or "").strip()

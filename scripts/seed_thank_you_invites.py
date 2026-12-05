@@ -4,6 +4,13 @@
     railway run uv run python scripts/seed_thank_you_invites.py --apply   # THANK_YOU_AUDIENCE_ID
     railway run uv run python scripts/seed_thank_you_invites.py --apply --audience-id aud_x
     railway run uv run python scripts/seed_thank_you_invites.py --apply --expires 2027-01-31
+    railway run uv run python scripts/seed_thank_you_invites.py --window-months 18 --wave 2
+
+``--wave <name>`` (1-12 lowercase letters or digits) marks a later wave of the
+same campaign: its contacts get the trigger tag ``ty-send-<campaign>-wave-<name>``
+(`thank_you_videos.send_tag`), so they start their own automation. Nothing else
+changes: a mentee invited in any earlier wave is skipped, and the campaign and
+mentor tags are the campaign's. The dry run prints the trigger tag.
 
 The links stop at the end (UTC) of ``--expires``, else of THANK_YOU_EXPIRES_ON;
 with neither, ``--apply`` refuses. Each mentee's Emailit contact carries
@@ -38,6 +45,7 @@ from app.domain.thank_you_videos import (
     assign_mentors,
     choose_invites,
     end_of_day,
+    wave_name,
     window_start,
 )
 from app.infra.clients.emailit_audiences import AudiencesPort, NullAudiences, audiences_for
@@ -54,7 +62,7 @@ from app.infra.etl.cli import EXIT_OK, EXIT_REFUSED, EXIT_UNRESOLVED, configure_
 NO_NAME = "(no first name: held back)"
 RESTORE_BY_HAND = "restore the opt-out by hand in Emailit; do not re-run for this person"
 CHECK_TRIGGER = (
-    "check in Emailit whether the ty-send tag was applied; if not, add it by hand; "
+    "check in Emailit whether {tag} was applied; if not, add it by hand; "
     "do not re-run for this person"
 )
 UNSET_EXPIRY = "unset: --apply refuses"
@@ -83,6 +91,7 @@ async def run(
     print(f"invites to create    {len(new)}")
     stops = campaign.expires_at
     print(f"links stop at        {f'{stops:%Y-%m-%d %H:%M} UTC' if stops else UNSET_EXPIRY}")
+    print(f"trigger tag          {campaign.trigger}")
     per_mentor = Counter(pair.mentor_id for pair in new)
     for mentor_id, n in sorted(per_mentor.items(), key=lambda item: (-item[1], str(item[0]))):
         name = (found.people[mentor_id].first_name or "").strip() or NO_NAME
@@ -107,7 +116,7 @@ async def run(
         print(f"   {invite_id}: {DELETE_BY_HAND}")
     print(f"trigger to check     {len(report.trigger_unknown)}")
     for invite_id in report.trigger_unknown:
-        print(f"   {invite_id}: {CHECK_TRIGGER}")
+        print(f"   {invite_id}: {CHECK_TRIGGER.format(tag=campaign.trigger)}")
     needs_a_person = (
         report.failed
         or report.no_mentor_name
@@ -144,6 +153,7 @@ async def _main(args: argparse.Namespace) -> int:
         audience_id=audience_id or "",
         expires_at=end_of_day(expires_on) if expires_on else None,
         app_base_url=settings.app_base_url or "",
+        wave=args.wave,
     )
     engine = create_database_engine(settings)
     try:
@@ -161,7 +171,7 @@ async def _main(args: argparse.Namespace) -> int:
         await engine.dispose()
 
 
-def main() -> int:
+def parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apply", action="store_true", help="Write and push; default dry run.")
     parser.add_argument("--campaign", default=DEFAULT_CAMPAIGN)
@@ -179,7 +189,19 @@ def main() -> int:
             "THANK_YOU_EXPIRES_ON if not given. Needed with --apply."
         ),
     )
-    args = parser.parse_args()
+    parser.add_argument(
+        "--wave",
+        type=wave_name,
+        help=(
+            "A later wave of the campaign, 1-12 lowercase letters or digits: its trigger "
+            "tag is ty-send-<campaign>-wave-<wave>, everything else as before."
+        ),
+    )
+    return parser
+
+
+def main() -> int:
+    args = parser().parse_args()
     configure_streams()
     return asyncio.run(_main(args))
 
