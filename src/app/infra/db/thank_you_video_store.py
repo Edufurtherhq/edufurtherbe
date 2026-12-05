@@ -61,6 +61,7 @@ __all__ = [
     "claim_reminder",
     "find_open_invite",
     "list_invites",
+    "live_mentee",
     "lock_clip_assets",
     "lock_clip_state",
     "lock_for_withdrawal",
@@ -371,18 +372,35 @@ async def review(
     verdict: ThankYouInviteStatus,
     reviewer: UUID,
     reason: str | None,
-) -> UUID | None:
-    """Store ``verdict`` while the clip is reviewable; the id, or ``None`` if
-    nothing was written. The reviewer, the time and the reason are replaced
-    together, so an earlier reason never explains a later verdict."""
+) -> ThankYouInviteStatus | None:
+    """Store ``verdict`` while the clip is reviewable; the status it replaced,
+    or ``None`` if nothing was written. The reviewer, the time and the reason
+    are replaced together, so an earlier reason never explains a later verdict.
+
+    The invite is locked first, so the status read is the one the write
+    replaced: two verdicts at once decide one after the other."""
     invite = ThankYouVideoInvite
+    was = await session.scalar(
+        select(invite.status).where(invite.id == invite_id).with_for_update()
+    )
     written = await session.execute(
         update(invite)
         .where(invite.id == invite_id, invite.status.in_(_REVIEWABLE), _both_live())
         .values(status=verdict, reviewed_by=reviewer, reviewed_at=func.now(), review_reason=reason)
         .returning(invite.id)
     )
-    return written.scalar_one_or_none()
+    return None if written.scalar_one_or_none() is None else was
+
+
+async def live_mentee(session: AsyncSession, invite_id: UUID) -> UUID | None:
+    """The invite's mentee, or ``None`` once their account is deleted."""
+    invite = ThankYouVideoInvite
+    found: UUID | None = await session.scalar(
+        select(invite.mentee_id)
+        .join(_MENTEE, _MENTEE.id == invite.mentee_id)
+        .where(invite.id == invite_id, live(_MENTEE))
+    )
+    return found
 
 
 async def playable(session: AsyncSession, invite_id: UUID) -> str | None:

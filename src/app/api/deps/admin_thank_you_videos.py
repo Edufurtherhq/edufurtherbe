@@ -11,9 +11,12 @@ action; a reason is never logged, since it may name people.
 **A withdrawal deletes the clip at the host first**, holding the invite's lock
 across the call so no clip is recorded between the deletion and the write. A
 host failure answers `502` with the row unchanged, for the admin to retry; a
-second withdrawal is answered as the first, calling nobody. The marketing
-provider is left alone: the mentee keeps the tags they had, since the link
-the automation sent no longer opens.
+second withdrawal is answered as the first, calling nobody.
+
+**The approved tag follows the status** (`APPROVED_TAG`, the first-five bonus
+counts it): becoming approved queues it and leaving approved, by a rejection
+or a withdrawal, queues its removal, in the same transaction as the write and
+only for a live mentee. The mentee keeps every other tag they had.
 """
 
 from __future__ import annotations
@@ -45,11 +48,18 @@ from app.api.schemas.thank_you_videos import (
 from app.core.errors import NotFoundError, VideoNotReviewableError
 from app.domain.admin_permissions import THANK_YOU_REVIEW
 from app.domain.enums import ThankYouInviteStatus
-from app.domain.thank_you_videos import ADMIN_PLAYBACK_LIFETIME, DEFAULT_CAMPAIGN
+from app.domain.thank_you_videos import (
+    ADMIN_PLAYBACK_LIFETIME,
+    APPROVED_TAG,
+    DEFAULT_CAMPAIGN,
+    approved_tag_removal,
+)
 from app.infra.clients.video_host import VideoHostPort, VideoHostUnavailableError
+from app.infra.db.outbox import THANK_YOU_INVITE, enqueue_tag
 from app.infra.db.thank_you_video_store import (
     admin_invite,
     list_invites,
+    live_mentee,
     lock_for_withdrawal,
     playable,
     review,
@@ -120,6 +130,30 @@ async def admin_thank_you_playback(
     return AdminThankYouPlaybackRead(playback_id=playback_id, token=token, expires_at=expires_at)
 
 
+async def _follow_approval(
+    session: SessionDep,
+    invite_id: UUID,
+    was: ThankYouInviteStatus,
+    now: ThankYouInviteStatus,
+) -> None:
+    """Queue `APPROVED_TAG` or its removal when the status enters or leaves
+    approved (module docstring). Does not commit."""
+    remove = approved_tag_removal(was, now)
+    if remove is None:
+        return
+    mentee = await live_mentee(session, invite_id)
+    if mentee is None:
+        return
+    await enqueue_tag(
+        session,
+        entity_type=THANK_YOU_INVITE,
+        entity_id=invite_id,
+        recipient_id=mentee,
+        tag=APPROVED_TAG,
+        remove=remove,
+    )
+
+
 def _reviewing(
     verdict: ThankYouInviteStatus,
 ) -> Callable[..., Awaitable[AdminThankYouVideoRead]]:
@@ -133,15 +167,14 @@ def _reviewing(
         body: Annotated[ThankYouReviewWrite | None, Body()] = None,
     ) -> AdminThankYouVideoRead:
         reason = None if body is None else body.reason
-        written = await review(
-            session, invite_id, verdict=verdict, reviewer=admin_id, reason=reason
-        )
-        if written is None:
+        was = await review(session, invite_id, verdict=verdict, reviewer=admin_id, reason=reason)
+        if was is None:
             await session.rollback()
             current = await _read(session, invite_id)
             raise VideoNotReviewableError(
                 f"this invite is {current.status.value}, with no clip to review"
             )
+        await _follow_approval(session, invite_id, was, verdict)
         await session.commit()
         logger.info(
             "thank-you clip reviewed",
@@ -181,6 +214,7 @@ async def withdrawn_thank_you_video(
         if asset_id is not None:
             await _delete_clip(video_host(request), invite_id, asset_id)
         await withdraw(session, invite_id)
+        await _follow_approval(session, invite_id, status, ThankYouInviteStatus.WITHDRAWN)
         await session.commit()
         logger.info(
             "thank-you clip withdrawn",
