@@ -9,6 +9,7 @@ import pytest
 
 from app.domain.thank_you_videos import (
     TOKEN_HASH_BYTES,
+    WAVE_MAX,
     PairStats,
     assign_mentors,
     campaign_tag,
@@ -249,11 +250,13 @@ class TestTags:
         assert send_tag("thank-you-2026", "2") == "ty-send-thank-you-2026-wave-2"
         assert send_tag("thank-you-2026", None) == "ty-send-thank-you-2026"
 
-    @pytest.mark.parametrize("name", ["2", "dec", "jan2027", "a" * 12])
+    @pytest.mark.parametrize("name", ["2", "dec", "jan2027", "a" * WAVE_MAX])
     def test_a_short_lowercase_wave_name_is_kept(self, name: str) -> None:
         assert wave_name(name) == name
 
-    @pytest.mark.parametrize("name", ["", "Wave2", "wave-2", "wave 2", "2_b", "a" * 13, "é", "2\n"])
+    @pytest.mark.parametrize(
+        "name", ["", "Wave2", "wave-2", "wave 2", "2_b", "a" * (WAVE_MAX + 1), "é", "2\n"]
+    )
     def test_any_other_wave_name_is_refused(self, name: str) -> None:
         with pytest.raises(ValueError, match="wave"):
             wave_name(name)

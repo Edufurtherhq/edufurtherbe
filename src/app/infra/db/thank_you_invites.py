@@ -72,6 +72,7 @@ from app.domain.thank_you_videos import (
     send_tag,
     session_facts,
     upload_link,
+    wave_name,
 )
 from app.infra.clients.emailit_audiences import (
     AudienceContact,
@@ -137,6 +138,11 @@ class SeedCampaign:
     expires_at: dt.datetime | None
     app_base_url: str
     wave: str | None = None
+
+    def __post_init__(self) -> None:
+        # Refused at construction, never halfway through a run.
+        if self.wave is not None:
+            wave_name(self.wave)
 
     @property
     def trigger(self) -> str:

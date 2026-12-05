@@ -26,7 +26,13 @@ from tests.emailit_fakes import FakeAudiences
 from tests.integration.factories import add_session
 
 from app.core.config import Settings
-from app.domain.thank_you_videos import PairStats, choose_invites, end_of_day, send_tag
+from app.domain.thank_you_videos import (
+    WAVE_MAX,
+    PairStats,
+    choose_invites,
+    end_of_day,
+    send_tag,
+)
 from app.infra.clients.emailit_audiences import (
     AudienceOutcome,
     EmailitError,
@@ -393,7 +399,9 @@ async def test_a_failure_before_the_trigger_leaves_no_invite_and_a_rerun_mints_a
     assert report.trigger_unknown == []
     assert await invites_of(db_engine, mentee) == []
     assert len(failing.calls) == step
-    assert all(send_tag(run_of.name) not in tags for _, tags in failing.tags)
+    # Neither this campaign's trigger nor any wave's went out before the failure.
+    sent = [tag for _, tags in failing.tags for tag in tags]
+    assert not any(tag.startswith(send_tag(run_of.name)) for tag in sent)
 
     retry = FakeAudiences()
     report = await seed(db_engine, chosen, found, audiences=retry, campaign=run_of)
@@ -1004,6 +1012,13 @@ async def test_the_dry_run_prints_a_wave_s_trigger_tag(
     assert code == 0
     out = capsys.readouterr().out
     assert f"trigger tag          ty-send-{run_of.name}-wave-2\n" in out
+    assert f"   {script.AUTOMATION_FIRST}\n" in out
+
+
+async def test_a_campaign_refuses_a_bad_wave_when_made() -> None:
+    """Refused before a run starts, never halfway through it."""
+    with pytest.raises(ValueError, match="wave"):
+        campaign(wave="Wave2")
 
 
 @pytest.mark.parametrize("wave", [None, "2"])
@@ -1022,7 +1037,7 @@ async def test_the_parser_takes_a_wave(wave: str) -> None:
     assert script.parser().parse_args([]).wave is None
 
 
-@pytest.mark.parametrize("wave", ["Wave2", "wave-2", "", "a" * 13])
+@pytest.mark.parametrize("wave", ["Wave2", "wave-2", "", "a" * (WAVE_MAX + 1)])
 async def test_the_parser_refuses_a_bad_wave(wave: str) -> None:
     with pytest.raises(SystemExit) as refused:
         script.parser().parse_args(["--wave", wave])

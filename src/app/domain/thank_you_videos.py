@@ -57,6 +57,8 @@ __all__ = [
     "UPLOAD_PATH",
     "UPLOAD_WINDOW_KEYS",
     "UPLOAD_WINDOW_SECONDS",
+    "WAVE_MAX",
+    "WAVE_RULE",
     "ClipAction",
     "PairStats",
     "accepts_upload",
@@ -241,14 +243,17 @@ def campaign_tag(campaign: str) -> str:
     return f"ty-{campaign}"
 
 
-#: A wave's name: short lowercase letters and digits, so its trigger tag stays clean.
-_WAVE = re.compile(r"[a-z0-9]{1,12}")
+#: The longest wave name: short lowercase letters and digits keep its trigger tag clean.
+WAVE_MAX = 12
+#: What a wave's name may be, in words, for every message that states the rule.
+WAVE_RULE = f"1-{WAVE_MAX} lowercase letters or digits"
+_WAVE = re.compile(f"[a-z0-9]{{1,{WAVE_MAX}}}")
 
 
 def wave_name(name: str) -> str:
     """``name`` if it may name a wave, else `ValueError`."""
     if not _WAVE.fullmatch(name):
-        raise ValueError(f"a wave is 1-12 lowercase letters or digits, not {name!r}")
+        raise ValueError(f"a wave is {WAVE_RULE}, not {name!r}")
     return name
 
 
@@ -258,7 +263,10 @@ def send_tag(campaign: str, wave: str | None = None) -> str:
     The automation starts on this tag, never on the audience add.
 
     A later ``wave`` of the campaign gets its own tag, ``ty-send-<campaign>-wave-<wave>``,
-    so its contacts start a different automation; nothing else about it differs."""
+    so its contacts start a different automation; nothing else about it differs.
+    That automation must be live before the wave's ``--apply`` (a contact already
+    holding the tag never starts one built later) and keep the ask's reminders at
+    3 and 6 days (`thank_you_reminders.AUTO_REMINDER_OFFSETS` assumes them)."""
     tag = f"ty-send-{campaign}"
     return tag if wave is None else f"{tag}-wave-{wave_name(wave)}"
 

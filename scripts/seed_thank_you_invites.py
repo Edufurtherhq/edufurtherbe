@@ -6,11 +6,13 @@
     railway run uv run python scripts/seed_thank_you_invites.py --apply --expires 2027-01-31
     railway run uv run python scripts/seed_thank_you_invites.py --window-months 18 --wave 2
 
-``--wave <name>`` (1-12 lowercase letters or digits) marks a later wave of the
+``--wave <name>`` (`thank_you_videos.WAVE_RULE`) marks a later wave of the
 same campaign: its contacts get the trigger tag ``ty-send-<campaign>-wave-<name>``
 (`thank_you_videos.send_tag`), so they start their own automation. Nothing else
 changes: a mentee invited in any earlier wave is skipped, and the campaign and
-mentor tags are the campaign's. The dry run prints the trigger tag.
+mentor tags are the campaign's. The dry run prints the trigger tag. **Build and
+turn on the automation for that tag before ``--apply``**, with the ask's 3- and
+6-day reminders: a contact already holding the tag never starts one built later.
 
 The links stop at the end (UTC) of ``--expires``, else of THANK_YOU_EXPIRES_ON;
 with neither, ``--apply`` refuses. Each mentee's Emailit contact carries
@@ -42,6 +44,7 @@ from app.domain.thank_you_videos import (
     DEFAULT_CAMPAIGN,
     DEFAULT_TOP,
     DEFAULT_WINDOW_MONTHS,
+    WAVE_RULE,
     assign_mentors,
     choose_invites,
     end_of_day,
@@ -67,6 +70,10 @@ CHECK_TRIGGER = (
 )
 UNSET_EXPIRY = "unset: --apply refuses"
 DELETE_BY_HAND = "delete this thank_you_video_invites row by hand; its link was never sent"
+AUTOMATION_FIRST = (
+    "its Emailit automation must be live before --apply (with the 3- and 6-day reminders); "
+    "a contact already holding the tag never starts one built later"
+)
 
 
 async def run(
@@ -92,6 +99,7 @@ async def run(
     stops = campaign.expires_at
     print(f"links stop at        {f'{stops:%Y-%m-%d %H:%M} UTC' if stops else UNSET_EXPIRY}")
     print(f"trigger tag          {campaign.trigger}")
+    print(f"   {AUTOMATION_FIRST}")
     per_mentor = Counter(pair.mentor_id for pair in new)
     for mentor_id, n in sorted(per_mentor.items(), key=lambda item: (-item[1], str(item[0]))):
         name = (found.people[mentor_id].first_name or "").strip() or NO_NAME
@@ -193,8 +201,9 @@ def parser() -> argparse.ArgumentParser:
         "--wave",
         type=wave_name,
         help=(
-            "A later wave of the campaign, 1-12 lowercase letters or digits: its trigger "
-            "tag is ty-send-<campaign>-wave-<wave>, everything else as before."
+            f"A later wave of the campaign, {WAVE_RULE}: its trigger tag is "
+            "ty-send-<campaign>-wave-<wave>, everything else as before. Its Emailit "
+            "automation must be live before --apply."
         ),
     )
     return parser
