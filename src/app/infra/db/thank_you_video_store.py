@@ -278,6 +278,8 @@ def _admin_columns() -> list[Any]:
         invite.id,
         invite.campaign,
         invite.status,
+        # Null for a deleted mentee: no account to credit (decision 372).
+        case((live(_MENTEE), _MENTEE.id), else_=None).label("mentee_id"),
         _MENTEE.first_name.label("mentee_first_name"),
         _MENTEE.last_name.label("mentee_last_name"),
         invite.mentor_id,

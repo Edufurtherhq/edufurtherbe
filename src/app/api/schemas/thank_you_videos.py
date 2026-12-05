@@ -120,6 +120,12 @@ class AdminThankYouVideoRead(BaseModel):
             "clip was deleted from the host on request)."
         )
     )
+    mentee_id: UUID | None = Field(
+        description=(
+            "The mentee, to credit through `POST /admin/credits`; null when their "
+            "account is deleted or purged, which cannot be credited."
+        )
+    )
     mentee_first_name: str | None
     mentee_last_name: str | None
     mentor_id: UUID
