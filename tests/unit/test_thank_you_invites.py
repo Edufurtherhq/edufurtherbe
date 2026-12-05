@@ -9,6 +9,7 @@ import pytest
 
 from app.domain.thank_you_videos import (
     TOKEN_HASH_BYTES,
+    WAVE_MAX,
     PairStats,
     assign_mentors,
     campaign_tag,
@@ -21,6 +22,7 @@ from app.domain.thank_you_videos import (
     session_facts,
     token_digest,
     upload_link,
+    wave_name,
     window_start,
 )
 
@@ -242,6 +244,24 @@ class TestTags:
     def test_the_send_tag_is_its_own(self) -> None:
         assert send_tag("thank-you-2026") == "ty-send-thank-you-2026"
         assert send_tag("thank-you-2026") != campaign_tag("thank-you-2026")
+
+    def test_a_wave_has_its_own_send_tag(self) -> None:
+        """A later wave starts a different automation: only the trigger differs."""
+        assert send_tag("thank-you-2026", "2") == "ty-send-thank-you-2026-wave-2"
+        assert send_tag("thank-you-2026", None) == "ty-send-thank-you-2026"
+
+    @pytest.mark.parametrize("name", ["2", "dec", "jan2027", "a" * WAVE_MAX])
+    def test_a_short_lowercase_wave_name_is_kept(self, name: str) -> None:
+        assert wave_name(name) == name
+
+    @pytest.mark.parametrize(
+        "name", ["", "Wave2", "wave-2", "wave 2", "2_b", "a" * (WAVE_MAX + 1), "é", "2\n"]
+    )
+    def test_any_other_wave_name_is_refused(self, name: str) -> None:
+        with pytest.raises(ValueError, match="wave"):
+            wave_name(name)
+        with pytest.raises(ValueError, match="wave"):
+            send_tag("thank-you-2026", name)
 
 
 class TestSessionFacts:

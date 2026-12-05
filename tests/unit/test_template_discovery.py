@@ -16,6 +16,7 @@ from typing import Any
 
 import httpx
 import pytest
+from tests.emailit_fakes import template_response
 
 from app.core.errors import UpstreamError
 from app.infra.clients.emailit import EmailitApi, EmailitError
@@ -204,7 +205,7 @@ def emailit(found: dict[str, Any] | None) -> tuple[EmailitTemplates, list[httpx.
 
     def handle(request: httpx.Request) -> httpx.Response:
         seen.append(request)
-        return httpx.Response(200, json=found) if found else httpx.Response(404, json={})
+        return template_response(found)
 
     api = EmailitApi(
         "emailit-key",
@@ -242,3 +243,19 @@ def test_an_emailit_template_that_cannot_be_read_raises() -> None:
 
     with pytest.raises(EmailitError, match="404"):
         templates.declared("tem_missing")
+
+
+def test_an_emailit_template_answered_without_data_raises() -> None:
+    """The docs put the template in ``data``. A body without it (the shape this
+    reader once expected) is an error naming the template, never an empty
+    declaration that refuses every send as if the template were unpublished."""
+    flat = {"from": "EduFurther <hello@edufurther.example>", "subject": "{{emailSubject}}"}
+    # Not `emailit()`: it always answers in `data`, the shape under test.
+    api = EmailitApi(
+        "emailit-key",
+        "https://api.emailit.example/v2",
+        httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(200, json=flat))),
+    )
+
+    with pytest.raises(EmailitError, match="tem_flat without a data object"):
+        EmailitTemplates(api).declared("tem_flat")
