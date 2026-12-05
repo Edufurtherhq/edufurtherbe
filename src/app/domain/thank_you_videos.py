@@ -15,7 +15,9 @@ the mentor they reviewed, then the most recent session (the mentor's id
 settles a tie past all four, so a re-run assigns the same way). Each mentor
 then keeps their top ``top`` assigned mentees: most sessions in the window,
 then the most recent session. Invites from an earlier run of the campaign
-hold their mentor's slots and keep their mentee with that mentor.
+hold their mentor's slots and keep their mentee with that mentor. A later
+**wave** is such a run with its own trigger tag (`send_tag`): same campaign,
+same one invite per mentee.
 """
 
 from __future__ import annotations
@@ -55,6 +57,8 @@ __all__ = [
     "UPLOAD_PATH",
     "UPLOAD_WINDOW_KEYS",
     "UPLOAD_WINDOW_SECONDS",
+    "WAVE_MAX",
+    "WAVE_RULE",
     "ClipAction",
     "PairStats",
     "accepts_upload",
@@ -77,6 +81,7 @@ __all__ = [
     "too_long",
     "upload_link",
     "upload_origin",
+    "wave_name",
     "window_start",
 ]
 
@@ -238,11 +243,32 @@ def campaign_tag(campaign: str) -> str:
     return f"ty-{campaign}"
 
 
-def send_tag(campaign: str) -> str:
+#: The longest wave name: short lowercase letters and digits keep its trigger tag clean.
+WAVE_MAX = 12
+#: What a wave's name may be, in words, for every message that states the rule.
+WAVE_RULE = f"1-{WAVE_MAX} lowercase letters or digits"
+_WAVE = re.compile(f"[a-z0-9]{{1,{WAVE_MAX}}}")
+
+
+def wave_name(name: str) -> str:
+    """``name`` if it may name a wave, else `ValueError`."""
+    if not _WAVE.fullmatch(name):
+        raise ValueError(f"a wave is {WAVE_RULE}, not {name!r}")
+    return name
+
+
+def send_tag(campaign: str, wave: str | None = None) -> str:
     """**The Emailit automation's trigger**: added last, only once the invite is
     committed and the contact holds its link, so nobody is emailed a dead link.
-    The automation starts on this tag, never on the audience add."""
-    return f"ty-send-{campaign}"
+    The automation starts on this tag, never on the audience add.
+
+    A later ``wave`` of the campaign gets its own tag, ``ty-send-<campaign>-wave-<wave>``,
+    so its contacts start a different automation; nothing else about it differs.
+    That automation must be live before the wave's ``--apply`` (a contact already
+    holding the tag never starts one built later) and keep the ask's reminders at
+    3 and 6 days (`thank_you_reminders.AUTO_REMINDER_OFFSETS` assumes them)."""
+    tag = f"ty-send-{campaign}"
+    return tag if wave is None else f"{tag}-wave-{wave_name(wave)}"
 
 
 #: The longest clip a mentee is asked for; the recorder stops here.
