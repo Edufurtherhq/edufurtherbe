@@ -50,6 +50,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.errors import ConflictError, UpstreamError
+from app.domain.enums import ThankYouInviteStatus
 from app.domain.ports import AnalyticsSink
 from app.infra.auth.admin import AdminApiError
 from app.infra.clients.emailit_audiences import AudiencesPort
@@ -96,9 +97,13 @@ from app.infra.db.models.user import (
 )
 from app.infra.db.models.writing_assist import WritingAssistRequest
 from app.infra.db.outbox import forget_unsent_about
-from app.infra.db.predicates import LIVE, purge_passed, restorable
+from app.infra.db.predicates import ERASED_DOMAIN, LIVE, purge_passed, restorable
 from app.infra.db.slugs import give_slug
-from app.infra.db.thank_you_video_store import lock_clip_assets
+from app.infra.db.thank_you_video_store import (
+    approved_with_mentor,
+    follow_approval,
+    lock_clip_assets,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -174,7 +179,7 @@ def _due(now: dt.datetime) -> list[Any]:
 def _tombstone(user_id: UUID) -> str:
     """An address that satisfies `users`' constraints and reaches nobody:
     `.invalid` is reserved and never resolves (RFC 2606)."""
-    return f"deleted-{user_id}@deleted.invalid"
+    return f"deleted-{user_id}@{ERASED_DOMAIN}"
 
 
 async def purge_account(
@@ -208,6 +213,11 @@ async def purge_account(
             deleted_at=now,
         )
     )
+    # An approved clip to a purged mentor goes with them and stops counting.
+    for invite_id in await approved_with_mentor(session, user_id):
+        await follow_approval(
+            session, invite_id, ThankYouInviteStatus.APPROVED, ThankYouInviteStatus.WITHDRAWN
+        )
     for model, column in _OWN_ROWS:
         await session.execute(delete(model).where(column == user_id))
     await forget_unsent_about(session, user_id)

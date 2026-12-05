@@ -23,9 +23,11 @@ from tests.integration.factories import (
     token_for,
 )
 from tests.integration.test_api_session_transitions import a_booking
+from tests.integration.test_outbox_emailit_tags import tag_rows
 from tests.integration.thank_you_fakes import Mux, an_invite, mux_host
 
 from app.domain.analytics_events import AnalyticsEvent
+from app.domain.thank_you_videos import APPROVED_TAG
 from app.infra.auth.admin import AdminApiError
 from app.infra.clients.loops_contacts import ContactsError
 from app.infra.db import account_purge
@@ -319,6 +321,34 @@ async def test_a_purged_mentor_s_clips_from_their_mentees_are_deleted_at_the_hos
     assert mux.deleted == ["old-asset"]
     assert await count(db_engine, "thank_you_video_invites", "mentor_id", first.mentor_id) == 0
     assert await count(db_engine, "thank_you_video_invites", "mentor_id", other.mentor_id) == 1
+
+
+async def test_a_purged_mentor_s_approved_clip_untags_its_mentee(db_engine: AsyncEngine) -> None:
+    """The invite goes with the mentor, so its approval no longer counts: the
+    mentee loses `APPROVED_TAG` in the purge's transaction. An invite that was
+    never approved queues nothing."""
+    approved = await an_invite(db_engine, status="approved")
+    await an_invite(db_engine, status="uploaded", mentor_id=approved.mentor_id)
+    await deleted(db_engine, approved.mentor_id, purge_in=-DAY)
+
+    counts = await purge(db_engine, FakeAdmin(), FakeStorage(), mux=Mux())
+
+    assert counts["purged"] == 1
+    (tag,) = await tag_rows(db_engine)
+    assert tag["payload"] == {
+        "recipient_id": str(approved.mentee_id),
+        "tag": APPROVED_TAG,
+        "remove": True,
+    }
+
+
+async def test_a_purged_mentee_queues_no_untag_for_themselves(db_engine: AsyncEngine) -> None:
+    """Their Emailit contact is deleted whole, tags and all."""
+    approved = await an_invite(db_engine, status="approved")
+    await deleted(db_engine, approved.mentee_id, purge_in=-DAY)
+
+    assert (await purge(db_engine, FakeAdmin(), FakeStorage(), mux=Mux()))["purged"] == 1
+    assert await tag_rows(db_engine) == []
 
 
 async def test_a_video_host_failure_leaves_the_account_for_the_next_run(

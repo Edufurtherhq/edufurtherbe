@@ -756,9 +756,11 @@ async def test_approve_reject_approve_leaves_the_tag_added_last(
     assert wired.audiences.calls == ["tag_contact", "untag_contact", "tag_contact"]
 
 
-async def test_a_deleted_mentee_is_never_tagged_or_untagged(
+async def test_a_deleted_mentee_is_never_tagged_but_is_untagged(
     wired: Wired, db_engine: AsyncEngine
 ) -> None:
+    """A soft-deleted contact keeps its Emailit tags until the purge, so an
+    approved clip withdrawn now must still take the tag away."""
     headers = await an_admin(db_engine)
     judged = await an_invite(db_engine, status="uploaded")
     approved = await an_invite(db_engine, status="approved")
@@ -769,4 +771,7 @@ async def test_a_deleted_mentee_is_never_tagged_or_untagged(
     response = await wired.client.post(at(approved, "withdraw"), headers=headers)
 
     assert response.status_code == 200, response.text
-    assert await tag_rows(db_engine) == []
+    (tag,) = await tag_rows(db_engine)
+    assert tag["payload"] == approved_tag(approved, remove=True)
+    assert wired.audiences.untagged == [(approved.mentee_email, (APPROVED_TAG,))]
+    assert wired.audiences.tags == []

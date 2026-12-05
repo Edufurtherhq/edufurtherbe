@@ -45,6 +45,17 @@ def presence_decides_sql() -> Any:
     )
 
 
+#: The domain of the address a purged account is left with (`account_purge`):
+#: reserved, it never resolves (RFC 2606), so it reaches nobody.
+ERASED_DOMAIN = "deleted.invalid"
+
+
+def erased(user: Any) -> Any:
+    """A purged account, its address the tombstone: soft-deleted is not enough.
+    ``user`` is `User` or an alias."""
+    return user.email.endswith(f"@{ERASED_DOMAIN}")
+
+
 def live(user: Any) -> Any:
     """``LIVE`` for an aliased ``users`` — a statement joining two people.
 
