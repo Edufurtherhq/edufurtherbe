@@ -320,6 +320,8 @@ async def test_an_invite_is_created_and_pushed(db_engine: AsyncEngine) -> None:
     assert contact.custom_fields["campaign"] == run_of.name
     assert contact.custom_fields["session_count"] == "1"
     assert contact.custom_fields["session_minutes"] == "45"
+    assert contact.custom_fields["sessions_text"] == "1 session"
+    assert contact.custom_fields["minutes_text"] == "45 minutes"
     assert audiences.added == [(email, "aud_1")]
     assert audiences.tags == [
         (email, (f"ty-mentor-grace-{mentor.hex}", f"ty-{run_of.name}")),

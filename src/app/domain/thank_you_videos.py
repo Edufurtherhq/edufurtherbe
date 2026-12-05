@@ -33,6 +33,7 @@ from urllib.parse import quote, urlsplit
 from uuid import UUID
 
 from app.core.config import URL_SAFE_CHARACTERS
+from app.domain.email_values import counted
 from app.domain.enums import ThankYouInviteStatus, UploadRefusal
 from app.domain.messages import app_url
 
@@ -71,6 +72,7 @@ __all__ = [
     "passthrough_invite",
     "send_by",
     "send_tag",
+    "session_facts",
     "token_digest",
     "too_long",
     "upload_link",
@@ -199,6 +201,19 @@ def upload_link(app_base_url: str, token: str) -> str:
     if not app_base_url:
         raise ValueError("an upload link needs the application's origin")
     return app_url(app_base_url, UPLOAD_PATH.format(token=quote(token, safe="")))
+
+
+def session_facts(sessions: int, minutes: int) -> dict[str, str]:
+    """A pair's sessions and minutes for the contact: the numbers, and the same
+    ready to print ("1 session", "180 minutes"), since Emailit's templates cannot
+    choose a singular. Strings, as every custom field is. Never without minutes:
+    a session's booked length is `NOT NULL` (`PairStats.minutes_all_time`)."""
+    return {
+        "session_count": str(sessions),
+        "session_minutes": str(minutes),
+        "sessions_text": counted(sessions, "session"),
+        "minutes_text": counted(minutes, "minute"),
+    }
 
 
 def end_of_day(day: dt.date) -> dt.datetime:

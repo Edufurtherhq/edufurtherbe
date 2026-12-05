@@ -18,6 +18,7 @@ from app.domain.thank_you_videos import (
     mentor_tag,
     new_invite_token,
     send_tag,
+    session_facts,
     token_digest,
     upload_link,
     window_start,
@@ -241,3 +242,24 @@ class TestTags:
     def test_the_send_tag_is_its_own(self) -> None:
         assert send_tag("thank-you-2026") == "ty-send-thank-you-2026"
         assert send_tag("thank-you-2026") != campaign_tag("thank-you-2026")
+
+
+class TestSessionFacts:
+    """The contact's session fields: numbers, and the same ready to print,
+    since Emailit's templates cannot choose a singular."""
+
+    def test_one_session_is_singular(self) -> None:
+        assert session_facts(1, 45) == {
+            "session_count": "1",
+            "session_minutes": "45",
+            "sessions_text": "1 session",
+            "minutes_text": "45 minutes",
+        }
+
+    def test_more_than_one_is_plural(self) -> None:
+        assert session_facts(4, 180) == {
+            "session_count": "4",
+            "session_minutes": "180",
+            "sessions_text": "4 sessions",
+            "minutes_text": "180 minutes",
+        }

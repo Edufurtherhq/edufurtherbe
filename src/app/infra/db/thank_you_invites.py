@@ -68,6 +68,7 @@ from app.domain.thank_you_videos import (
     mentor_tag,
     new_invite_token,
     send_tag,
+    session_facts,
     upload_link,
 )
 from app.infra.clients.emailit_audiences import (
@@ -327,10 +328,7 @@ async def create_and_push_invites(
                 "mentor_first_name": names["mentor_first_name"],
                 "upload_link": upload_link(campaign.app_base_url, token),
                 "campaign": campaign.name,
-                # "You had 4 sessions with them, 180 minutes": strings, as
-                # every custom field is.
-                "session_count": str(pair.sessions_all_time),
-                "session_minutes": str(pair.minutes_all_time),
+                **session_facts(pair.sessions_all_time, pair.minutes_all_time),
             },
         )
         tags = (mentor_tag(mentor.slug, pair.mentor_id), campaign_tag(campaign.name))

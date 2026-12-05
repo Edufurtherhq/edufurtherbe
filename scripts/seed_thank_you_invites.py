@@ -7,8 +7,9 @@
 
 The links stop at the end (UTC) of ``--expires``, else of THANK_YOU_EXPIRES_ON;
 with neither, ``--apply`` refuses. Each mentee's Emailit contact carries
-``session_count`` and ``session_minutes``: their completed sessions with the
-mentor, all time, and those sessions' minutes.
+``session_count`` and ``session_minutes`` (their completed sessions with the
+mentor, all time, and those sessions' minutes) and the same ready to print,
+``sessions_text`` and ``minutes_text`` (`thank_you_videos.session_facts`).
 
 Who is invited is `domain.thank_you_videos.choose_invites`; the read and the
 write are `infra.db.thank_you_invites`, whose docstring says how a re-run and a
