@@ -5,6 +5,9 @@ seeding). The HTTP adapter itself is tested in `test_emailit_audiences.py`."""
 from __future__ import annotations
 
 from collections.abc import Iterator, Mapping, Sequence
+from typing import Any
+
+import httpx
 
 from app.domain.member_sync import ObservedSubscriber
 from app.infra.clients.emailit_audiences import AudienceContact, AudienceOutcome, EmailitError
@@ -106,3 +109,12 @@ class FakeAudiences:
         if self.fail_all:
             raise self.error
         return iter(self.listed.get(audience_id, ()))
+
+
+def template_response(found: Mapping[str, Any] | None) -> httpx.Response:
+    """Emailit's answer to ``GET /templates/:id`` as its docs give it: ``200``
+    with the template in ``data``, or ``404`` with a top-level ``message``
+    (https://emailit.com/docs/api-reference/templates/get)."""
+    if found is None:
+        return httpx.Response(404, json={"message": "Template not found"})
+    return httpx.Response(200, json={"data": dict(found)})
