@@ -276,7 +276,12 @@ class EmailitTemplates:
             f"/templates/{quote(template_id, safe='')}",
             attempt=lambda call: send_with_backoff(call, self._sleep),
         )
-        found = self._api.json(response)
+        # "Returns 200 OK with the template in `data`" (Retrieve a template,
+        # https://emailit.com/docs/api-reference/templates/get). Read at the top
+        # level, every field is missing and every send is refused.
+        found = self._api.json(response).get("data")
+        if not isinstance(found, dict):
+            raise EmailitError(f"emailit answered template {template_id} without a data object")
         body = " ".join(str(found.get(part) or "") for part in ("html", "text"))
         names = temple_names(f"{found.get('subject') or ''} {body}")
         sender = found.get("from")

@@ -15,6 +15,7 @@ from uuid import uuid4
 import httpx
 import pytest
 from pydantic import SecretStr
+from tests.emailit_fakes import template_response
 
 from app.core.config import EMAILIT_API, Settings, production_gaps
 from app.core.errors import ConfigurationError
@@ -63,8 +64,7 @@ class Emailit:
         self.seen.append(request)
         path = request.url.path.removeprefix("/v2")
         if request.method == "GET" and path.startswith("/templates/"):
-            found = self.templates.get(path.removeprefix("/templates/"))
-            return httpx.Response(200 if found else 404, json=found or {"error": "not found"})
+            return template_response(self.templates.get(path.removeprefix("/templates/")))
         if request.method == "POST" and path == "/emails":
             status = self.statuses.pop(0) if len(self.statuses) > 1 else self.statuses[0]
             return httpx.Response(status, json={"object": "email", "id": "em_1"})
@@ -510,7 +510,7 @@ def test_a_rate_limited_template_read_is_waited_out() -> None:
     def handle(request: httpx.Request) -> httpx.Response:
         if request.method == "GET":
             calls.append(1)
-            return httpx.Response(429 if len(calls) == 1 else 200, json=template())
+            return httpx.Response(429) if len(calls) == 1 else template_response(template())
         return httpx.Response(200, json={"object": "email"})
 
     api = EmailitApi(
