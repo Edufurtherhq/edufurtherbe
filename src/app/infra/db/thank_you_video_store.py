@@ -41,6 +41,7 @@ Nothing here commits; the caller does.
 from __future__ import annotations
 
 import datetime as dt
+from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
@@ -407,22 +408,42 @@ async def follow_approval(
     invite_id: UUID,
     was: ThankYouInviteStatus,
     now: ThankYouInviteStatus,
+    *,
+    leaving: Collection[UUID] = (),
 ) -> None:
     """Queue `APPROVED_TAG`, or its removal, when the invite's status enters or
     leaves approved (`approved_tag_removal`). Does not commit.
 
     An add only for a live mentee. A removal for any mentee not erased: a
-    soft-deleted contact keeps its tags at Emailit until the purge deletes it."""
+    soft-deleted contact keeps its tags at Emailit until the purge deletes it.
+    **The tag is the mentee's, not the clip's**: no removal while another
+    approved invite of theirs remains, other than this one and ``leaving``
+    (the purge's). The mentee's row is locked first, so two invites of one
+    mentee changing at once decide one after the other."""
     remove = approved_tag_removal(was, now)
     if remove is None:
         return
-    invite = ThankYouVideoInvite
-    mentee = await session.scalar(
-        select(invite.mentee_id)
-        .join(_MENTEE, _MENTEE.id == invite.mentee_id)
-        .where(invite.id == invite_id, not_(erased(_MENTEE)) if remove else live(_MENTEE))
-    )
+    invite, other = ThankYouVideoInvite, aliased(ThankYouVideoInvite)
+    mentee = await session.scalar(select(invite.mentee_id).where(invite.id == invite_id))
     if mentee is None:
+        return
+    await session.execute(select(User.id).where(User.id == mentee).with_for_update(key_share=True))
+    still_approved = (
+        select(other.id)
+        .where(
+            other.mentee_id == mentee,
+            other.status == ThankYouInviteStatus.APPROVED,
+            other.id.not_in([invite_id, *leaving]),
+        )
+        .exists()
+    )
+    owed = await session.scalar(
+        select(_MENTEE.id).where(
+            _MENTEE.id == mentee,
+            and_(not_(erased(_MENTEE)), not_(still_approved)) if remove else live(_MENTEE),
+        )
+    )
+    if owed is None:
         return
     await enqueue_tag(
         session,
@@ -434,15 +455,16 @@ async def follow_approval(
     )
 
 
-async def approved_with_mentor(session: AsyncSession, mentor_id: UUID) -> list[UUID]:
-    """The approved invites naming ``mentor_id``: the purge untags their mentees."""
+async def approved_with_mentor(session: AsyncSession, mentor_id: UUID) -> dict[UUID, UUID]:
+    """The approved invites naming ``mentor_id``, by id, each with its mentee:
+    the purge untags those mentees."""
     invite = ThankYouVideoInvite
-    found = await session.scalars(
-        select(invite.id).where(
+    found = await session.execute(
+        select(invite.id, invite.mentee_id).where(
             invite.mentor_id == mentor_id, invite.status == ThankYouInviteStatus.APPROVED
         )
     )
-    return list(found)
+    return {row.id: row.mentee_id for row in found}
 
 
 async def playable(session: AsyncSession, invite_id: UUID) -> str | None:

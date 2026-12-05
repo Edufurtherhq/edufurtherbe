@@ -775,3 +775,34 @@ async def test_a_deleted_mentee_is_never_tagged_but_is_untagged(
     assert tag["payload"] == approved_tag(approved, remove=True)
     assert wired.audiences.untagged == [(approved.mentee_email, (APPROVED_TAG,))]
     assert wired.audiences.tags == []
+
+
+@pytest.mark.parametrize("action", ["reject", "withdraw"])
+async def test_leaving_approved_keeps_the_tag_while_another_clip_is_approved(
+    wired: Wired, db_engine: AsyncEngine, action: str
+) -> None:
+    """The tag is the mentee's, not the clip's: another approved clip of
+    theirs, in another campaign, still earns it."""
+    headers = await an_admin(db_engine)
+    first = await an_invite(db_engine, status="approved")
+    await an_invite(db_engine, status="approved", campaign="thank-you-2027", mentee_of=first)
+
+    response = await wired.client.post(at(first, action), headers=headers)
+
+    assert response.status_code == 200, response.text
+    assert await tag_rows(db_engine) == []
+    assert wired.audiences.calls == []
+
+
+async def test_leaving_the_only_approved_clip_untags_though_another_is_not_approved(
+    wired: Wired, db_engine: AsyncEngine
+) -> None:
+    headers = await an_admin(db_engine)
+    first = await an_invite(db_engine, status="approved")
+    await an_invite(db_engine, status="rejected", campaign="thank-you-2027", mentee_of=first)
+
+    response = await wired.client.post(at(first, "reject"), headers=headers)
+
+    assert response.status_code == 200, response.text
+    (tag,) = await tag_rows(db_engine)
+    assert tag["payload"] == approved_tag(first, remove=True)

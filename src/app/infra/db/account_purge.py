@@ -213,10 +213,16 @@ async def purge_account(
             deleted_at=now,
         )
     )
-    # An approved clip to a purged mentor goes with them and stops counting.
-    for invite_id in await approved_with_mentor(session, user_id):
+    # An approved clip to a purged mentor goes with them and stops counting:
+    # once per mentee, and none while another approved clip of theirs stays.
+    approved = await approved_with_mentor(session, user_id)
+    for invite_id in {mentee: invite_id for invite_id, mentee in approved.items()}.values():
         await follow_approval(
-            session, invite_id, ThankYouInviteStatus.APPROVED, ThankYouInviteStatus.WITHDRAWN
+            session,
+            invite_id,
+            ThankYouInviteStatus.APPROVED,
+            ThankYouInviteStatus.WITHDRAWN,
+            leaving=approved,
         )
     for model, column in _OWN_ROWS:
         await session.execute(delete(model).where(column == user_id))
