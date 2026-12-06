@@ -17,6 +17,7 @@ from app.domain.thank_you_videos import (
     TOKEN_HASH_BYTES,
     ClipAction,
     accepts_upload,
+    approved_tag_removal,
     clip_refusal,
     invite_passthrough,
     is_invite_passthrough,
@@ -138,3 +139,26 @@ def test_a_clip_is_refused_when_the_host_failed_it_or_it_runs_too_long() -> None
 )
 def test_the_upload_origin_is_scheme_host_and_port_only(base: str, origin: str) -> None:
     assert upload_origin(base) == origin
+
+
+@pytest.mark.parametrize(
+    ("was", "now", "removal"),
+    [
+        # Becoming approved earns the tag, from any other status.
+        (S.UPLOADED, S.APPROVED, False),
+        (S.REJECTED, S.APPROVED, False),
+        # Leaving approved takes it back.
+        (S.APPROVED, S.REJECTED, True),
+        (S.APPROVED, S.WITHDRAWN, True),
+        # Anything else changes nothing at Emailit.
+        (S.APPROVED, S.APPROVED, None),
+        (S.UPLOADED, S.REJECTED, None),
+        (S.REJECTED, S.REJECTED, None),
+        (S.UPLOADED, S.WITHDRAWN, None),
+        (S.INVITED, S.WITHDRAWN, None),
+    ],
+)
+def test_the_approved_tag_follows_entering_and_leaving_approved(
+    was: S, now: S, removal: bool | None
+) -> None:
+    assert approved_tag_removal(was, now) is removal

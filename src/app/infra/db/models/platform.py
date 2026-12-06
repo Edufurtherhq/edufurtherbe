@@ -245,6 +245,15 @@ class OutboxEvent(TimestampMixin, Base):
             unique=True,
             postgresql_where=text("payload ? 'kind'"),
         ),
+        # The tag drain's "is there a later row for this contact and tag?"
+        # (`outbox._superseded`), over the tag rows only (d3f8a6c2e517).
+        Index(
+            "ix_outbox_events_tag_contact",
+            text("(payload ->> 'recipient_id')"),
+            text("(payload ->> 'tag')"),
+            "created_at",
+            postgresql_where=text("destination = 'emailit_tag'"),
+        ),
     )
 
 

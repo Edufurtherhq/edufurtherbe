@@ -89,13 +89,15 @@ class AudienceOutcome(enum.StrEnum):
     """What adding a contact to an audience did."""
 
     ADDED = "added"
+    #: `untag_contact`: the tags were removed (one the contact lacked is ignored).
+    REMOVED = "removed"
     ALREADY_SUBSCRIBED = "already_subscribed"
     #: The contact opted out, of all marketing or of this audience.
     SKIPPED_UNSUBSCRIBED = "skipped_unsubscribed"
     #: No Emailit key: nothing was sent.
     NOT_CONFIGURED = "not_configured"
-    #: `retag` and `tag_contact`: no contact for the address (`retag`: or not
-    #: in the audience).
+    #: `retag`, `tag_contact` and `untag_contact`: no contact for the address
+    #: (`retag`: or not in the audience).
     NO_CONTACT = "no_contact"
     #: Outside production, an address not listed: nothing was sent (decision 378).
     SKIPPED_OUTSIDE_PRODUCTION = "skipped_outside_production"
@@ -128,6 +130,8 @@ class AudiencesPort(Protocol):
 
     def tag_contact(self, email: str, tags: Sequence[str]) -> AudienceOutcome: ...
 
+    def untag_contact(self, email: str, tags: Sequence[str]) -> AudienceOutcome: ...
+
     def retag(self, email: str, tag: str, audience_id: str) -> AudienceOutcome: ...
 
     def remove_tags(self, email: str, tags: Sequence[str]) -> None: ...
@@ -157,6 +161,10 @@ class NullAudiences:
         del email, tags
 
     def tag_contact(self, email: str, tags: Sequence[str]) -> AudienceOutcome:
+        del email, tags
+        return AudienceOutcome.NOT_CONFIGURED
+
+    def untag_contact(self, email: str, tags: Sequence[str]) -> AudienceOutcome:
         del email, tags
         return AudienceOutcome.NOT_CONFIGURED
 
@@ -263,9 +271,18 @@ class EmailitAudiences:
         self.add_tags(email, tags)
         return AudienceOutcome.ADDED
 
+    def untag_contact(self, email: str, tags: Sequence[str]) -> AudienceOutcome:
+        """`tag_contact`'s reverse: `REMOVED`, or `NO_CONTACT` with nothing
+        sent, by the same rule (`_held`). Any refusal raises `EmailitError`."""
+        email = normalise_email(email)
+        if self._held(email) is None:
+            return AudienceOutcome.NO_CONTACT
+        self.remove_tags(email, tags)
+        return AudienceOutcome.REMOVED
+
     def _held(self, email: str) -> httpx.Response | None:
         """The contact Emailit holds for ``email``, or ``None``: the one rule
-        for no contact (`NO_CONTACT`), for `retag` and `tag_contact`."""
+        for no contact (`NO_CONTACT`), for `retag`, `tag_contact` and `untag_contact`."""
         found = self._send("GET", _contact(email), allow=(404,))
         return None if found.status_code == httpx.codes.NOT_FOUND else found
 
@@ -466,6 +483,11 @@ class GuardedAudiences:
     def tag_contact(self, email: str, tags: Sequence[str]) -> AudienceOutcome:
         if self._passes(email, "tag_contact"):
             return self._inner.tag_contact(email, tags)
+        return AudienceOutcome.SKIPPED_OUTSIDE_PRODUCTION
+
+    def untag_contact(self, email: str, tags: Sequence[str]) -> AudienceOutcome:
+        if self._passes(email, "untag_contact"):
+            return self._inner.untag_contact(email, tags)
         return AudienceOutcome.SKIPPED_OUTSIDE_PRODUCTION
 
     def retag(self, email: str, tag: str, audience_id: str) -> AudienceOutcome:

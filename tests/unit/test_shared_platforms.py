@@ -173,10 +173,12 @@ def test_staging_sends_emailit_nothing_about_an_unlisted_address(
     added = port.add_to_audience(STRANGER, AUDIENCE)
     retagged = port.retag(STRANGER, "x", AUDIENCE)
     tagged = port.tag_contact(STRANGER, ["video-received"])
+    untagged = port.untag_contact(STRANGER, ["video-approved"])
 
     assert seen == []
     assert added is AudienceOutcome.SKIPPED_OUTSIDE_PRODUCTION
     assert tagged is AudienceOutcome.SKIPPED_OUTSIDE_PRODUCTION
+    assert untagged is AudienceOutcome.SKIPPED_OUTSIDE_PRODUCTION
     assert retagged is AudienceOutcome.SKIPPED_OUTSIDE_PRODUCTION
     assert port.standing(STRANGER, AUDIENCE) is None
     assert port.remove_from_audience(STRANGER, AUDIENCE) is False

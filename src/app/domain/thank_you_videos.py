@@ -41,6 +41,7 @@ from app.domain.messages import app_url
 
 __all__ = [
     "ADMIN_PLAYBACK_LIFETIME",
+    "APPROVED_TAG",
     "CLOSED_STATUSES",
     "DEFAULT_CAMPAIGN",
     "DEFAULT_TOP",
@@ -62,6 +63,7 @@ __all__ = [
     "ClipAction",
     "PairStats",
     "accepts_upload",
+    "approved_tag_removal",
     "assign_mentors",
     "campaign_tag",
     "choose_invites",
@@ -310,6 +312,19 @@ UPLOAD_WINDOW_KEYS = 10_000
 
 #: The marketing tag a mentee gets once their clip is received.
 RECEIVED_TAG = "video-received"
+
+#: The marketing tag a mentee holds while their clip is approved: the
+#: first-five bonus counts it, so a clip that stops being approved loses it.
+APPROVED_TAG = "video-approved"
+
+
+def approved_tag_removal(was: ThankYouInviteStatus, now: ThankYouInviteStatus) -> bool | None:
+    """What a status change does to `APPROVED_TAG`: ``False`` adds it,
+    ``True`` removes it, ``None`` leaves it alone."""
+    approved = ThankYouInviteStatus.APPROVED
+    if was == now or approved not in (was, now):
+        return None
+    return was == approved
 
 
 def _sha256(token: str) -> bytes:

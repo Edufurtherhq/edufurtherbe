@@ -24,6 +24,7 @@ from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from tests.integration.test_api_admin_credit_reads import an_admin
 from tests.integration.test_api_admin_credits import a_user
+from tests.integration.test_outbox_emailit_tags import tag_rows
 from tests.integration.thank_you_fakes import (  # noqa: F401 - wired_fixture is a fixture
     Invite,
     Wired,
@@ -34,8 +35,13 @@ from tests.integration.thank_you_fakes import (  # noqa: F401 - wired_fixture is
 from tests.unit.test_video_host import PUBLIC_PEM
 
 from app.domain.enums import ThankYouInviteStatus
-from app.domain.thank_you_videos import ADMIN_PLAYBACK_LIFETIME, REVIEW_REASON_MAX_LENGTH
+from app.domain.thank_you_videos import (
+    ADMIN_PLAYBACK_LIFETIME,
+    APPROVED_TAG,
+    REVIEW_REASON_MAX_LENGTH,
+)
 from app.infra.db.engine import create_session_factory
+from app.infra.db.outbox import THANK_YOU_INVITE
 from app.infra.db.thank_you_video_store import (
     lock_clip_assets,
     lock_clip_state,
@@ -665,3 +671,138 @@ async def test_no_log_line_holds_the_reason_or_a_name(
         "token": invite.token,
     }[secret]
     assert value not in logged
+
+
+# --------------------------------------------------------------------------
+# The approved tag at Emailit (the first-five bonus counts it)
+# --------------------------------------------------------------------------
+
+
+def approved_tag(invite: Invite, *, remove: bool = False) -> dict[str, Any]:
+    """The payload of the tag row an invite's verdict queues."""
+    payload: dict[str, Any] = {"recipient_id": str(invite.mentee_id), "tag": APPROVED_TAG}
+    return payload | ({"remove": True} if remove else {})
+
+
+async def test_approving_tags_the_mentee_video_approved_in_the_verdict_s_transaction(
+    wired: Wired, db_engine: AsyncEngine
+) -> None:
+    headers = await an_admin(db_engine)
+    invite = await an_invite(db_engine, status="uploaded")
+
+    response = await wired.client.post(at(invite, "approve"), headers=headers)
+
+    assert response.status_code == 200, response.text
+    (tag,) = await tag_rows(db_engine)
+    assert (tag["entity_type"], tag["entity_id"]) == (THANK_YOU_INVITE, invite.id)
+    assert tag["payload"] == approved_tag(invite)
+    assert wired.audiences.tags == [(invite.mentee_email, (APPROVED_TAG,))]
+
+
+@pytest.mark.parametrize("action", ["reject", "withdraw"])
+async def test_leaving_approved_untags_the_mentee(
+    wired: Wired, db_engine: AsyncEngine, action: str
+) -> None:
+    headers = await an_admin(db_engine)
+    invite = await an_invite(db_engine, status="approved")
+
+    response = await wired.client.post(at(invite, action), headers=headers)
+
+    assert response.status_code == 200, response.text
+    (tag,) = await tag_rows(db_engine)
+    assert tag["payload"] == approved_tag(invite, remove=True)
+    assert wired.audiences.untagged == [(invite.mentee_email, (APPROVED_TAG,))]
+    assert wired.audiences.tags == []
+
+
+@pytest.mark.parametrize(
+    ("status", "action"),
+    [
+        ("approved", "approve"),
+        ("uploaded", "reject"),
+        ("rejected", "reject"),
+        ("uploaded", "withdraw"),
+        ("withdrawn", "withdraw"),
+    ],
+)
+async def test_a_verdict_that_neither_enters_nor_leaves_approved_queues_no_tag(
+    wired: Wired, db_engine: AsyncEngine, status: str, action: str
+) -> None:
+    headers = await an_admin(db_engine)
+    invite = await an_invite(db_engine, status=status)
+
+    response = await wired.client.post(at(invite, action), headers=headers)
+
+    assert response.status_code == 200, response.text
+    assert await tag_rows(db_engine) == []
+    assert wired.audiences.calls == []
+
+
+async def test_approve_reject_approve_leaves_the_tag_added_last(
+    wired: Wired, db_engine: AsyncEngine
+) -> None:
+    headers = await an_admin(db_engine)
+    invite = await an_invite(db_engine, status="uploaded")
+
+    for action in ("approve", "reject", "approve"):
+        response = await wired.client.post(at(invite, action), headers=headers)
+        assert response.status_code == 200, response.text
+
+    assert [t["payload"] for t in await tag_rows(db_engine)] == [
+        approved_tag(invite),
+        approved_tag(invite, remove=True),
+        approved_tag(invite),
+    ]
+    assert wired.audiences.calls == ["tag_contact", "untag_contact", "tag_contact"]
+
+
+async def test_a_deleted_mentee_is_never_tagged_but_is_untagged(
+    wired: Wired, db_engine: AsyncEngine
+) -> None:
+    """A soft-deleted contact keeps its Emailit tags until the purge, so an
+    approved clip withdrawn now must still take the tag away."""
+    headers = await an_admin(db_engine)
+    judged = await an_invite(db_engine, status="uploaded")
+    approved = await an_invite(db_engine, status="approved")
+    for invite in (judged, approved):
+        await soft_delete(db_engine, invite.mentee_id)
+
+    assert (await wired.client.post(at(judged, "approve"), headers=headers)).status_code == 404
+    response = await wired.client.post(at(approved, "withdraw"), headers=headers)
+
+    assert response.status_code == 200, response.text
+    (tag,) = await tag_rows(db_engine)
+    assert tag["payload"] == approved_tag(approved, remove=True)
+    assert wired.audiences.untagged == [(approved.mentee_email, (APPROVED_TAG,))]
+    assert wired.audiences.tags == []
+
+
+@pytest.mark.parametrize("action", ["reject", "withdraw"])
+async def test_leaving_approved_keeps_the_tag_while_another_clip_is_approved(
+    wired: Wired, db_engine: AsyncEngine, action: str
+) -> None:
+    """The tag is the mentee's, not the clip's: another approved clip of
+    theirs, in another campaign, still earns it."""
+    headers = await an_admin(db_engine)
+    first = await an_invite(db_engine, status="approved")
+    await an_invite(db_engine, status="approved", campaign="thank-you-2027", mentee_of=first)
+
+    response = await wired.client.post(at(first, action), headers=headers)
+
+    assert response.status_code == 200, response.text
+    assert await tag_rows(db_engine) == []
+    assert wired.audiences.calls == []
+
+
+async def test_leaving_the_only_approved_clip_untags_though_another_is_not_approved(
+    wired: Wired, db_engine: AsyncEngine
+) -> None:
+    headers = await an_admin(db_engine)
+    first = await an_invite(db_engine, status="approved")
+    await an_invite(db_engine, status="rejected", campaign="thank-you-2027", mentee_of=first)
+
+    response = await wired.client.post(at(first, "reject"), headers=headers)
+
+    assert response.status_code == 200, response.text
+    (tag,) = await tag_rows(db_engine)
+    assert tag["payload"] == approved_tag(first, remove=True)
