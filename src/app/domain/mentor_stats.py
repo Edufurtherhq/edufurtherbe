@@ -29,6 +29,7 @@ __all__ = [
     "MIN_WINDOW_DAYS",
     "YEAR_REACH",
     "Window",
+    "month_of",
     "month_windows",
     "trend_windows",
     "window_ending",
@@ -113,6 +114,16 @@ def year_windows(now: dt.datetime, year: int) -> tuple[Window, Window]:
     )
 
 
+def month_of(now: dt.datetime) -> Window:
+    """The UTC calendar month ``now`` is in, to its end: both dashboards'
+    `this_month`, and the last month of `month_windows`. Raises `ValueError`
+    on a naive `now`."""
+    if now.tzinfo is None:
+        raise ValueError("now must be timezone-aware")
+    since = now.astimezone(dt.UTC).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    return Window(since=since, until=end_of_month(since))
+
+
 def month_windows(now: dt.datetime, months: int) -> list[Window]:
     """The last ``months`` UTC calendar months, oldest first, ending with the
     month ``now`` is in (decision 247).
@@ -123,12 +134,9 @@ def month_windows(now: dt.datetime, months: int) -> list[Window]:
     The current month runs to its end, not to `now`; nothing settled or
     cancelled can be placed in the part still ahead.
     """
-    if now.tzinfo is None:
-        raise ValueError("now must be timezone-aware")
     if months < 1:
         raise ValueError("a series needs at least one month")
-    since = now.astimezone(dt.UTC).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-    windows = [Window(since=since, until=end_of_month(since))]
+    windows = [month_of(now)]
     for _ in range(months - 1):
         until = windows[0].since
         windows.insert(0, Window(since=(until - dt.timedelta(days=1)).replace(day=1), until=until))

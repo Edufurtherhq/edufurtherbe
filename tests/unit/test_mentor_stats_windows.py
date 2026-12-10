@@ -10,6 +10,7 @@ import pytest
 from app.domain.mentor_stats import (
     YEAR_REACH,
     Window,
+    month_of,
     month_windows,
     trend_windows,
     window_ending,
@@ -83,6 +84,20 @@ def test_months_are_utc_whatever_zone_now_is_in() -> None:
     windows = month_windows(dt.datetime(2026, 3, 1, 0, 30, tzinfo=lagos), 1)
 
     assert windows == [Window(since=utc(2026, 2), until=utc(2026, 3))]
+
+
+def test_month_of_is_the_last_month_of_the_series() -> None:
+    """`this_month` on both dashboards: the UTC month, so 00:30 on 1 March in
+    Lagos is still February, and the same month the chart ends with."""
+    lagos = dt.datetime(2026, 3, 1, 0, 30, tzinfo=dt.timezone(dt.timedelta(hours=1)))
+
+    assert month_of(lagos) == Window(since=utc(2026, 2), until=utc(2026, 3))
+    assert month_of(NOW) == month_windows(NOW, 12)[-1]
+
+
+def test_a_naive_now_is_refused_for_month_of() -> None:
+    with pytest.raises(ValueError, match="timezone-aware"):
+        month_of(NOW.replace(tzinfo=None))
 
 
 def test_a_naive_now_is_refused_for_months() -> None:

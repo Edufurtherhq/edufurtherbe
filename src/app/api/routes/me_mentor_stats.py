@@ -50,6 +50,8 @@ RESPONSES: dict[int | str, dict[str, str]] = {
         "was written in. Sessions, minutes, mentees and show-up rate follow "
         "the same rules as on your public profile. Both windows are read at "
         "one instant.\n\n"
+        "`this_month` is the UTC calendar month now is in, whatever window "
+        'you asked for, with the same figures: the card\'s "+3 this month".\n\n'
         "`current_streak` is not windowed: the sessions you have held in a "
         "row since you last missed one or cancelled one yourself, read at the "
         "same instant.\n\n"
@@ -65,6 +67,7 @@ async def read_own_mentor_stats(stats: OwnMentorStatsDep, response: Response) ->
         current_streak=int(stats["current_streak"]),
         current=MentorStatsWindowRead.of(stats["current"]),
         previous=MentorStatsWindowRead.of(stats["previous"]),
+        this_month=MentorStatsWindowRead.of(stats["this_month"]),
     )
 
 

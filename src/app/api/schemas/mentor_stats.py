@@ -124,7 +124,8 @@ class MentorStatsWindowRead(WindowBoundsRead):
 
 class MentorStatsRead(BaseModel):
     """Your figures over a window and over the equal window before it, so a
-    client computes the trend. Both blocks are read in one statement."""
+    client computes the trend, and over this calendar month. Every block is
+    read in one statement."""
 
     window_days: int = Field(
         default=DEFAULT_WINDOW_DAYS,
@@ -146,6 +147,16 @@ class MentorStatsRead(BaseModel):
     current: MentorStatsWindowRead = Field(description="The window ending now.")
     previous: MentorStatsWindowRead = Field(
         description="The equal window immediately before `current`."
+    )
+    this_month: MentorStatsWindowRead | None = Field(
+        default=None,
+        description=(
+            "The UTC calendar month now is in, `[the 1st, the next 1st)`, "
+            'whatever `window_days` or `year` asked for: "+3 this month". '
+            "The same month as the monthly chart's last bar and Mentee Home's "
+            "`this_month`, read in the same statement as the windows. Always "
+            "sent; optional only so an older client's fixtures stay valid."
+        ),
     )
 
 

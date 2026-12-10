@@ -14,7 +14,7 @@ from __future__ import annotations
 import datetime as dt
 from typing import NamedTuple
 
-from app.domain.mentor_stats import Window, month_windows, trend_windows, window_ending
+from app.domain.mentor_stats import Window, month_of, trend_windows, window_ending
 
 __all__ = ["MISSED_DAYS", "TREND_DAYS", "DashboardWindows", "dashboard_windows"]
 
@@ -38,10 +38,9 @@ def dashboard_windows(now: dt.datetime) -> DashboardWindows:
     there too, and the calendar month it falls in. Refuses a naive ``now``, as
     `window_ending` does."""
     current, previous = trend_windows(now, TREND_DAYS)
-    (month,) = month_windows(now, 1)
     return DashboardWindows(
         current=current,
         previous=previous,
         missed=window_ending(now, MISSED_DAYS),
-        month=month,
+        month=month_of(now),
     )
