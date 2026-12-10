@@ -27,7 +27,8 @@ from tests.integration.factories import (
 )
 
 from app.api.deps import PRIVATE_NO_STORE
-from app.domain.mentor_stats import Window, trend_windows
+from app.api.deps.mentors import own_mentor_stats
+from app.domain.mentor_stats import Window, month_of, trend_windows
 from app.domain.reviews import OVERALL_STANDS_ALONE_FROM
 from app.infra.db.mentor_dashboard import mentor_window_stats
 from conftest import add_user, bearer
@@ -708,6 +709,83 @@ async def test_a_year_is_bounded(
     )
 
     assert response.status_code == code, response.text
+
+
+# --------------------------------------------------------------------------
+# This calendar month (Mentor Home's "+3 this month")
+# --------------------------------------------------------------------------
+
+
+def this_month() -> Window:
+    """The UTC month the server will read, skipping in the last minute of
+    one: a request that crosses into the next month would move the bounds."""
+    now = dt.datetime.now(dt.UTC)
+    month = month_of(now)
+    if now + dt.timedelta(minutes=1) >= month.until:
+        pytest.skip("too close to a UTC month end to pin the bounds")
+    return month
+
+
+@pytest.mark.parametrize("query", ["?window_days=30", f"?year={dt.datetime.now(dt.UTC).year - 1}"])
+async def test_this_month_is_the_utc_calendar_month_whatever_the_window(
+    api_client: httpx.AsyncClient, db_engine: AsyncEngine, query: str
+) -> None:
+    """The 1st's first instant is in and the last instant before it is not,
+    with every figure of a window; `?year=` moves `current`, never the month."""
+    month = this_month()
+    mentor = await make_bookable_mentor(db_engine, f"dash-month-{query[1:5]}")
+    first = await add_session(db_engine, mentor, minutes=40, starts_at=month.since)
+    repeat = await mentee_of(db_engine, first)
+    await add_session(db_engine, mentor, minutes=25, mentee=repeat, starts_at=month.since)
+    await add_session(
+        db_engine, mentor, minutes=60, starts_at=month.since - dt.timedelta(microseconds=1)
+    )
+    await add_session(
+        db_engine, mentor, status="no_show", attendance="no_show", starts_at=month.since
+    )
+
+    body = await stats(api_client, await token_for(db_engine, mentor), query)
+
+    block = body["this_month"]
+    assert (
+        dt.datetime.fromisoformat(block["since"]),
+        dt.datetime.fromisoformat(block["until"]),
+    ) == (
+        month.since,
+        month.until,
+    )
+    assert figures(block) == {
+        **ZEROS,
+        "completed_sessions": 2,
+        "mentoring_minutes": 65,
+        "mentees_mentored": 1,
+        "attendance_rate": 67,
+        "missed_by_mentor": 1,
+    }
+
+
+async def test_this_month_is_read_with_the_windows(db_engine: AsyncEngine) -> None:
+    """The month is a third window in the one statement, so it cannot
+    disagree with `current` about a session that settles mid-read."""
+    month = month_of(NOW)
+    mentor = await make_bookable_mentor(db_engine, "dash-month-store")
+    await add_session(db_engine, mentor, minutes=35, starts_at=month.since)
+    statements: list[str] = []
+
+    def record(*args: Any) -> None:
+        statements.append(args[2])
+
+    event.listen(db_engine.sync_engine, "before_cursor_execute", record)
+    try:
+        async with async_sessionmaker(db_engine)() as session:
+            stats_ = await own_mentor_stats({"id": mentor}, session, trend_windows(NOW, 7), month)
+    finally:
+        event.remove(db_engine.sync_engine, "before_cursor_execute", record)
+
+    assert len(statements) == 1, statements
+    assert (stats_["this_month"]["since"], stats_["this_month"]["until"]) == month
+    assert stats_["this_month"]["mentoring_minutes"] == 35
+    assert stats_["current"]["mentoring_minutes"] == 0
 
 
 async def test_a_year_and_window_days_together_are_refused(
