@@ -38,6 +38,7 @@ from app.domain.mentor_stats import (
     MIN_MONTHS,
     MIN_WINDOW_DAYS,
     Window,
+    month_of,
     month_windows,
     trend_windows,
     year_windows,
@@ -423,19 +424,29 @@ async def mentor_stats_windows(
 MentorStatsWindowsDep = Annotated[tuple[Window, Window], Depends(mentor_stats_windows)]
 
 
+def this_month() -> Window:
+    """The UTC calendar month now is in, `[the 1st, the next 1st)`: the month
+    the monthly chart and Mentee Home use."""
+    return month_of(dt.datetime.now(dt.UTC))
+
+
+ThisMonthDep = Annotated[Window, Depends(this_month)]
+
+
 async def own_mentor_stats(
-    user: CurrentUserDep, session: SessionDep, windows: MentorStatsWindowsDep
+    user: CurrentUserDep, session: SessionDep, windows: MentorStatsWindowsDep, month: ThisMonthDep
 ) -> dict[str, Any]:
-    """The caller's figures over two adjacent windows. Scoped to the caller in
-    every statement; a non-mentor reads zeros and nulls, as `/me/session-types` answers
-    one with an empty page. The streak (decision 250) is read in the same
-    statement and is the same on both rows."""
-    current, previous = await mentor_window_stats(session, user["id"], windows)
+    """The caller's figures over two adjacent windows and this calendar month,
+    all three in one statement. Scoped to the caller in every statement; a
+    non-mentor reads zeros and nulls, as `/me/session-types` answers one with
+    an empty page. The streak (decision 250) is the same on every row."""
+    current, previous, this = await mentor_window_stats(session, user["id"], [*windows, month])
     return {
         "window_days": (windows[0].until - windows[0].since).days,
         "current_streak": current["current_streak"],
         "current": current,
         "previous": previous,
+        "this_month": this,
     }
 
 
