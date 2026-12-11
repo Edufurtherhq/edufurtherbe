@@ -29,7 +29,7 @@ from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.domain.enums import WrapAudience, WrapKind, WrapStatus
-from app.domain.wraps import EDITION_KEY_PATTERN
+from app.domain.wraps import EDITION_KEY_PATTERN, YEARS
 from app.infra.db.base import Base, TimestampMixin
 from app.infra.db.types import check_is_known, str_enum
 
@@ -88,7 +88,7 @@ class WrapEdition(TimestampMixin, Base):
         CheckConstraint(
             check_is_known("audience_rule", WrapAudience), name="audience_rule_is_known"
         ),
-        CheckConstraint("year BETWEEN 2020 AND 2100", name="year_in_range"),
+        CheckConstraint(f"year BETWEEN {YEARS.start} AND {YEARS.stop - 1}", name="year_in_range"),
         CheckConstraint("window_end > window_start", name="window_not_empty"),
         CheckConstraint("design_version <> ''", name="design_version_not_empty"),
         CheckConstraint("content_version <> ''", name="content_version_not_empty"),

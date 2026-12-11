@@ -246,6 +246,22 @@ async def test_override_hides_shows_and_excludes_keeping_what_is_not_given(
     assert row["excluded"] is False and row["hide_scenes"] == ["rating"]
 
 
+async def test_override_refuses_a_scene_hidden_and_shown_at_once(
+    db_engine: AsyncEngine, fresh: Fresh
+) -> None:
+    await created(db_engine, fresh)
+    async with db_engine.begin() as conn:
+        mentor = await add_user(conn, f"wrap-{uuid.uuid4()}@example.test", primary_role="mentor")
+
+    code = await call(
+        db_engine, "override", "--edition", fresh.key, "--mentor", str(mentor),
+        "--hide", "rating", "--show", "rating",
+    )  # fmt: skip
+
+    assert code == EXIT_REFUSED
+    assert await overrides(db_engine, mentor) is None
+
+
 async def test_override_refuses_an_unknown_mentor(db_engine: AsyncEngine, fresh: Fresh) -> None:
     await created(db_engine, fresh)
     nobody = uuid.uuid4()

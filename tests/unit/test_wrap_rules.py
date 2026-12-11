@@ -10,9 +10,11 @@ from app.domain.wraps import (
     SLIDE_SECONDS,
     WrapRuleError,
     apply_flag,
+    check_edition,
     check_move,
-    check_window,
+    design_version,
     edition_key,
+    edition_year,
     effective_flags,
     parse_flag,
     scene_key,
@@ -135,12 +137,12 @@ def test_any_other_key_is_refused(key: str) -> None:
         edition_key(key)
 
 
-@pytest.mark.parametrize("key", ["rating", "quiz_1"])
-def test_a_scene_key_is_shaped_like_an_edition_key(key: str) -> None:
-    assert scene_key(key) == key
+@pytest.mark.parametrize(("key", "folded"), [("rating", "rating"), ("Quiz_1 ", "quiz_1")])
+def test_a_scene_key_is_folded_as_a_scene_switch_is(key: str, folded: str) -> None:
+    assert scene_key(key) == folded
 
 
-@pytest.mark.parametrize("key", ["", "Rating", "rating!"])
+@pytest.mark.parametrize("key", ["", "rating!", "rat ing"])
 def test_any_other_scene_key_is_refused(key: str) -> None:
     with pytest.raises(WrapRuleError):
         scene_key(key)
@@ -149,15 +151,49 @@ def test_any_other_scene_key_is_refused(key: str) -> None:
 JAN = dt.datetime(2026, 1, 1, tzinfo=dt.UTC)
 
 
-def test_a_year_window_is_accepted() -> None:
-    check_window(2026, JAN, JAN.replace(year=2027))
+def test_an_edition_in_its_year_window_is_accepted() -> None:
+    check_edition(2026, JAN, JAN.replace(year=2027), "v2")
+    assert edition_year("2026") == 2026
+    assert design_version(" v2 ") == "v2"
 
 
 @pytest.mark.parametrize(
-    ("year", "end"),
-    [(2019, JAN.replace(year=2027)), (2101, JAN.replace(year=2027)), (2026, JAN)],
-    ids=["year too early", "year too late", "empty window"],
+    ("year", "end", "design"),
+    [
+        (2019, JAN.replace(year=2027), "v2"),
+        (2101, JAN.replace(year=2027), "v2"),
+        (2026, JAN, "v2"),
+        (2026, JAN.replace(year=2027), " "),
+    ],
+    ids=["year too early", "year too late", "empty window", "no design"],
 )
-def test_an_impossible_year_or_window_is_refused(year: int, end: dt.datetime) -> None:
+def test_an_edition_the_table_would_refuse_is_refused_first(
+    year: int, end: dt.datetime, design: str
+) -> None:
     with pytest.raises(WrapRuleError):
-        check_window(year, JAN, end)
+        check_edition(year, JAN, end, design)
+
+
+@pytest.mark.parametrize("value", ["twenty", "10000", "-1"])
+def test_a_year_that_is_not_one_is_refused(value: str) -> None:
+    with pytest.raises(WrapRuleError):
+        edition_year(value)
+
+
+@pytest.mark.parametrize("seconds", [SLIDE_SECONDS.low - 1, SLIDE_SECONDS.high + 1, True, "8"])
+def test_a_stored_slide_time_out_of_range_takes_the_default(seconds: object) -> None:
+    assert effective_flags({"slide_seconds": seconds})["slide_seconds"] == SLIDE_SECONDS.default
+
+
+def test_only_well_formed_scene_switches_survive() -> None:
+    stored = {
+        "scenes": {
+            "rating": {"enabled": False},
+            "share": False,
+            "topics": {"enabled": "false"},
+            "Bad Key": {"enabled": False},
+        }
+    }
+
+    assert effective_flags(stored)["scenes"] == {"rating": {"enabled": False}}
+    assert effective_flags({"scenes": ["rating"]})["scenes"] == {}

@@ -31,13 +31,21 @@ import argparse
 import asyncio
 import datetime as dt
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.core.config import get_settings
 from app.domain.enums import WrapAudience, WrapKind, WrapStatus
-from app.domain.wraps import WrapRuleError, edition_key, effective_flags, parse_flag, scene_key
+from app.domain.wraps import (
+    WrapRuleError,
+    design_version,
+    edition_key,
+    edition_year,
+    effective_flags,
+    parse_flag,
+    scene_key,
+)
 from app.infra.db.engine import create_database_engine, create_session_factory
 from app.infra.db.models.wraps import WrapEdition
 from app.infra.db.wrap_editions import (
@@ -49,6 +57,20 @@ from app.infra.db.wrap_editions import (
     set_override,
 )
 from app.infra.etl.cli import EXIT_OK, EXIT_REFUSED, configure_streams
+
+
+def _argument[T](check: Callable[[str], T]) -> Callable[[str], T]:
+    """``check`` as an argparse type that shows the rule's own refusal; a plain
+    ``ValueError`` would be replaced by argparse's generic message."""
+
+    def checked(value: str) -> T:
+        try:
+            return check(value)
+        except WrapRuleError as refused:
+            raise argparse.ArgumentTypeError(str(refused)) from None
+
+    checked.__name__ = check.__name__
+    return checked
 
 
 def _utc_day(value: str) -> dt.datetime:
@@ -142,32 +164,41 @@ def parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
 
     create = commands.add_parser("create", help="Make a draft edition.")
-    create.add_argument("--key", type=edition_key, required=True)
+    create.add_argument("--key", type=_argument(edition_key), required=True)
     create.add_argument("--kind", type=WrapKind, choices=list(WrapKind), required=True)
-    create.add_argument("--year", type=int, required=True)
+    create.add_argument("--year", type=_argument(edition_year), required=True)
     create.add_argument("--audience", type=WrapAudience, choices=list(WrapAudience), required=True)
-    create.add_argument("--design", required=True, help="The design version, e.g. v2.")
+    create.add_argument(
+        "--design",
+        type=_argument(design_version),
+        required=True,
+        help="The design version, e.g. v2.",
+    )
     create.add_argument("--window-start", type=_utc_day, help="YYYY-MM-DD; default 1 Jan.")
     create.add_argument(
         "--window-end", type=_utc_day, help="YYYY-MM-DD, excluded; default 1 Jan next."
     )
 
     status = commands.add_parser("status", help="Show the edition, or move it with --to.")
-    status.add_argument("--edition", type=edition_key, required=True)
+    status.add_argument("--edition", type=_argument(edition_key), required=True)
     status.add_argument("--to", type=WrapStatus, choices=list(WrapStatus))
 
     flag = commands.add_parser("set-flag", help="Set switches: name=on|off, slide_seconds=N.")
-    flag.add_argument("--edition", type=edition_key, required=True)
-    flag.add_argument("switches", nargs="+", type=parse_flag, metavar="name=value")
+    flag.add_argument("--edition", type=_argument(edition_key), required=True)
+    flag.add_argument("switches", nargs="+", type=_argument(parse_flag), metavar="name=value")
 
     override = commands.add_parser("override", help="Exclude a mentor or hide scenes for them.")
-    override.add_argument("--edition", type=edition_key, required=True)
+    override.add_argument("--edition", type=_argument(edition_key), required=True)
     override.add_argument("--mentor", type=uuid.UUID, required=True, help="The mentor's user id.")
     excluded = override.add_mutually_exclusive_group()
     excluded.add_argument("--exclude", dest="excluded", action="store_const", const=True)
     excluded.add_argument("--include", dest="excluded", action="store_const", const=False)
-    override.add_argument("--hide", action="append", default=[], type=scene_key, metavar="SCENE")
-    override.add_argument("--show", action="append", default=[], type=scene_key, metavar="SCENE")
+    override.add_argument(
+        "--hide", action="append", default=[], type=_argument(scene_key), metavar="SCENE"
+    )
+    override.add_argument(
+        "--show", action="append", default=[], type=_argument(scene_key), metavar="SCENE"
+    )
     override.add_argument("--note", help="Why, for the team; never logged.")
     return parser
 

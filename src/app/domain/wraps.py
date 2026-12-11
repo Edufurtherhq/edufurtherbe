@@ -27,8 +27,10 @@ class WrapRuleError(ValueError):
     """A wrap command the rules refuse; the message says why."""
 
 
+#: The shape of an edition key and a scene key: lowercase letters, digits, _.
+_SLUG = "[a-z0-9_]+"
 #: An edition's key, e.g. ``mentor_2026``: it appears in URLs and the script.
-EDITION_KEY_PATTERN = "^[a-z0-9_]+$"
+EDITION_KEY_PATTERN = f"^{_SLUG}$"
 _KEY = re.compile(EDITION_KEY_PATTERN)
 
 #: Every on/off switch an edition has, and its launch default (PRD 32).
@@ -61,7 +63,7 @@ class _Seconds:
 SLIDE_SECONDS = _Seconds(default=6, low=3, high=30)
 SLIDE_SECONDS_FLAG = "slide_seconds"
 SCENES = "scenes"
-_SCENE_FLAG = re.compile(r"^scenes\.([a-z0-9_]+)$")
+_SCENE_FLAG = re.compile(rf"^scenes\.({_SLUG})$")
 _ON = {"on": True, "true": True, "off": False, "false": False}
 
 
@@ -73,20 +75,40 @@ def edition_key(value: str) -> str:
 
 
 def scene_key(value: str) -> str:
-    """``value`` if it is shaped like a scene key, else refused."""
-    if not _KEY.fullmatch(value):
-        raise WrapRuleError(f"a scene key is lowercase letters, digits and _: {value!r}")
-    return value
+    """``value`` as a scene key, case folded as ``parse_flag`` folds a scene
+    switch, if it is shaped like one; else refused."""
+    folded = value.strip().lower()
+    if not _KEY.fullmatch(folded):
+        raise WrapRuleError(f"a scene key is letters, digits and _: {value!r}")
+    return folded
 
 
-#: The years an edition may be for, as the table allows.
+#: The years an edition may be for; the table's CHECK is rendered from it.
 YEARS = range(2020, 2101)
 
 
-def check_window(year: int, start: dt.datetime, end: dt.datetime) -> None:
-    """Refuse a year the table does not allow, or a window that is empty."""
+def edition_year(value: int | str) -> int:
+    """``value`` as an edition year, if the table allows it; else refused."""
+    try:
+        year = int(value)
+    except ValueError:
+        raise WrapRuleError(f"a year is a whole number, not {value!r}") from None
     if year not in YEARS:
         raise WrapRuleError(f"the year is {YEARS.start} to {YEARS.stop - 1}, not {year}")
+    return year
+
+
+def design_version(value: str) -> str:
+    """``value`` as a design version, if it is not blank; else refused."""
+    if not value.strip():
+        raise WrapRuleError("a design version is needed, e.g. v2")
+    return value.strip()
+
+
+def check_edition(year: int, start: dt.datetime, end: dt.datetime, design: str) -> None:
+    """Refuse an edition the table would: its year, an empty window, no design."""
+    edition_year(year)
+    design_version(design)
     if end <= start:
         raise WrapRuleError("the window must end after it starts")
 
@@ -136,11 +158,29 @@ def effective_flags(stored: Mapping[str, Any]) -> dict[str, Any]:
         value = stored.get(name)
         flags[name] = value if isinstance(value, bool) else default
     seconds = stored.get(SLIDE_SECONDS_FLAG)
-    valid = isinstance(seconds, int) and not isinstance(seconds, bool)
+    valid = (
+        isinstance(seconds, int)
+        and not isinstance(seconds, bool)
+        and SLIDE_SECONDS.low <= seconds <= SLIDE_SECONDS.high
+    )
     flags[SLIDE_SECONDS_FLAG] = seconds if valid else SLIDE_SECONDS.default
-    scenes = stored.get(SCENES)
-    flags[SCENES] = copy.deepcopy(dict(scenes)) if isinstance(scenes, Mapping) else {}
+    flags[SCENES] = _scenes(stored.get(SCENES))
     return flags
+
+
+def _scenes(stored: Any) -> dict[str, dict[str, bool]]:
+    """Only ``{scene_key: {"enabled": bool}}`` survives; anything else a hand
+    edit left is dropped, so the scene keeps its default."""
+    if not isinstance(stored, Mapping):
+        return {}
+    return {
+        name: {"enabled": entry["enabled"]}
+        for name, entry in stored.items()
+        if isinstance(name, str)
+        and _KEY.fullmatch(name)
+        and isinstance(entry, Mapping)
+        and isinstance(entry.get("enabled"), bool)
+    }
 
 
 #: Where each status may move (module docstring).

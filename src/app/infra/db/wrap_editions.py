@@ -16,10 +16,11 @@ from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.enums import WrapAudience, WrapKind, WrapStatus
-from app.domain.wraps import WrapRuleError, apply_flag, check_move, check_window
+from app.domain.wraps import WrapRuleError, apply_flag, check_edition, check_move
 from app.infra.db.models.user import User
 from app.infra.db.models.wraps import MentorWrapOverride, WrapEdition
 
@@ -64,9 +65,10 @@ async def _locked(session: AsyncSession, key: str) -> WrapEdition:
 
 async def create_edition(session: AsyncSession, new: NewEdition) -> WrapEdition:
     """A draft edition with no switches or words. A key, or a kind and year,
-    already taken, a year out of range or an empty window is refused before
-    anything is written."""
-    check_window(new.year, new.window_start, new.window_end)
+    already taken, or anything else the table would refuse, is refused with
+    nothing written; a create racing another for the same key or year is
+    refused the same way."""
+    check_edition(new.year, new.window_start, new.window_end, new.design_version)
     taken = await session.scalar(
         select(WrapEdition.key).where(
             (WrapEdition.key == new.key)
@@ -84,8 +86,13 @@ async def create_edition(session: AsyncSession, new: NewEdition) -> WrapEdition:
         audience_rule=new.audience_rule,
         design_version=new.design_version,
     )
-    session.add(edition)
-    await session.flush()
+    try:
+        async with session.begin_nested():
+            session.add(edition)
+    except IntegrityError:
+        raise WrapRuleError(
+            f"another edition took the key {new.key!r}, or that kind and year, just now"
+        ) from None
     await session.refresh(edition)
     return edition
 
@@ -130,6 +137,11 @@ async def set_override(
     """Take the mentor out of the edition or put them back (``excluded``), hide
     or show scenes for them alone, and note why. What is not given is kept. An
     unknown mentor is refused."""
+    both = set(hide) & set(show)
+    if both:
+        raise WrapRuleError(
+            f"a scene cannot be hidden and shown at once: {', '.join(sorted(both))}"
+        )
     edition = await _locked(session, key)
     if await session.scalar(select(User.id).where(User.id == mentor_id)) is None:
         raise WrapRuleError(f"no user {mentor_id}")
