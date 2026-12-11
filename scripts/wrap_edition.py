@@ -31,7 +31,8 @@ row the team names. Exit 1 when a rule refuses it, with nothing written.
 ``report`` writes nothing. It prints a CSV for the team: every mentor in the
 letter audience with their figures, the most minutes first, marked when
 excluded or counted in UTC for want of a time zone; with ``--quotes``, the
-reviews the PM may quote instead. A mentee is never named in either.
+reviews the PM may quote instead. A mentee is never named in either, and
+no cell can run as a formula when opened in a spreadsheet.
 """
 
 from __future__ import annotations
@@ -49,6 +50,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from app.core.config import get_settings
 from app.domain.enums import WrapAudience, WrapKind, WrapStatus
 from app.domain.mentor_stats import Window
+from app.domain.spreadsheets import safe_cell
 from app.domain.wraps import (
     WrapRuleError,
     design_version,
@@ -158,12 +160,16 @@ async def report(engine: AsyncEngine, key: str, *, quotes: bool, now: dt.datetim
         window = Window(edition.window_start, edition.window_end)
         wraps = await audience_figures(session, window, now=now)
         taken = await overrides(session, edition.id)
-        out = csv.writer(sys.stdout, lineterminator="\n")
-        out.writerow(QUOTE_COLUMNS if quotes else MENTOR_COLUMNS)
+        writer = csv.writer(sys.stdout, lineterminator="\n")
+
+        def row(cells: Sequence[object]) -> None:
+            writer.writerow([safe_cell(cell) for cell in cells])
+
+        row(QUOTE_COLUMNS if quotes else MENTOR_COLUMNS)
         for wrap in wraps:
             if quotes:
                 for quote in await quote_candidates(session, wrap.mentor_id, window):
-                    out.writerow(
+                    row(
                         (
                             wrap.mentor_id,
                             wrap.first_name,
@@ -175,7 +181,7 @@ async def report(engine: AsyncEngine, key: str, *, quotes: bool, now: dt.datetim
                     )
                 continue
             f, override = wrap.figures, taken.get(wrap.mentor_id)
-            out.writerow(
+            row(
                 (
                     wrap.mentor_id,
                     wrap.first_name,
