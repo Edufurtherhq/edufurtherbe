@@ -13,6 +13,7 @@ import pytest_asyncio
 from scripts import wrap_edition as script
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
+from tests.integration.factories import add_session
 
 from app.infra.etl.cli import EXIT_OK, EXIT_REFUSED
 from conftest import add_user
@@ -270,3 +271,119 @@ async def test_override_refuses_an_unknown_mentor(db_engine: AsyncEngine, fresh:
 
     assert code == EXIT_REFUSED
     assert await overrides(db_engine, nobody) is None
+
+
+# --------------------------------------------------------------------------
+# report
+# --------------------------------------------------------------------------
+
+
+@pytest_asyncio.fixture
+async def letter(db_engine: AsyncEngine) -> AsyncIterator[str]:
+    """A mentor letter edition over March 2019, which no other fixture writes
+    sessions into; deleted after."""
+    async with db_engine.connect() as conn:
+        used = set(
+            (
+                await conn.execute(
+                    text("SELECT year FROM wrap_editions WHERE kind = 'mentor_letter'")
+                )
+            )
+            .scalars()
+            .all()
+        )
+    year = random.choice([y for y in range(2021, 2101) if y not in used])  # noqa: S311
+    key = f"t_{uuid.uuid4().hex[:12]}"
+    created = await call(
+        db_engine,
+        "create", "--key", key, "--kind", "mentor_letter", "--year", str(year),
+        "--audience", "held_session", "--design", "v2",
+        "--window-start", "2019-03-01", "--window-end", "2019-04-01",
+    )  # fmt: skip
+    assert created == EXIT_OK
+    yield key
+    async with db_engine.begin() as conn:
+        await conn.execute(text("DELETE FROM wrap_editions WHERE key = :k"), {"k": key})
+
+
+async def held_in_march(
+    engine: AsyncEngine, *, reviewed: str | None = None
+) -> tuple[uuid.UUID, str]:
+    """A mentor with one session held in March 2019, its mentee named
+    something the report must never print; with ``reviewed``, the mentee's
+    published review of them."""
+    mentee_name = f"Zeb{uuid.uuid4().hex[:6]}"
+    async with engine.begin() as conn:
+        mentor = await add_user(
+            conn, f"wrap-report-{uuid.uuid4()}@example.test", first_name="Goodness",
+            primary_role="mentor", timezone="Africa/Lagos",
+        )  # fmt: skip
+        mentee = await add_user(
+            conn, f"wrap-report-{uuid.uuid4()}@example.test", first_name=mentee_name
+        )
+    await add_session(
+        engine, mentor, mentee=mentee, minutes=60,
+        starts_at=dt.datetime(2019, 3, 6, 10, tzinfo=dt.UTC),
+    )  # fmt: skip
+    if reviewed is not None:
+        async with engine.begin() as conn:
+            await conn.execute(
+                text(
+                    "INSERT INTO reviews (reviewed_by, reviewed_for, communication_rating, "
+                    "knowledge_rating, practicality_rating, support_rating, valuable_rating, "
+                    "overall_rating, nps_recommend_score, public_review, created_at) "
+                    "VALUES (:by, :for_, 3, 3, 3, 3, 3, 5, 9, :w, :at)"
+                ),
+                {
+                    "by": mentee,
+                    "for_": mentor,
+                    "w": reviewed,
+                    "at": dt.datetime(2019, 3, 20, tzinfo=dt.UTC),
+                },
+            )
+    return mentor, mentee_name
+
+
+async def test_report_lists_each_letter_mentor_marking_an_exclusion(
+    db_engine: AsyncEngine, letter: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    kept, kept_mentee = await held_in_march(db_engine)
+    dropped, _ = await held_in_march(db_engine)
+    assert await call(
+        db_engine, "override", "--edition", letter, "--mentor", str(dropped),
+        "--exclude", "--hide", "rating",
+    ) == EXIT_OK  # fmt: skip
+    capsys.readouterr()
+
+    assert await call(db_engine, "report", "--edition", letter) == EXIT_OK
+
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0].startswith("mentor_id,first_name,handle,excluded,hidden_scenes,time_zone")
+    rows = {line.split(",")[0]: line.split(",") for line in lines[1:]}
+    assert set(rows) == {str(kept), str(dropped)}
+    assert rows[str(kept)][3:9] == ["off", "", "Africa/Lagos", "1", "60", "1"]
+    assert rows[str(dropped)][3:5] == ["on", "rating"]
+    assert kept_mentee not in "\n".join(lines)
+
+
+async def test_report_quotes_lists_reviews_the_pm_may_quote_without_the_reviewer(
+    db_engine: AsyncEngine, letter: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    words = "Goodness walked me through every line of my statement of purpose."
+    mentor, mentee_name = await held_in_march(db_engine, reviewed=words)
+    capsys.readouterr()
+
+    assert await call(db_engine, "report", "--edition", letter, "--quotes") == EXIT_OK
+
+    out = capsys.readouterr().out
+    assert out.splitlines()[0] == "mentor_id,first_name,review_id,recommend_score,written,text"
+    assert f"{mentor},Goodness," in out and words in out
+    assert mentee_name not in out
+
+
+async def test_report_refuses_an_edition_that_is_not_a_mentor_letter(
+    db_engine: AsyncEngine, fresh: Fresh
+) -> None:
+    await created(db_engine, fresh)
+
+    assert await call(db_engine, "report", "--edition", fresh.key) == EXIT_REFUSED

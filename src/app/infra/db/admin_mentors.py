@@ -12,7 +12,7 @@ readers, and the show-up band is `domain.admin_mentors.show_up_tier`.
 from __future__ import annotations
 
 import datetime as dt
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
@@ -26,6 +26,7 @@ from app.domain.admin_mentors import (
     ShowUpTier,
     show_up_tier,
 )
+from app.domain.analytics import whole
 from app.domain.enums import MentorStatusType
 from app.domain.refunds import BOOKED_STATUSES
 from app.infra.db.availability_store import list_rules
@@ -203,8 +204,7 @@ def _average(rates: list[int]) -> int | None:
     """The mean of whole-percent rates, rounded half away from zero (#171)."""
     if not rates:
         return None
-    mean = Decimal(sum(rates)) / Decimal(len(rates))
-    return int(mean.quantize(Decimal(1), rounding=ROUND_HALF_UP))
+    return whole(Decimal(sum(rates)) / Decimal(len(rates)))
 
 
 async def mentors_summary(session: AsyncSession) -> dict[str, Any]:

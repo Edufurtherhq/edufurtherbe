@@ -208,6 +208,11 @@ def rounded(value: object, places: int = 1) -> float | None:
     return float(Decimal(str(value)).quantize(quantum, rounding=ROUND_HALF_UP))
 
 
+def whole(value: Decimal | float) -> int:
+    """``value`` to a whole number by `rounded`'s rule: halves away from zero."""
+    return int(Decimal(str(value)).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+
+
 def rate(numerator: int, denominator: int) -> float | None:
     """``numerator / denominator`` as a percentage, one decimal, halves away
     from zero; ``None`` with nothing to divide by."""
