@@ -23,13 +23,25 @@ not given is kept.
 Every command writes at once; there is no dry run, because each changes one
 row the team names. Exit 1 when a rule refuses it, with nothing written.
 ``MENTOR_WRAP_ENABLED`` must also be on for anyone to see an edition.
+
+    railway run uv run python scripts/wrap_edition.py report --edition mentor_2026 > mentors.csv
+    railway run uv run python scripts/wrap_edition.py report --edition mentor_2026 --quotes \\
+        > quotes.csv
+
+``report`` writes nothing. It prints a CSV for the team: every mentor in the
+letter audience with their figures, the most minutes first, marked when
+excluded or counted in UTC for want of a time zone; with ``--quotes``, the
+reviews the PM may quote instead. A mentee is never named in either, and
+no cell can run as a formula when opened in a spreadsheet.
 """
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+import csv
 import datetime as dt
+import sys
 import uuid
 from collections.abc import Callable, Sequence
 
@@ -37,6 +49,8 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.core.config import get_settings
 from app.domain.enums import WrapAudience, WrapKind, WrapStatus
+from app.domain.mentor_stats import Window
+from app.domain.spreadsheets import safe_cell
 from app.domain.wraps import (
     WrapRuleError,
     design_version,
@@ -53,9 +67,11 @@ from app.infra.db.wrap_editions import (
     create_edition,
     edition_by_key,
     move_status,
+    overrides,
     set_flags,
     set_override,
 )
+from app.infra.db.wrap_figures import audience_figures, quote_candidates
 from app.infra.etl.cli import EXIT_OK, EXIT_REFUSED, configure_streams
 
 
@@ -107,7 +123,95 @@ def _shown(value: object) -> str:
     return str(value)
 
 
+MENTOR_COLUMNS = (
+    "mentor_id",
+    "first_name",
+    "handle",
+    "excluded",
+    "hidden_scenes",
+    "time_zone",
+    "sessions",
+    "minutes",
+    "mentees",
+    "returning",
+    "active_months",
+    "busiest_month",
+    "favourite_day",
+    "share_pct",
+    "top_pct",
+    "topics",
+    "rating",
+    "reviews",
+    "all_time_sessions",
+    "all_time_mentees",
+    "months_on_platform",
+)
+QUOTE_COLUMNS = ("mentor_id", "first_name", "review_id", "recommend_score", "written", "text")
+
+
+async def report(engine: AsyncEngine, key: str, *, quotes: bool, now: dt.datetime) -> int:
+    """Print the edition's letter mentors, or their quote candidates, as CSV."""
+    factory = create_session_factory(engine)
+    async with factory() as session:
+        edition = await edition_by_key(session, key)
+        if edition is None or edition.kind != WrapKind.MENTOR_LETTER:
+            print(f"refused: no mentor letter edition {key!r}")
+            return EXIT_REFUSED
+        window = Window(edition.window_start, edition.window_end)
+        wraps = await audience_figures(session, window, now=now)
+        taken = await overrides(session, edition.id)
+        writer = csv.writer(sys.stdout, lineterminator="\n")
+
+        def row(cells: Sequence[object]) -> None:
+            writer.writerow([safe_cell(cell) for cell in cells])
+
+        row(QUOTE_COLUMNS if quotes else MENTOR_COLUMNS)
+        for wrap in wraps:
+            if quotes:
+                for quote in await quote_candidates(session, wrap.mentor_id, window):
+                    row(
+                        (
+                            wrap.mentor_id,
+                            wrap.first_name,
+                            quote.review_id,
+                            quote.recommend_score,
+                            quote.created_at.date(),
+                            quote.text,
+                        )
+                    )
+                continue
+            f, override = wrap.figures, taken.get(wrap.mentor_id)
+            row(
+                (
+                    wrap.mentor_id,
+                    wrap.first_name,
+                    wrap.handle,
+                    _shown(bool(override and override.excluded)),
+                    " ".join(override.hide_scenes) if override else "",
+                    f"{wrap.zone.key} (fallback)" if wrap.zone_fallback else wrap.zone.key,
+                    f.sessions,
+                    f.minutes,
+                    f.mentees,
+                    f.returning,
+                    f.active_months,
+                    f.busiest_month,
+                    f.favourite_day,
+                    "" if f.share_pct is None else f.share_pct,
+                    "" if f.top_pct is None else f.top_pct,
+                    " ".join(f"{t.slug}:{t.pct}" for t in f.topics),
+                    "" if f.rating is None else f.rating.value,
+                    0 if f.rating is None else f.rating.count,
+                    f.all_time.sessions,
+                    f.all_time.mentees,
+                    f.all_time.months,
+                )
+            )
+    return EXIT_OK
+
+
 async def run(engine: AsyncEngine, args: argparse.Namespace, *, now: dt.datetime) -> int:
+    if args.command == "report":
+        return await report(engine, args.edition, quotes=args.quotes, now=now)
     factory = create_session_factory(engine)
     async with factory() as session:
         try:
@@ -200,6 +304,10 @@ def parser() -> argparse.ArgumentParser:
         "--show", action="append", default=[], type=_argument(scene_key), metavar="SCENE"
     )
     override.add_argument("--note", help="Why, for the team; never logged.")
+
+    listing = commands.add_parser("report", help="Print the letter mentors as CSV; writes nothing.")
+    listing.add_argument("--edition", type=_argument(edition_key), required=True)
+    listing.add_argument("--quotes", action="store_true", help="Print quote candidates instead.")
     return parser
 
 

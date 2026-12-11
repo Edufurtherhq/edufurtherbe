@@ -29,6 +29,7 @@ __all__ = [
     "create_edition",
     "edition_by_key",
     "move_status",
+    "overrides",
     "set_flags",
     "set_override",
 ]
@@ -54,6 +55,14 @@ async def edition_by_key(
         query = query.with_for_update()
     edition: WrapEdition | None = await session.scalar(query)
     return edition
+
+
+async def overrides(session: AsyncSession, edition: UUID) -> dict[UUID, MentorWrapOverride]:
+    """Every per-mentor override of one edition, by mentor."""
+    rows = await session.scalars(
+        select(MentorWrapOverride).where(MentorWrapOverride.edition_id == edition)
+    )
+    return {row.mentor_id: row for row in rows}
 
 
 async def _locked(session: AsyncSession, key: str) -> WrapEdition:
