@@ -93,6 +93,7 @@ class WrapEdition(TimestampMixin, Base):
         CheckConstraint("year BETWEEN 2020 AND 2100", name="year_in_range"),
         CheckConstraint("window_end > window_start", name="window_not_empty"),
         CheckConstraint("design_version <> ''", name="design_version_not_empty"),
+        CheckConstraint("content_version <> ''", name="content_version_not_empty"),
         CheckConstraint("jsonb_typeof(flags) = 'object'", name="flags_is_object"),
         CheckConstraint("jsonb_typeof(content) = 'object'", name="content_is_object"),
         # Live or archived means it went live, and when.

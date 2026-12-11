@@ -94,6 +94,9 @@ def upgrade() -> None:
             "design_version <> ''", name=op.f("ck_wrap_editions_design_version_not_empty")
         ),
         sa.CheckConstraint(
+            "content_version <> ''", name=op.f("ck_wrap_editions_content_version_not_empty")
+        ),
+        sa.CheckConstraint(
             "jsonb_typeof(flags) = 'object'", name=op.f("ck_wrap_editions_flags_is_object")
         ),
         sa.CheckConstraint(

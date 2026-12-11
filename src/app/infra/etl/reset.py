@@ -8,7 +8,9 @@ WHAT IS KEPT
 ============
 ``KEEP`` is every table no loader or user writes: the Alembic version, the ISO
 countries and languages, degree levels and the six service offerings (all
-seeded by migrations), and the legal documents. ``CATALOGUE`` (institutions,
+seeded by migrations), and the legal documents. It also holds set-up the team
+writes that names no person: the year-end wrap editions (decision 379), whose
+per-mentor rows are cleared. ``CATALOGUE`` (institutions,
 scholarship programmes) keeps its catalogue rows and clears the rows a *user*
 created (``created_by`` set), because those point at accounts being cleared.
 Supabase's ``auth.users`` is not ours and is never read; ``provision_auth.py``

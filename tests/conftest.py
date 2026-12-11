@@ -663,7 +663,9 @@ async def add_user(
 
 #: The shared test wrap edition's key (decision 379). A year has one edition of
 #: each kind, so suites sharing a database share this one rather than each
-#: making their own; 2020 is a year no real edition uses.
+#: making their own. **The 2020 mentor letter is this edition's alone, and no
+#: test may change it**: a test that needs a status or switches makes its own
+#: edition in another year.
 TEST_WRAP_EDITION = "test_wraps"
 
 
@@ -685,7 +687,7 @@ async def add_wrap_edition(conn: AsyncConnection) -> uuid.UUID:
             "INSERT INTO wrap_editions (key, kind, year, window_start, window_end, "
             "audience_rule, design_version) VALUES (:key, 'mentor_letter', 2020, "
             "'2020-01-01T00:00:00Z', '2021-01-01T00:00:00Z', 'held_session', 'v1') "
-            "ON CONFLICT (key) DO NOTHING"
+            "ON CONFLICT DO NOTHING"
         ),
         {"key": TEST_WRAP_EDITION},
     )

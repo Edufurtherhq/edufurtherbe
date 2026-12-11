@@ -135,6 +135,7 @@ def test_one_edition_of_each_kind_a_year(disposable_database: str, migrate_to: M
         ("year", "2101"),
         ("window_end", "'2026-01-01T00:00:00Z'"),
         ("design_version", "''"),
+        ("content_version", "''"),
         ("flags", "'[]'"),
         ("content", "'\"words\"'"),
     ],
