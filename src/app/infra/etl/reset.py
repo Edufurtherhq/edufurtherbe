@@ -8,7 +8,9 @@ WHAT IS KEPT
 ============
 ``KEEP`` is every table no loader or user writes: the Alembic version, the ISO
 countries and languages, degree levels and the six service offerings (all
-seeded by migrations), and the legal documents. ``CATALOGUE`` (institutions,
+seeded by migrations), and the legal documents. It also holds set-up the team
+writes that names no person: the year-end wrap editions (decision 379), whose
+per-mentor rows are cleared. ``CATALOGUE`` (institutions,
 scholarship programmes) keeps its catalogue rows and clears the rows a *user*
 created (``created_by`` set), because those point at accounts being cleared.
 Supabase's ``auth.users`` is not ours and is never read; ``provision_auth.py``
@@ -80,6 +82,8 @@ KEEP: frozenset[str] = frozenset(
         "languages",
         "legal_documents",
         "service_offerings",
+        # Year-end wrap editions (decision 379): the team's set-up, no person in it.
+        "wrap_editions",
     }
 )
 
@@ -133,6 +137,10 @@ CLEAR: frozenset[str] = frozenset(
         "mentor_profiles",
         "mentor_service_offerings",
         "mentor_status_events",
+        # A mentor's year-end letter words, state and overrides (decision 379).
+        "mentor_wrap_content",
+        "mentor_wrap_overrides",
+        "mentor_wrap_state",
         "message_attachments",
         "messages",
         "notification_channel_preferences",
