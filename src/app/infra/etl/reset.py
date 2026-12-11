@@ -80,6 +80,8 @@ KEEP: frozenset[str] = frozenset(
         "languages",
         "legal_documents",
         "service_offerings",
+        # Year-end wrap editions (decision 379): the team's set-up, no person in it.
+        "wrap_editions",
     }
 )
 
@@ -133,6 +135,10 @@ CLEAR: frozenset[str] = frozenset(
         "mentor_profiles",
         "mentor_service_offerings",
         "mentor_status_events",
+        # A mentor's year-end letter words, state and overrides (decision 379).
+        "mentor_wrap_content",
+        "mentor_wrap_overrides",
+        "mentor_wrap_state",
         "message_attachments",
         "messages",
         "notification_channel_preferences",

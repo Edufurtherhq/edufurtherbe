@@ -92,6 +92,9 @@ from app.domain.enums import (
     UploadRefusal,
     VerificationStatus,
     VideoProvider,
+    WrapAudience,
+    WrapKind,
+    WrapStatus,
     WritingAssistField,
     WritingAssistMode,
 )
@@ -282,6 +285,10 @@ TEXT_CHECK_ENUMS: dict[type[StrEnum], frozenset[str]] = {
     ThankYouInviteStatus: frozenset({"ck_thank_you_video_invites_status_is_known"}),
     VideoProvider: frozenset({"ck_thank_you_video_invites_video_provider_is_known"}),
     UploadRefusal: frozenset({"ck_thank_you_video_invites_upload_refusal_is_known"}),
+    # Year-end wrap editions (decision 379).
+    WrapKind: frozenset({"ck_wrap_editions_kind_is_known"}),
+    WrapStatus: frozenset({"ck_wrap_editions_status_is_known"}),
+    WrapAudience: frozenset({"ck_wrap_editions_audience_rule_is_known"}),
 }
 
 # Vocabularies with no single database column to constrain, and why.

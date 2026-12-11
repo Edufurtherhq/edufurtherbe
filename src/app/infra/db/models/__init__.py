@@ -97,6 +97,12 @@ from app.infra.db.models.user import (
     UserOnboarding,
     UserProfile,
 )
+from app.infra.db.models.wraps import (
+    MentorWrapContent,
+    MentorWrapOverride,
+    MentorWrapState,
+    WrapEdition,
+)
 from app.infra.db.models.writing_assist import WritingAssistRequest
 
 __all__ = [
@@ -142,6 +148,9 @@ __all__ = [
     "MentorProfileVisit",
     "MentorServiceOffering",
     "MentorStatusEvent",
+    "MentorWrapContent",
+    "MentorWrapOverride",
+    "MentorWrapState",
     "Message",
     "MessageAttachment",
     "NotificationChannelPreference",
@@ -180,5 +189,6 @@ __all__ = [
     "UserOnboarding",
     "UserProfile",
     "VisitorDayKey",
+    "WrapEdition",
     "WritingAssistRequest",
 ]

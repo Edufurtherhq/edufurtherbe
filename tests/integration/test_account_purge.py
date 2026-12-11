@@ -33,7 +33,7 @@ from app.infra.clients.loops_contacts import ContactsError
 from app.infra.db import account_purge
 from app.infra.db.account_purge import purge_due_accounts
 from app.infra.db.outbox import enqueue_analytics
-from conftest import add_user, api_token, bearer
+from conftest import WRAP_ROWS, add_user, add_wrap_edition, api_token, bearer
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
@@ -144,6 +144,10 @@ async def a_full_account(engine: AsyncEngine, tag: str) -> tuple[UUID, UUID]:
                 text(statement),
                 {"u": user, "a": AVATAR if "avatar_url" in statement else str(user)},
             )
+        # Their year-end letter, as if they mentored too (decision 379).
+        edition = await add_wrap_edition(conn)
+        for statement in WRAP_ROWS.values():
+            await conn.execute(text(statement), {"edition": edition, "mentor": user})
         # Their own mentor, so no other test's account is named (decision 372).
         mentor = await add_user(conn, f"purge-mentor-{tag}@example.test", primary_role="mentor")
         await conn.execute(text(INVITE), {"mentee": user, "mentor": mentor, "seed": str(user)})
@@ -174,6 +178,7 @@ PURGED_TABLES = (
     ("thank_you_video_invites", "mentee_id"),
     ("mentor_profile_visits", "mentor_user_id"),
     ("mentor_profile_shares", "mentor_user_id"),
+    *((table, "mentor_id") for table in WRAP_ROWS),
 )
 
 

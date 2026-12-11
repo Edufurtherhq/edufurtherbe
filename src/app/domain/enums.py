@@ -1132,3 +1132,32 @@ class VideoProvider(StrEnum):
     side by side."""
 
     MUX = "mux"
+
+
+class WrapKind(StrEnum):
+    """What a year-end wrap edition is (decision 379): ``mentor_letter`` one
+    letter per mentor; ``platform`` the platform's own year, one page for all."""
+
+    MENTOR_LETTER = "mentor_letter"
+    PLATFORM = "platform"
+
+
+class WrapStatus(StrEnum):
+    """Where a wrap edition stands (decision 379). ``draft`` the team is setting
+    it up; ``preview`` only an admin previewing a member sees it; ``live`` its
+    audience sees it; ``archived`` still readable to its audience, no longer
+    promoted."""
+
+    DRAFT = "draft"
+    PREVIEW = "preview"
+    LIVE = "live"
+    ARCHIVED = "archived"
+
+
+class WrapAudience(StrEnum):
+    """Who a wrap edition is for (decision 379): ``held_session`` mentors with a
+    held session in the edition's window; ``approved_mentor`` every user with an
+    approved mentor profile."""
+
+    HELD_SESSION = "held_session"
+    APPROVED_MENTOR = "approved_mentor"
