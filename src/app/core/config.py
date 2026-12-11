@@ -1033,6 +1033,12 @@ class Settings(BaseSettings):
     thank_you_reveal_enabled: bool = Field(
         default=False, validation_alias=env_key("thank_you_reveal_enabled")
     )
+    #: Year-end wraps (decision 379), every edition at once. **Off by default**,
+    #: and off every `/api/v1/wraps` route answers `404` and `/current` lists
+    #: nothing. Each edition also has its own `enabled` switch.
+    mentor_wrap_enabled: bool = Field(
+        default=False, validation_alias=env_key("mentor_wrap_enabled")
+    )
     #: The team's own thank-you video on Mux, a **signed** playback id. Unset,
     #: the reveal is not ready and answers `404`, so no mentor sees half of it.
     thank_you_team_playback_id: str | None = Field(

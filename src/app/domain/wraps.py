@@ -1,0 +1,159 @@
+"""Year-end wraps' rules that need no I/O (decision 379, PRD 32).
+
+An edition's switches are stored in ``wrap_editions.flags``; a switch the
+edition leaves out takes its default here, so the stored object holds only
+what the team changed. ``FLAG_DEFAULTS`` is the Dec 18 launch state: the
+entry banner and email wait for their redraw, and the share page was archived
+by the designer. Scene switches sit under ``scenes.{scene_key}.enabled``.
+
+Status moves one way, ``draft → preview → live → archived``, with one step
+back from preview to draft while the team is still checking. A live edition is
+turned off with its ``enabled`` switch, never by moving it back.
+"""
+
+from __future__ import annotations
+
+import copy
+import datetime as dt
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any
+
+from app.domain.enums import WrapStatus
+
+
+class WrapRuleError(ValueError):
+    """A wrap command the rules refuse; the message says why."""
+
+
+#: An edition's key, e.g. ``mentor_2026``: it appears in URLs and the script.
+EDITION_KEY_PATTERN = "^[a-z0-9_]+$"
+_KEY = re.compile(EDITION_KEY_PATTERN)
+
+#: Every on/off switch an edition has, and its launch default (PRD 32).
+FLAG_DEFAULTS: Mapping[str, bool] = {
+    "enabled": True,
+    "entry_banner": False,
+    "entry_email": False,
+    "share_page": False,
+    "carousel_download": True,
+    "letter_download": True,
+    "platform_wrap": True,
+    "platform_public_link": True,
+    "quizzes": True,
+    "goals": True,
+    "seal": True,
+    "quotes": True,
+    "music": True,
+    "auto_advance": True,
+}
+
+
+@dataclass(frozen=True, slots=True)
+class _Seconds:
+    default: int
+    low: int
+    high: int
+
+
+#: How long a scene shows before auto-advance moves on.
+SLIDE_SECONDS = _Seconds(default=6, low=3, high=30)
+SLIDE_SECONDS_FLAG = "slide_seconds"
+SCENES = "scenes"
+_SCENE_FLAG = re.compile(r"^scenes\.([a-z0-9_]+)$")
+_ON = {"on": True, "true": True, "off": False, "false": False}
+
+
+def edition_key(value: str) -> str:
+    """``value`` if it is a valid edition key, else refused."""
+    if not _KEY.fullmatch(value):
+        raise WrapRuleError(f"an edition key is lowercase letters, digits and _: {value!r}")
+    return value
+
+
+def scene_key(value: str) -> str:
+    """``value`` if it is shaped like a scene key, else refused."""
+    if not _KEY.fullmatch(value):
+        raise WrapRuleError(f"a scene key is lowercase letters, digits and _: {value!r}")
+    return value
+
+
+#: The years an edition may be for, as the table allows.
+YEARS = range(2020, 2101)
+
+
+def check_window(year: int, start: dt.datetime, end: dt.datetime) -> None:
+    """Refuse a year the table does not allow, or a window that is empty."""
+    if year not in YEARS:
+        raise WrapRuleError(f"the year is {YEARS.start} to {YEARS.stop - 1}, not {year}")
+    if end <= start:
+        raise WrapRuleError("the window must end after it starts")
+
+
+def _on_off(name: str, value: str) -> bool:
+    if value not in _ON:
+        raise WrapRuleError(f"{name} takes on or off, not {value!r}")
+    return _ON[value]
+
+
+def parse_flag(assignment: str) -> tuple[str, bool | int]:
+    """``name=value`` as the script takes it: an on/off switch, ``slide_seconds``
+    or ``scenes.<scene_key>``. Names and words are case-insensitive."""
+    name, sep, raw = assignment.partition("=")
+    name, value = name.strip().lower(), raw.strip().lower()
+    if not sep or not value:
+        raise WrapRuleError(f"a switch is name=value, not {assignment!r}")
+    if name in FLAG_DEFAULTS or _SCENE_FLAG.fullmatch(name):
+        return name, _on_off(name, value)
+    if name == SLIDE_SECONDS_FLAG:
+        if not value.isdigit() or not SLIDE_SECONDS.low <= int(value) <= SLIDE_SECONDS.high:
+            raise WrapRuleError(
+                f"{name} is a whole number from {SLIDE_SECONDS.low} to {SLIDE_SECONDS.high}"
+            )
+        return name, int(value)
+    raise WrapRuleError(f"no such switch: {name!r}")
+
+
+def apply_flag(stored: Mapping[str, Any], name: str, value: bool | int) -> dict[str, Any]:
+    """The stored flags with one parsed switch set; ``stored`` is not changed."""
+    flags = copy.deepcopy(dict(stored))
+    scene = _SCENE_FLAG.fullmatch(name)
+    if scene:
+        scenes = flags.get(SCENES)
+        flags[SCENES] = scenes = dict(scenes) if isinstance(scenes, Mapping) else {}
+        scenes[scene.group(1)] = {"enabled": value}
+    else:
+        flags[name] = value
+    return flags
+
+
+def effective_flags(stored: Mapping[str, Any]) -> dict[str, Any]:
+    """Every switch's value: the stored one where set, else the default. A
+    stored name the code no longer knows is dropped."""
+    flags: dict[str, Any] = {}
+    for name, default in FLAG_DEFAULTS.items():
+        value = stored.get(name)
+        flags[name] = value if isinstance(value, bool) else default
+    seconds = stored.get(SLIDE_SECONDS_FLAG)
+    valid = isinstance(seconds, int) and not isinstance(seconds, bool)
+    flags[SLIDE_SECONDS_FLAG] = seconds if valid else SLIDE_SECONDS.default
+    scenes = stored.get(SCENES)
+    flags[SCENES] = copy.deepcopy(dict(scenes)) if isinstance(scenes, Mapping) else {}
+    return flags
+
+
+#: Where each status may move (module docstring).
+STATUS_MOVES: Mapping[WrapStatus, frozenset[WrapStatus]] = {
+    WrapStatus.DRAFT: frozenset({WrapStatus.PREVIEW}),
+    WrapStatus.PREVIEW: frozenset({WrapStatus.DRAFT, WrapStatus.LIVE}),
+    WrapStatus.LIVE: frozenset({WrapStatus.ARCHIVED}),
+    WrapStatus.ARCHIVED: frozenset(),
+}
+
+
+def check_move(current: WrapStatus, target: WrapStatus) -> None:
+    """Refuse a status move the plan does not allow, staying put included."""
+    if target not in STATUS_MOVES[current]:
+        allowed = ", ".join(sorted(STATUS_MOVES[current])) or "nothing"
+        raise WrapRuleError(f"{current} can move to {allowed}, not {target}")

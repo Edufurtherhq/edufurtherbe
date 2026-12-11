@@ -29,11 +29,9 @@ from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.domain.enums import WrapAudience, WrapKind, WrapStatus
+from app.domain.wraps import EDITION_KEY_PATTERN
 from app.infra.db.base import Base, TimestampMixin
 from app.infra.db.types import check_is_known, str_enum
-
-#: An edition's key, e.g. ``mentor_2026``: it appears in URLs and the script.
-EDITION_KEY_PATTERN = "^[a-z0-9_]+$"
 
 
 def _edition_id() -> Mapped[uuid.UUID]:
