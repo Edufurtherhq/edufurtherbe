@@ -60,7 +60,7 @@ class _Seconds:
 
 
 #: How long a scene shows before auto-advance moves on.
-SLIDE_SECONDS = _Seconds(default=6, low=3, high=30)
+SLIDE_SECONDS = _Seconds(default=6, low=3, high=12)
 SLIDE_SECONDS_FLAG = "slide_seconds"
 SCENES = "scenes"
 _SCENE_FLAG = re.compile(rf"^scenes\.({_SLUG})$")
