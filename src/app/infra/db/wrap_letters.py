@@ -27,6 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.domain.analytics_events import AnalyticsEvent
 from app.domain.enums import WrapKind, WrapStatus
 from app.domain.mentor_stats import Window
+from app.domain.wrap_badges import WrapDoc
 from app.domain.wrap_content import FillError, LetterValues, letter_content, ps_line
 from app.domain.wrap_figures import GoalValues
 from app.domain.wrap_letters import SHOWN, visible
@@ -92,7 +93,7 @@ async def _letter(
     )
     if override is not None and override.excluded:
         return None
-    wrap = await mentor_figures(session, _window(edition), mentor, now=now)
+    wrap = await mentor_figures(session, _window(edition), mentor, year=edition.year, now=now)
     if wrap is None:
         return None
     state = await session.scalar(
@@ -200,7 +201,7 @@ async def letter_payload(
     values = _values(letter, app_base_url)
     picked = [str(review) for review in letter.stored.get("quote_review_ids", [])]
     voices = await quotes(session, picked, published(wrap.mentor_id)) if flags["quotes"] else []
-    shown = scenes(wrap.figures, flags, letter.hidden)
+    shown = scenes(wrap.figures, wrap.doc, flags, letter.hidden)
     joined = wrap.member_since.astimezone(wrap.zone).date()
     return {
         "edition": edition_block(edition, flags),
@@ -211,10 +212,43 @@ async def letter_payload(
             "member_since": joined,
         },
         "scenes": shown,
-        "carousel_pages": carousel_pages(shown),
+        "carousel_pages": carousel_pages(shown, wrap.figures),
         "figures": wrap.figures,
-        "content": letter_content(letter.stored, values, voices),
+        "content": letter_content(letter.stored, values, voices) | doc_content(wrap.doc),
+        "tier": wrap.doc.tier,
+        "rules": wrap.doc.rules,
+        "reviews": wrap.figures.reviews,
         "state": state_payload(letter, app_base_url),
+    }
+
+
+def doc_content(doc: WrapDoc) -> dict[str, Any]:
+    """The computed archetype and stamps, as the letter's ``content`` carries
+    them: the designer's words (`domain.wrap_badges`), slot 1 joining, 2
+    activity, 3 day."""
+    archetype = doc.archetype
+    return {
+        "archetype": None
+        if archetype is None
+        else {
+            "key": archetype.key,
+            "name": archetype.name,
+            "line": archetype.line,
+            "icon": archetype.icon,
+        },
+        "stamps": [
+            {
+                "slot": slot,
+                "key": badge.key,
+                "category": badge.category,
+                "name": badge.name,
+                "sub": badge.sub,
+                "caption_1": badge.line,
+                "caption_2": None,
+                "icon": badge.icon,
+            }
+            for slot, badge in enumerate(doc.stamps, start=1)
+        ],
     }
 
 
@@ -259,7 +293,9 @@ async def current_editions(
                 if flags["entry_banner"]:
                     banner = {
                         "first_name": letter.wrap.first_name,
-                        "archetype_icon": content["archetype"]["icon"],
+                        "archetype_icon": None
+                        if letter.wrap.doc.archetype is None
+                        else letter.wrap.doc.archetype.icon,
                         "body": content["banner_body"],
                     }
         state = None if letter is None else letter.state

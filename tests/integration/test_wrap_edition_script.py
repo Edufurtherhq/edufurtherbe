@@ -321,6 +321,9 @@ async def held_in_march(
         mentor = await add_user(
             conn, f"wrap-report-{uuid.uuid4()}@example.test", first_name="Goodness",
             primary_role="mentor", timezone="Africa/Lagos",
+            # Joined (and, with no approval on record, approved) in 2019: a
+            # Founding Mentor in every edition year the fixture picks.
+            created_at=dt.datetime(2019, 1, 2, tzinfo=dt.UTC),
         )  # fmt: skip
         mentee = await add_user(
             conn, f"wrap-report-{uuid.uuid4()}@example.test", first_name=mentee_name
@@ -467,11 +470,6 @@ def content_file(letter: str, mentor: uuid.UUID, **entry: Any) -> dict[str, Any]
         "mentors": [
             {
                 "mentor_id": str(mentor),
-                "archetype": {"name": "The Anchor", "line": "Steady.", "icon": "anchor"},
-                "stamps": [
-                    {"slot": n, "name": f"Stamp {n}", "sub": "2026", "caption_1": "Yes."}
-                    for n in (1, 2, 3)
-                ],
                 **entry,
             }
         ],
@@ -507,7 +505,7 @@ async def test_load_content_stores_each_mentor_s_words(
 
     rows = await stored(db_engine, letter)
     content, version = rows[str(mentor)]
-    assert version == "3" and content["archetype"]["name"] == "The Anchor"
+    assert version == "3" and "archetype" not in content
     assert content["letter"][1] == "I recommend {first_name}."
     assert mentee_name not in str(content)
     edition = await edition_row(db_engine, letter)
@@ -533,7 +531,7 @@ async def test_a_refused_file_writes_nothing_and_names_every_reason(
     mentor, _ = await held_in_march(db_engine)
     assert await load(db_engine, tmp_path, letter, content_file(letter, mentor)) == EXIT_OK
     outsider = uuid.uuid4()
-    raw = content_file(letter, mentor, personal_line="You were in the top {top_pct}%.")
+    raw = content_file(letter, mentor, personal_line="You gave {share_pct}% of it.")
     raw["mentors"].append({**raw["mentors"][0], "mentor_id": str(outsider)})
     raw["mentors"][1].pop("personal_line")
     capsys.readouterr()
@@ -543,7 +541,8 @@ async def test_a_refused_file_writes_nothing_and_names_every_reason(
     out = capsys.readouterr().out
     assert "2 problem(s), nothing loaded" in out
     assert f"mentor {outsider}: not in the letter audience" in out
-    assert "{top_pct} has no value for this mentor" in out
+    # One session is a light year, and a light mentor has no share.
+    assert "{share_pct} has no value for this mentor" in out
     assert set(await stored(db_engine, letter)) == {str(mentor)}
 
 
@@ -596,11 +595,13 @@ async def test_report_shows_each_mentor_s_final_scenes(
     row = next(
         line for line in capsys.readouterr().out.splitlines() if line.startswith(str(mentor))
     )
-    # One month active, the whole share, no topic and no review; words loaded.
+    # A light year: no share, no topic, no review, no archetype; words loaded.
     assert (
-        ",envelope member_since contents minutes reach momentum rhythm share archetype recap "
+        ",envelope member_since contents minutes reach consistency rhythm stamps recap "
         "goals letter,on," in row
     )
+    # Tier, archetype, then the joining, activity and day badges.
+    assert row.endswith(",0,light,,founding_mentor,first_light,midweek_mvp")
 
 
 async def test_a_platform_quote_must_be_a_published_review(

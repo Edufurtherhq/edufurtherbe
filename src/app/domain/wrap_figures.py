@@ -4,9 +4,9 @@
 **Nothing here decides which sessions count.** The rows come from
 `infra.db.wrap_figures`, which reads them with the app's own `held()` and
 `counted_minutes()`; this module only adds them up, in the mentor's own time
-zone for months and weekdays. A tie takes the earlier month, or the earlier day
-of the week. Percentages are whole numbers 0-100, rounded half up, except the
-share, which has one decimal.
+zone for months and weekdays. A tie takes the earlier month; the favourite
+day's tie takes the day of the latest tied session. Percentages are whole
+numbers 0-100, rounded half up, except the share, which has one decimal.
 
 The minutes quiz, its comparison and the goals' starting values are the
 founder's rules of 10 Dec, so a PM who leaves them out of the content file
@@ -25,6 +25,7 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from app.domain.analytics import rate, rounded, whole
+from app.domain.wrap_topics import CANONICAL_TOPICS, canonical_of, families_of
 
 __all__ = [
     "AllTime",
@@ -36,7 +37,9 @@ __all__ = [
     "MinutesQuiz",
     "Rating",
     "Tally",
+    "TopTopic",
     "TopicShare",
+    "WrittenReview",
     "comparison",
     "goal_starts",
     "letter_figures",
@@ -46,14 +49,12 @@ __all__ = [
     "rating",
     "share_pct",
     "tally",
-    "top_pct",
+    "top_topic",
     "topic_shares",
 ]
 
 #: The share scene shows only at this share of all mentoring minutes, or more.
 SHARE_FLOOR_PCT = 5
-#: "Top n%" shows only inside this.
-TOP_CEILING_PCT = 10
 #: The topics scene shows at most this many.
 TOPICS_SHOWN = 5
 
@@ -72,11 +73,18 @@ class Held:
     minutes: int
     #: The service offerings it was about (slugs); empty when none is known.
     topics: tuple[str, ...] = ()
+    #: ``False`` for a session the mentor attended and the mentee missed
+    #: (owner, 12 Dec): it counts as the mentor's time turned up, never as
+    #: time given to a student, so it adds no minutes, mentee or topic.
+    completed: bool = True
 
 
 @dataclass(frozen=True, slots=True)
 class Tally:
+    #: Every session the mentor turned up for, the mentee's no-shows included;
+    #: what the months, weekdays and dates count too.
     sessions: int
+    #: Minutes, mentees, returning and topics count completed sessions only.
     minutes: int
     mentees: int
     #: Mentees with two or more of these sessions with this mentor.
@@ -89,6 +97,19 @@ class Tally:
     topic_counts: Mapping[str, int] = field(default_factory=dict)
     #: How many sessions had any topic: what topic shares divide by.
     with_topic: int = 0
+    #: Sessions per canonical topic (`wrap_topics`); a session counts once
+    #: towards each canonical topic it covers.
+    canonical_counts: Mapping[str, int] = field(default_factory=dict)
+    #: Sessions per topic family, likewise.
+    family_counts: Mapping[str, int] = field(default_factory=dict)
+    #: How many sessions had a canonical topic.
+    with_canonical: int = 0
+    #: Each session's date in the mentor's time zone, the earliest first.
+    session_days: tuple[dt.date, ...] = ()
+    #: The families of the most recent completed session with a family.
+    latest_families: frozenset[str] = frozenset()
+    #: Sessions the mentor attended and the mentee missed.
+    no_shows: int = 0
 
     @property
     def active_months(self) -> int:
@@ -101,8 +122,15 @@ class Tally:
 
     @property
     def favourite_day(self) -> int:
-        """ISO weekday 1-7; the earlier day on a tie."""
-        return self.weekdays.index(max(self.weekdays)) + 1
+        """ISO weekday 1-7 with the most sessions. On a tie, the tied day of
+        the most recent session (the designer's rule, so the day page and its
+        stamp agree); the earlier day when no session says."""
+        most = max(self.weekdays)
+        tied = {day for day, n in enumerate(self.weekdays, start=1) if n == most}
+        for day in reversed(self.session_days):
+            if day.isoweekday() in tied:
+                return day.isoweekday()
+        return min(tied)
 
     @property
     def favourite_day_pct(self) -> int:
@@ -111,29 +139,65 @@ class Tally:
 
 def tally(rows: Iterable[Held], zone: ZoneInfo) -> Tally:
     """Every count the letter needs from the mentor's held sessions."""
-    rows = list(rows)
+    rows = sorted(rows, key=lambda row: row.starts_at)
     months, weekdays = [0] * 12, [0] * 7
     per_mentee: Counter[UUID] = Counter()
     topics: Counter[str] = Counter()
-    with_topic = 0
+    canonical: Counter[str] = Counter()
+    families: Counter[str] = Counter()
+    latest: frozenset[str] = frozenset()
+    with_topic = with_canonical = 0
     for row in rows:
         local = row.starts_at.astimezone(zone)
         months[local.month - 1] += 1
         weekdays[local.isoweekday() - 1] += 1
+        if not row.completed:
+            continue
         per_mentee[row.mentee_id] += 1
         if row.topics:
             with_topic += 1
             topics.update(set(row.topics))
+        mine = canonical_of(row.topics)
+        if mine:
+            with_canonical += 1
+            canonical.update(mine)
+            latest = families_of(row.topics)
+            families.update(latest)
     return Tally(
         sessions=len(rows),
-        minutes=sum(row.minutes for row in rows),
+        minutes=sum(row.minutes for row in rows if row.completed),
         mentees=len(per_mentee),
         returning=sum(1 for n in per_mentee.values() if n >= 2),
         months=months,
         weekdays=weekdays,
         topic_counts=dict(topics),
         with_topic=with_topic,
+        canonical_counts=dict(canonical),
+        family_counts=dict(families),
+        with_canonical=with_canonical,
+        session_days=tuple(row.starts_at.astimezone(zone).date() for row in rows),
+        latest_families=latest,
+        no_shows=sum(1 for row in rows if not row.completed),
     )
+
+
+@dataclass(frozen=True, slots=True)
+class TopTopic:
+    """The canonical topic with the most sessions, and how many."""
+
+    key: str
+    display_name: str
+    sessions: int
+
+
+def top_topic(counts: Tally) -> TopTopic | None:
+    """``None`` with no canonical topic; a tie follows `CANONICAL_TOPICS`."""
+    best = None
+    for topic in CANONICAL_TOPICS:
+        n = counts.canonical_counts.get(topic.key, 0)
+        if n and (best is None or n > best.sessions):
+            best = TopTopic(topic.key, topic.display_name, n)
+    return best
 
 
 @dataclass(frozen=True, slots=True)
@@ -172,17 +236,6 @@ def share_pct(mine: int, everyone: int) -> float | None:
         return None
     share = rate(mine, everyone)
     return share if share is not None and share >= SHARE_FLOOR_PCT else None
-
-
-def top_pct(mentor: UUID, minutes: Mapping[UUID, int]) -> int | None:
-    """The mentor's rank by minutes among ``minutes``' mentors as a top
-    percent, rounded up; ``None`` outside `TOP_CEILING_PCT`. Mentors on equal
-    minutes share the better rank."""
-    if mentor not in minutes:
-        return None
-    rank = 1 + sum(1 for other in minutes.values() if other > minutes[mentor])
-    top = math.ceil(rank * 100 / len(minutes))
-    return top if top <= TOP_CEILING_PCT else None
 
 
 @dataclass(frozen=True, slots=True)
@@ -293,6 +346,24 @@ def rating(count: int, mean: Decimal | float | None) -> Rating | None:
 
 
 @dataclass(frozen=True, slots=True)
+class WrittenReview:
+    """A published review with words, as the reviews scene shows it: never
+    who wrote it."""
+
+    #: The review's id, as `content.quotes` name reviews.
+    id: str
+    text: str
+    #: Its session value out of 5 (`review_value()`); ``None`` without one.
+    stars: float | None
+    #: When it was written, in the mentor's time zone.
+    written_on: dt.date
+
+
+#: The reviews scene shows at most this many, the newest first.
+REVIEWS_SHOWN = 3
+
+
+@dataclass(frozen=True, slots=True)
 class AllTime:
     """The member-since counters: no window."""
 
@@ -317,9 +388,18 @@ class LetterFigures:
     favourite_day_pct: int
     weekdays: list[int]
     share_pct: float | None
-    top_pct: int | None
     topics: list[TopicShare]
     rating: Rating | None
+    #: The mentor's first session ever (completed, or attended with the mentee
+    #: missing), in their time zone.
+    first_session_date: dt.date | None = None
+    #: Each held session's date this year, in their time zone, the earliest first.
+    session_dates: list[dt.date] = field(default_factory=list)
+    top_topic: TopTopic | None = None
+    #: Up to `REVIEWS_SHOWN` written reviews, the newest first.
+    reviews: list[WrittenReview] = field(default_factory=list)
+    #: Of ``sessions``, those the mentor attended and the mentee missed.
+    no_show_sessions: int = 0
 
 
 def letter_figures(
@@ -327,9 +407,10 @@ def letter_figures(
     *,
     all_time: AllTime,
     share: float | None,
-    top: int | None,
     topics: list[TopicShare],
     reviews: Rating | None,
+    first_session_date: dt.date | None = None,
+    written: Sequence[WrittenReview] = (),
 ) -> LetterFigures:
     return LetterFigures(
         sessions=counts.sessions,
@@ -344,7 +425,11 @@ def letter_figures(
         favourite_day_pct=counts.favourite_day_pct,
         weekdays=counts.weekdays,
         share_pct=share,
-        top_pct=top,
         topics=topics,
         rating=reviews,
+        first_session_date=first_session_date,
+        session_dates=list(counts.session_days),
+        top_topic=top_topic(counts),
+        reviews=list(written[:REVIEWS_SHOWN]),
+        no_show_sessions=counts.no_shows,
     )

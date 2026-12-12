@@ -8,13 +8,19 @@ from uuid import UUID, uuid4
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
-from tests.integration.factories import add_session, add_session_type, make_public_mentor
+from tests.integration.factories import (
+    add_session,
+    add_session_type,
+    make_public_mentor,
+    status_event,
+)
 
 from app.domain.mentor_stats import Window
 from app.infra.db.demo_seed import DEMO_DOMAIN
 from app.infra.db.wrap_figures import (
     MentorWrap,
     audience_figures,
+    held_rows,
     mentor_figures,
     quote_candidates,
 )
@@ -25,6 +31,7 @@ pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 #: A year no other fixture writes sessions into.
 WINDOW = Window(dt.datetime(2022, 1, 1, tzinfo=dt.UTC), dt.datetime(2023, 1, 1, tzinfo=dt.UTC))
 NOW = dt.datetime(2022, 12, 18, tzinfo=dt.UTC)
+YEAR = 2022
 
 
 def at(day: str, hour: int = 10) -> dt.datetime:
@@ -58,7 +65,7 @@ async def sql(engine: AsyncEngine, statement: str, **params: object) -> None:
 
 async def figures(engine: AsyncEngine) -> dict[UUID, MentorWrap]:
     async with AsyncSession(engine) as session:
-        return {w.mentor_id: w for w in await audience_figures(session, WINDOW, now=NOW)}
+        return {w.mentor_id: w for w in await audience_figures(session, WINDOW, year=YEAR, now=NOW)}
 
 
 async def test_the_audience_is_mentors_who_held_a_session_in_the_window(
@@ -80,13 +87,15 @@ async def test_internal_accounts_are_neither_in_the_audience_nor_in_a_share(
     # A demo-domain address is what makes an account internal.
     real, internal = await a_mentor(db_engine), await a_mentor(db_engine, domain=DEMO_DOMAIN)
     demo_mentee = await a_mentee(db_engine, domain=DEMO_DOMAIN)
-    await add_session(db_engine, real, minutes=60, starts_at=at("2022-05-04"))
-    await add_session(db_engine, real, mentee=demo_mentee, minutes=60, starts_at=at("2022-05-05"))
+    # Eleven sessions: active, so the share shows.
+    for day in range(1, 12):
+        await add_session(db_engine, real, minutes=60, starts_at=at(f"2022-05-{day:02d}"))
+    await add_session(db_engine, real, mentee=demo_mentee, minutes=60, starts_at=at("2022-05-25"))
     await add_session(db_engine, internal, minutes=120, starts_at=at("2022-05-04"))
     by_id = await figures(db_engine)
 
     assert set(by_id) == {real}
-    assert by_id[real].figures.sessions == 1
+    assert by_id[real].figures.sessions == 11
     assert by_id[real].figures.share_pct == 100.0
 
 
@@ -150,17 +159,28 @@ async def test_topics_come_from_the_session_type_else_the_legacy_topic(
     ]
 
 
-async def test_share_and_top_compare_with_every_letter_mentor(db_engine: AsyncEngine) -> None:
-    mentors = [await a_mentor(db_engine) for _ in range(11)]
-    for i, mentor in enumerate(mentors):
-        await add_session(db_engine, mentor, minutes=10 + i * 10, starts_at=at("2022-04-04"))
+async def test_the_share_compares_minutes_and_shows_to_an_active_mentor_only(
+    db_engine: AsyncEngine,
+) -> None:
+    """The handoff compares no mentor with another: no top percent, and the
+    share (of everyone's minutes) for an active mentor alone."""
+    active, light, small = [await a_mentor(db_engine) for _ in range(3)]
+    for day in range(1, 12):
+        await add_session(db_engine, active, minutes=40, starts_at=at(f"2022-04-{day:02d}"))
+    await add_session(db_engine, light, minutes=400, starts_at=at("2022-04-04"))
+    await add_session(db_engine, small, minutes=10, starts_at=at("2022-04-04"))
+    # A no-show adds no minutes to either side of the share.
+    await add_session(
+        db_engine, active, minutes=90, status="no_show", mentee_attendance="no_show",
+        starts_at=at("2022-04-20"),
+    )  # fmt: skip
 
     by_id = await figures(db_engine)
 
-    biggest, smallest = by_id[mentors[-1]].figures, by_id[mentors[0]].figures
-    assert biggest.share_pct == 16.7  # 120 of 720
-    assert biggest.top_pct == 10  # 1 of 11, rounded up
-    assert smallest.share_pct is None and smallest.top_pct is None
+    assert by_id[active].doc.tier == "active" and by_id[light].doc.tier == "light"
+    assert by_id[active].figures.share_pct == 51.8  # 440 of 850
+    assert by_id[light].figures.share_pct is None  # 47%, but light
+    assert by_id[small].figures.share_pct is None
 
 
 async def test_one_mentor_s_figures_are_their_audience_figures(db_engine: AsyncEngine) -> None:
@@ -174,8 +194,9 @@ async def test_one_mentor_s_figures_are_their_audience_figures(db_engine: AsyncE
 
     async with AsyncSession(db_engine) as session:
         for mentor in (mentors[0], mentors[-1]):
-            assert await mentor_figures(session, WINDOW, mentor, now=NOW) == by_id[mentor]
-        assert await mentor_figures(session, WINDOW, mentee, now=NOW) is None
+            mine = await mentor_figures(session, WINDOW, mentor, year=YEAR, now=NOW)
+            assert mine == by_id[mentor]
+        assert await mentor_figures(session, WINDOW, mentee, year=YEAR, now=NOW) is None
 
 
 async def test_the_rating_is_the_window_s_published_reviews(db_engine: AsyncEngine) -> None:
@@ -243,3 +264,155 @@ async def test_quote_candidates_are_warm_published_reviews_of_a_quotable_length(
         found = await quote_candidates(session, mentor, WINDOW)
 
     assert [(q.recommend_score, q.text) for q in found] == [(9, long_enough)]
+
+
+async def test_a_session_the_mentee_missed_counts_when_the_mentor_attended(
+    db_engine: AsyncEngine,
+) -> None:
+    """Owner, 12 Dec: the mentor turned up, so it counts in sessions, months,
+    days, dates and all time; not in minutes, mentees or topics."""
+    mentor = await a_mentor(db_engine)
+    ada, bo = await a_mentee(db_engine), await a_mentee(db_engine)
+    await add_session(db_engine, mentor, mentee=ada, minutes=60, starts_at=at("2022-03-02"))
+    waited = await add_session(
+        db_engine, mentor, mentee=bo, minutes=45, status="no_show",
+        mentee_attendance="no_show", starts_at=at("2022-04-05"),
+    )  # fmt: skip
+    # Both missed it: not the mentor's showing up.
+    await add_session(
+        db_engine, mentor, mentee=bo, status="no_show", attendance="no_show",
+        mentee_attendance="no_show", starts_at=at("2022-05-04"),
+    )  # fmt: skip
+    # The mentor's row unrecorded: not known to have turned up.
+    await add_session(
+        db_engine, mentor, status="no_show", participant=False, starts_at=at("2022-06-01")
+    )
+    # Before the window, the mentor waiting: all time and the first date only.
+    await add_session(
+        db_engine, mentor, status="no_show", mentee_attendance="no_show",
+        starts_at=at("2021-11-03"),
+    )  # fmt: skip
+
+    f = (await figures(db_engine))[mentor].figures
+
+    assert (f.sessions, f.no_show_sessions) == (2, 1)
+    assert (f.minutes, f.mentees, f.returning) == (60, 1, 0)
+    assert f.months[2] == 1 and f.months[3] == 1 and f.active_months == 2
+    assert f.session_dates == [dt.date(2022, 3, 2), dt.date(2022, 4, 5)]
+    assert (f.all_time.sessions, f.all_time.mentees) == (3, 1)
+    assert f.first_session_date == dt.date(2021, 11, 3)
+
+    async with AsyncSession(db_engine) as session:
+        held_only = await held_rows(session, WINDOW, mentor)
+        with_absent = await held_rows(session, WINDOW, mentor, absent=True)
+    # The Platform wrap reads held sessions alone.
+    assert len(held_only[mentor]) == 1
+    assert [row.completed for row in with_absent[mentor]].count(False) == 1
+    assert waited is not None
+
+
+async def test_a_mentee_no_show_alone_does_not_make_a_letter_mentor(
+    db_engine: AsyncEngine,
+) -> None:
+    mentor = await a_mentor(db_engine)
+    await add_session(
+        db_engine, mentor, status="no_show", mentee_attendance="no_show",
+        starts_at=at("2022-04-05"),
+    )  # fmt: skip
+
+    assert mentor not in await figures(db_engine)
+
+
+async def review(
+    engine: AsyncEngine, mentor: UUID, words: str, written: str, overall: int = 5
+) -> None:
+    await sql(
+        engine,
+        "INSERT INTO reviews (reviewed_by, reviewed_for, communication_rating, "
+        "knowledge_rating, practicality_rating, support_rating, valuable_rating, "
+        "overall_rating, nps_recommend_score, public_review, created_at) "
+        "VALUES (:by, :for_, 3, 3, 3, 3, 3, :o, 9, :w, :at)",
+        by=await a_mentee(engine),
+        for_=mentor,
+        o=overall,
+        w=words,
+        at=at(written),
+    )
+
+
+async def test_the_reviews_are_the_three_newest_with_words_and_no_reviewer(
+    db_engine: AsyncEngine,
+) -> None:
+    mentor = await a_mentor(db_engine)
+    await add_session(db_engine, mentor, starts_at=at("2022-04-04"))
+    await review(db_engine, mentor, "First.", "2022-02-01")
+    await review(db_engine, mentor, "Second.", "2022-03-01", overall=4)
+    await review(db_engine, mentor, "  ", "2022-09-01")
+    await review(db_engine, mentor, "", "2022-10-01")
+    await review(db_engine, mentor, " Third. ", "2022-05-01")
+    await review(db_engine, mentor, "Fourth.", "2022-06-01")
+    await review(db_engine, mentor, "Last year.", "2021-12-01")
+
+    reviews = (await figures(db_engine))[mentor].figures.reviews
+
+    # Each names its review, as a quote does; the API test matches one to its row.
+    assert len({UUID(r.id) for r in reviews}) == 3
+    assert [(r.text, r.stars, r.written_on) for r in reviews] == [
+        ("Fourth.", 5.0, dt.date(2022, 6, 1)),
+        ("Third.", 5.0, dt.date(2022, 5, 1)),
+        ("Second.", 4.0, dt.date(2022, 3, 1)),
+    ]
+
+
+async def test_the_joining_badge_is_by_first_approval_else_joining_the_platform(
+    db_engine: AsyncEngine,
+) -> None:
+    early, late, unrecorded = [
+        await make_public_mentor(db_engine, f"wrap-joined-{uuid4()}") for _ in range(3)
+    ]
+    for mentor in (early, late, unrecorded):
+        await add_session(db_engine, mentor, starts_at=at("2022-04-04"))
+    # Re-approved in the edition's year: the first approval counts.
+    for mentor, when in ((early, "2020-02-01"), (early, "2022-03-01"), (late, "2021-01-05")):
+        await status_event(db_engine, mentor, "approved", by=None, at=at(when))
+    await sql(
+        db_engine,
+        "UPDATE users SET created_at = :at WHERE id = :u",
+        at=at("2022-02-01"),
+        u=unrecorded,
+    )
+
+    by_id = await figures(db_engine)
+
+    assert by_id[early].doc.stamps[0].key == "founding_mentor"
+    assert by_id[late].doc.stamps[0].key == "early_believer"
+    # No approval on record: when the account was made.
+    assert by_id[unrecorded].doc.stamps[0].key == "class_of"
+
+
+async def test_archetypes_rank_every_active_mentor_and_light_ones_by_family(
+    db_engine: AsyncEngine,
+) -> None:
+    steady = await a_mentor(db_engine)
+    anchor = await a_mentor(db_engine)
+    light = await make_public_mentor(db_engine, f"wrap-light-{uuid4()}")
+    await add_session_type(db_engine, light, service_offering="test-preparation")
+    for month in range(1, 13):
+        await add_session(db_engine, steady, starts_at=at(f"2022-{month:02d}-03"))
+    # Five mentees, three sessions each: first on sessions and on returning.
+    mentees = [await a_mentee(db_engine) for _ in range(5)]
+    for day in range(1, 16):
+        await add_session(
+            db_engine, anchor, mentee=mentees[day % 5], starts_at=at(f"2022-05-{day:02d}")
+        )
+    await add_session(db_engine, light, starts_at=at("2022-05-03"))
+
+    by_id = await figures(db_engine)
+
+    assert by_id[anchor].doc.archetype is not None
+    assert by_id[anchor].doc.archetype.key == "anchor"
+    assert by_id[steady].doc.archetype is not None
+    assert by_id[steady].doc.archetype.key == "steady_hand"
+    assert by_id[light].doc.tier == "light"
+    assert by_id[light].doc.archetype is not None
+    assert by_id[light].doc.archetype.key == "wordsmith"

@@ -16,6 +16,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.domain.enums import WrapKind
+from app.domain.wrap_topics import CANONICAL_TOPICS
 
 __all__ = [
     "WrapBannerRead",
@@ -36,7 +37,9 @@ class WrapBannerRead(BaseModel):
     """The Home banner's words."""
 
     first_name: str
-    archetype_icon: str = Field(description="A Material Symbols name.")
+    archetype_icon: str | None = Field(
+        description="A Material Symbols name; null when the letter has no archetype."
+    )
     body: str
 
 
@@ -141,39 +144,134 @@ class WrapRatingRead(_Attrs):
     count: int
 
 
+class WrapTopTopicRead(_Attrs):
+    key: str = Field(description="One of `topic_options`' keys.")
+    display_name: str
+    sessions: int
+
+
+class WrapTopicOptionRead(BaseModel):
+    key: str
+    display_name: str
+
+
+def _topic_options() -> list[WrapTopicOptionRead]:
+    return [WrapTopicOptionRead(key=t.key, display_name=t.display_name) for t in CANONICAL_TOPICS]
+
+
 class WrapFiguresRead(_Attrs):
-    """The year's numbers, counted live."""
+    """The year's numbers, counted live. `sessions`, the months, weekdays,
+    `session_dates`, `first_session_date` and `all_time.sessions` count every
+    session the mentor turned up for, the mentee's no-shows included
+    (`no_show_sessions` of them this year); minutes, mentees, `returning`,
+    topics and `all_time.mentees` count completed sessions only."""
 
     sessions: int
     minutes: int
     mentees: int
-    returning: int
+    returning: int = Field(description="Mentees with 2 or more completed sessions this year.")
     all_time: WrapAllTimeRead
     months: list[int] = Field(description="12 entries, January first.")
     active_months: int
     busiest_month: int = Field(description="1-12.")
-    favourite_day: int = Field(description="ISO weekday 1-7.")
+    favourite_day: int = Field(
+        description="ISO weekday 1-7; a tie takes the latest tied session's day."
+    )
     favourite_day_pct: int
     weekdays: list[int] = Field(description="7 entries, Monday first.")
-    share_pct: float | None = Field(description="One decimal; null when hidden (under 5).")
-    top_pct: int | None = Field(description="Null when hidden (above 10).")
+    share_pct: float | None = Field(
+        description="One decimal; null when hidden (under 5, or a light-tier mentor)."
+    )
+    top_pct: None = Field(
+        default=None,
+        description="Always null since 12 Dec: the letter compares no mentor with another.",
+    )
     topics: list[WrapTopicRead] = Field(description="At most 5.")
     rating: WrapRatingRead | None
+    no_show_sessions: int = Field(
+        description="Of `sessions`, those the mentor attended and the mentee missed."
+    )
+    first_session_date: dt.date | None = Field(
+        description="The mentor's first session ever, in their time zone."
+    )
+    session_dates: list[dt.date] = Field(
+        description="Each session's date this year in the mentor's time zone, earliest first."
+    )
+    top_topic: WrapTopTopicRead | None = Field(
+        description="The canonical topic with the most completed sessions; null with none."
+    )
+    topic_options: list[WrapTopicOptionRead] = Field(
+        default_factory=_topic_options,
+        description="Every canonical topic, in the goal quiz's order.",
+    )
+
+
+class WrapTravelRead(_Attrs):
+    route: Literal["lagos_accra", "lagos_london", "round_trip"]
+    count: int = Field(
+        description="Trips the year's minutes would fly: one-way trips for `lagos_accra` "
+        "(about 1 hour) and `lagos_london` (about 6.5 hours), round trips (13 hours) for "
+        "`round_trip`; rounded half up, at least 1."
+    )
+    almost: bool = Field(description='`count` was rounded up: say "almost".')
+
+
+class WrapRulesRead(_Attrs):
+    """The slide rules the app follows; the scenes list already applies the rest."""
+
+    minutes_guess: bool = Field(description="False for a light-tier mentor: no minutes quiz.")
+    day_guess: bool = Field(
+        description="False under 3 sessions or under 2 on the top day: state the day."
+    )
+    month_view: Literal["bars", "calendar"] = Field(
+        description="Calendar at 4 active months or fewer."
+    )
+    mentees_view: Literal["icons", "cards"] = Field(description="Cards at 6 mentees or fewer.")
+    show_all_time_mentees: bool = Field(description="False under 10.")
+    show_all_time_sessions: bool = Field(
+        description="False under 10; with both false, show `first_session_date`."
+    )
+    travel: WrapTravelRead | None = Field(description="Null under 120 minutes.")
+
+
+class WrapReviewRead(_Attrs):
+    """A published review with words; never who wrote it."""
+
+    id: str = Field(description="The review's id, as `content.quotes` name reviews.")
+    text: str
+    stars: float | None = Field(description="Its rating out of 5.")
+    written_on: dt.date
 
 
 class WrapArchetypeRead(BaseModel):
+    """Computed from the year; the designer's words."""
+
+    key: str = Field(
+        description="anchor, trusted_guide, steady_hand, all_rounder (active); "
+        "wordsmith, pathfinder (light)."
+    )
     name: str
     line: str
-    icon: str
+    icon: str = Field(description="A Material Symbols name.")
 
 
 class WrapStampRead(BaseModel):
+    """A computed badge: slot 1 joining, 2 activity, 3 day."""
+
     slot: int = Field(ge=1, le=3)
+    key: str = Field(
+        description="joining: founding_mentor, early_believer, class_of; activity: "
+        "first_light, mid_year_mover, momentum_maker; day: week_opener, midweek_mvp, "
+        "friday_finisher, weekend_hero."
+    )
+    category: Literal["joining", "activity", "day"]
     name: str
-    sub: str
+    sub: str = Field(
+        description='The period, en-dashed: "Joined 2026", "Aug\u2013Dec", "Tue\u2013Thu".'
+    )
     caption_1: str
     caption_2: str | None
-    icon: str | None
+    icon: str | None = Field(description="A Material Symbols name.")
 
 
 class WrapComparisonRead(BaseModel):
@@ -215,7 +313,9 @@ class WrapQuoteRead(BaseModel):
 class WrapContentRead(BaseModel):
     """The letter's words, every placeholder filled."""
 
-    archetype: WrapArchetypeRead
+    archetype: WrapArchetypeRead | None = Field(
+        description="Null for a light-tier mentor with no mapped topic: skip the reveal."
+    )
     stamps: list[WrapStampRead]
     letter: list[str] = Field(description="Paragraphs; the personal line is the third.")
     comparison: WrapComparisonRead
@@ -240,6 +340,13 @@ class WrapLetterRead(BaseModel):
     carousel_pages: list[str]
     figures: WrapFiguresRead
     content: WrapContentRead
+    tier: Literal["active", "light"] = Field(
+        description="Active at 11 sessions or more. Never shown to the mentor."
+    )
+    rules: WrapRulesRead
+    reviews: list[WrapReviewRead] = Field(
+        description="Up to 3 written reviews of this year, the newest first."
+    )
     state: WrapStateRead
 
 

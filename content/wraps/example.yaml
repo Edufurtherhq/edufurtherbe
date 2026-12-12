@@ -5,10 +5,10 @@
 # A refused file loads nothing and lists every problem; fix them and rerun.
 #
 # Placeholders the backend fills: {first_name} {minutes} {sessions} {mentees}
-# {returning} {share_pct} {top_pct} {busiest_month} {favourite_day}
+# {returning} {share_pct} {busiest_month} {favourite_day}
 # {favourite_day_pct} {active_months} {member_since_month_year}
 # {comparison_count} {rating} {profile_link}; and, in ps only, {goals.mentees}
-# {goals.hours} {goals.sessions}. {share_pct}, {top_pct} and {rating} are
+# {goals.hours} {goals.sessions}. {share_pct} and {rating} are
 # refused for a mentor who does not have that figure. Names only: no he/she/they.
 edition: mentor_2026
 content_version: 1
@@ -33,19 +33,8 @@ defaults:                       # every mentor gets these unless their entry say
 
 mentors:
   - mentor_id: 00000000-0000-0000-0000-000000000000   # users.id, from the report
-    archetype:
-      name: The Anchor
-      line: You're the steady presence the whole community leans on.
-      icon: anchor                                   # a Material Symbols name
-    # Inside { } on one line a comma ends the value: put text with a comma in "quotes".
-    stamps:                                          # exactly 3, slots 1-3
-      - {slot: 1, name: Founding mentor, sub: Est. 2024,
-         caption_1: "You were here from the very first year of EduFurther.", caption_2: We say thank you.}
-      - {slot: 2, name: First Light, sub: Jan – Apr 2026,
-         caption_1: Your 2026 started bright.}
-      - {slot: 3, name: Midweek Ally, sub: "{favourite_day} · {favourite_day_pct}%",
-         caption_1: "Right in the middle of a busy week, you made time."}
-    quote_review_ids: []          # up to 4 review ids from `report --quotes`, Rating scene order
+    # No archetype or stamps: the backend computes both, in the designer's words.
+    quote_review_ids: []          # up to 4 review ids from `report --quotes`, in the order you pick
     # carousel_quote_review_id:   # carousel page 7: one of quote_review_ids
     personal_line: Your notes on statements of purpose became the draft three mentees took to their deadlines.
 

@@ -48,28 +48,6 @@ def a_file() -> dict[str, Any]:
         "mentors": [
             {
                 "mentor_id": str(MENTOR),
-                "archetype": {"name": "The Anchor", "line": "Steady.", "icon": "anchor"},
-                "stamps": [
-                    {
-                        "slot": 1,
-                        "name": "Founding mentor",
-                        "sub": "Est. 2024",
-                        "caption_1": "From the first year.",
-                        "caption_2": "Thank you.",
-                    },
-                    {
-                        "slot": 2,
-                        "name": "First Light",
-                        "sub": "Jan - Apr 2026",
-                        "caption_1": "Your 2026 started bright.",
-                    },
-                    {
-                        "slot": 3,
-                        "name": "Midweek Ally",
-                        "sub": "{favourite_day} · {favourite_day_pct}%",
-                        "caption_1": "Right in the middle of a busy week.",
-                    },
-                ],
                 "quote_review_ids": QUOTES[:3],
                 "carousel_quote_review_id": QUOTES[0],
                 "personal_line": "Your notes became the draft three mentees took.",
@@ -103,7 +81,7 @@ def test_a_good_file_merges_each_entry_over_the_defaults() -> None:
 
     entry = parsed.mentors[MENTOR]
     assert parsed.content_version == "1"
-    assert entry["archetype"]["name"] == "The Anchor"
+    assert "archetype" not in entry and "stamps" not in entry
     assert entry["letter"][0] == "To whom it may concern,"
     assert "mentor_id" not in entry
     assert parsed.review_ids(MENTOR) == [UUID(q) for q in QUOTES[:3]]
@@ -128,12 +106,15 @@ def test_an_entry_overrides_a_number_object_field_by_field() -> None:
         (lambda f: f["mentors"][0].update(nickname="G"), "unknown key 'nickname'"),
         (lambda f: f["defaults"].update(mentor_id="x"), "unknown key 'mentor_id'"),
         (lambda f: f.update(edition="mentor_2025"), "must be 'mentor_2026'"),
-        (lambda f: f["mentors"][0].pop("archetype"), "missing 'archetype'"),
+        (
+            lambda f: f["mentors"][0].pop("personal_line") and f["defaults"].pop("letter"),
+            "missing 'letter'",
+        ),
         (lambda f: f["defaults"].pop("ps"), "missing 'ps'"),
         (lambda f: f["defaults"].pop("comparison"), "missing comparison.closing"),
-        (lambda f: f["mentors"][0]["stamps"].pop(), "exactly 3 stamps"),
-        (lambda f: f["mentors"][0]["stamps"][2].update(slot=2), "slots must be 1, 2 and 3"),
-        (lambda f: f["mentors"][0]["stamps"][0].update(colour="red"), "unknown key 'colour'"),
+        # The server computes both since 12 Dec: a file naming either is refused.
+        (lambda f: f["mentors"][0].update(archetype={"name": "A"}), "unknown key 'archetype'"),
+        (lambda f: f["defaults"].update(stamps=[]), "unknown key 'stamps'"),
         (
             lambda f: f["mentors"][0].update(quote_review_ids=[*QUOTES, str(uuid4())]),
             "at most 4 quotes",
@@ -195,7 +176,7 @@ def test_the_whole_file_is_refused_naming_the_problem(change: Any, problem: str)
 
 def test_every_problem_is_named_at_once() -> None:
     raw = a_file()
-    raw["mentors"][0].pop("archetype")
+    raw["defaults"].pop("ps")
     raw["defaults"]["banner_body"] = "{nope}"
 
     assert len(refused(raw)) == 2
@@ -220,8 +201,7 @@ def test_every_placeholder_is_filled_and_the_personal_line_is_third() -> None:
         "Your notes became the draft three mentees took.",
         "Goodness gave 21 students 2,160 minutes.",
     ]
-    assert filled["stamps"][2]["sub"] == "Wednesday · 33%"
-    assert filled["stamps"][1]["caption_2"] is None
+    assert "archetype" not in filled and "stamps" not in filled
     assert filled["carousel_post"].endswith("https://app.example.test/mentors/goodness")
 
 

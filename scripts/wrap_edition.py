@@ -168,13 +168,18 @@ MENTOR_COLUMNS = (
     "busiest_month",
     "favourite_day",
     "share_pct",
-    "top_pct",
     "topics",
     "rating",
     "reviews",
     "all_time_sessions",
     "all_time_mentees",
     "months_on_platform",
+    "no_show_sessions",
+    "tier",
+    "archetype",
+    "joining_badge",
+    "activity_badge",
+    "day_badge",
 )
 QUOTE_COLUMNS = ("mentor_id", "first_name", "review_id", "recommend_score", "written", "text")
 
@@ -215,7 +220,7 @@ async def report(engine: AsyncEngine, key: str, *, quotes: bool, now: dt.datetim
                 return EXIT_REFUSED
             await _platform_report(session, window)
             return EXIT_OK
-        wraps = await audience_figures(session, window, now=now)
+        wraps = await audience_figures(session, window, year=edition.year, now=now)
         taken = await overrides(session, edition.id)
         flags = effective_flags(edition.flags)
         writer = csv.writer(sys.stdout, lineterminator="\n")
@@ -246,7 +251,7 @@ async def report(engine: AsyncEngine, key: str, *, quotes: bool, now: dt.datetim
                     wrap.handle,
                     _shown(bool(override and override.excluded)),
                     " ".join(override.hide_scenes) if override else "",
-                    " ".join(scenes(f, flags, override.hide_scenes if override else ())),
+                    " ".join(scenes(f, wrap.doc, flags, override.hide_scenes if override else ())),
                     _shown(await mentor_content(session, edition.id, wrap.mentor_id) is not None),
                     f"{wrap.zone.key} (fallback)" if wrap.zone_fallback else wrap.zone.key,
                     f.sessions,
@@ -257,13 +262,16 @@ async def report(engine: AsyncEngine, key: str, *, quotes: bool, now: dt.datetim
                     f.busiest_month,
                     f.favourite_day,
                     "" if f.share_pct is None else f.share_pct,
-                    "" if f.top_pct is None else f.top_pct,
                     " ".join(f"{t.slug}:{t.pct}" for t in f.topics),
                     "" if f.rating is None else f.rating.value,
                     0 if f.rating is None else f.rating.count,
                     f.all_time.sessions,
                     f.all_time.mentees,
                     f.all_time.months,
+                    f.no_show_sessions,
+                    wrap.doc.tier,
+                    "" if wrap.doc.archetype is None else wrap.doc.archetype.key,
+                    *(badge.key for badge in wrap.doc.stamps),
                 )
             )
     return EXIT_OK
