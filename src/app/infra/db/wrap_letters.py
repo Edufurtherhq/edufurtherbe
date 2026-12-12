@@ -291,11 +291,11 @@ async def current_editions(
                 letter = None
             else:
                 if flags["entry_banner"]:
-                    archetype = letter.wrap.doc.archetype
                     banner = {
                         "first_name": letter.wrap.first_name,
-                        "archetype_icon": None if archetype is None else archetype.icon,
-                        "archetype_key": None if archetype is None else archetype.key,
+                        "archetype_icon": None
+                        if letter.wrap.doc.archetype is None
+                        else letter.wrap.doc.archetype.icon,
                         "body": content["banner_body"],
                     }
         state = None if letter is None else letter.state

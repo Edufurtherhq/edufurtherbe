@@ -40,7 +40,7 @@ from app.infra.db.review_stats import published
 from app.infra.db.wrap_editions import edition_by_key
 from app.infra.db.wrap_figures import MentorWrap, audience_figures
 
-__all__ = ["Loaded", "fill_problem", "letter_values", "load_content", "mentor_content"]
+__all__ = ["Loaded", "letter_values", "load_content", "mentor_content"]
 
 #: The carousel's and the post's link tags (PRD 32, "LinkedIn carousel").
 PROFILE_SOURCE = "linkedin"
@@ -67,23 +67,6 @@ def letter_values(wrap: MentorWrap, year: int, app_base_url: str) -> LetterValue
         member_since=(joined.year, joined.month),
         profile_link=link,
     )
-
-
-def fill_problem(
-    wrap: MentorWrap, entry: dict[str, Any], year: int, app_base_url: str
-) -> str | None:
-    """Why ``entry`` does not fill with the mentor's live figures, or ``None``
-    when it does. The one check behind both the load and the report, which
-    re-runs it on stored words: figures stay live all year, so words that
-    filled at load can stop filling later."""
-    try:
-        values = letter_values(wrap, year, app_base_url)
-        letter_content(entry, values, [])
-        # The P.S. fills once goals are set; any goals show whether it can.
-        ps_line(entry, values, GOAL_STEPS)
-    except FillError as unfillable:
-        return str(unfillable)
-    return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,8 +121,12 @@ async def load_content(
         for review in parsed.review_ids(mentor):
             if reviews.get(review) != mentor:
                 problems.append(f"{where}: review {review} is not a published review of theirs")
-        unfillable = fill_problem(wrap, entry, edition.year, app_base_url)
-        if unfillable is not None:
+        try:
+            values = letter_values(wrap, edition.year, app_base_url)
+            letter_content(entry, values, [])
+            # The P.S. fills once goals are set; any goals show whether it can.
+            ps_line(entry, values, GOAL_STEPS)
+        except FillError as unfillable:
             problems.append(f"{where}: {unfillable}")
     for review in parsed.platform_review_ids():
         if review not in reviews:

@@ -373,8 +373,6 @@ async def test_report_lists_each_letter_mentor_marking_an_exclusion(
     assert rows[str(kept)][3:5] == ["off", ""]
     assert rows[str(kept)][6:11] == ["off", "Africa/Lagos", "1", "60", "1"]
     assert rows[str(dropped)][3:5] == ["on", "rating"]
-    # No words loaded: nothing to fill, so nothing to name.
-    assert rows[str(kept)][-1] == ""
     assert kept_mentee not in "\n".join(lines)
 
 
@@ -602,72 +600,8 @@ async def test_report_shows_each_mentor_s_final_scenes(
         ",envelope member_since contents minutes reach consistency rhythm stamps recap "
         "goals letter,on," in row
     )
-    # Tier, archetype, the joining, activity and day badges; the words fill.
-    assert row.endswith(",0,light,,founding_mentor,first_light,midweek_mvp,")
-
-
-async def test_report_names_stored_words_the_live_figures_no_longer_fill(
-    db_engine: AsyncEngine, letter: str, tmp_path: Any, capsys: pytest.CaptureFixture[str]
-) -> None:
-    mentor, _ = await held_in_march(db_engine)
-    await load(db_engine, tmp_path, letter, content_file(letter, mentor))
-    # Words loaded before the top percent was retired still name it.
-    async with db_engine.begin() as conn:
-        await conn.execute(
-            text(
-                "UPDATE mentor_wrap_content SET content = jsonb_set(content, '{letter,1}', "
-                "'\"Top {top_pct}%.\"') WHERE mentor_id = :m"
-            ),
-            {"m": mentor},
-        )
-    capsys.readouterr()
-
-    assert await call(db_engine, "report", "--edition", letter) == EXIT_OK
-
-    row = next(
-        line for line in capsys.readouterr().out.splitlines() if line.startswith(str(mentor))
-    )
-    assert row.endswith(",midweek_mvp,{top_pct} has no value for this mentor")
-
-
-async def test_report_names_stored_words_it_cannot_read_and_still_lists_everyone(
-    db_engine: AsyncEngine, letter: str, tmp_path: Any, capsys: pytest.CaptureFixture[str]
-) -> None:
-    mentor, _ = await held_in_march(db_engine)
-    other, _ = await held_in_march(db_engine)
-    await load(db_engine, tmp_path, letter, content_file(letter, mentor))
-    # Words loaded before a key became required lack it.
-    async with db_engine.begin() as conn:
-        await conn.execute(
-            text(
-                "UPDATE mentor_wrap_content SET content = content - 'banner_body' "
-                "WHERE mentor_id = :m"
-            ),
-            {"m": mentor},
-        )
-    capsys.readouterr()
-
-    assert await call(db_engine, "report", "--edition", letter) == EXIT_OK
-
-    rows = {line.split(",")[0]: line for line in capsys.readouterr().out.splitlines()}
-    assert rows[str(mentor)].endswith(",midweek_mvp,cannot read the stored words: 'banner_body'")
-    assert str(other) in rows
-
-
-async def test_report_without_the_app_address_says_the_words_are_unchecked(
-    db_engine: AsyncEngine, letter: str, tmp_path: Any, capsys: pytest.CaptureFixture[str]
-) -> None:
-    mentor, _ = await held_in_march(db_engine)
-    await load(db_engine, tmp_path, letter, content_file(letter, mentor))
-    capsys.readouterr()
-    args = script.parser().parse_args(["report", "--edition", letter])
-
-    assert await script.run(db_engine, args, now=NOW, app_base_url=None) == EXIT_OK
-
-    row = next(
-        line for line in capsys.readouterr().out.splitlines() if line.startswith(str(mentor))
-    )
-    assert row.endswith(",midweek_mvp,unchecked: APP_BASE_URL is not set")
+    # Tier, archetype, then the joining, activity and day badges.
+    assert row.endswith(",0,light,,founding_mentor,first_light,midweek_mvp")
 
 
 async def test_a_platform_quote_must_be_a_published_review(
