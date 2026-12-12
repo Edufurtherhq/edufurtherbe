@@ -6,7 +6,9 @@ between two counted people (`counted_session()`, so internal and demo
 accounts are neither in the audience nor in anyone's share), the
 minutes are `counted_minutes()`, the all-time counters are `mentor_stats()`
 (the profile's figures), the rating is `window_summary()` and quote candidates
-are `published()` reviews. A session's topics are its session type's live
+are `published()` reviews, **every one written before the window ends, any
+year** (`reviews_window()`; owner, 12 Dec: a review is of the mentor's work),
+where every other figure is the window's. A session's topics are its session type's live
 service offerings, or, for a legacy session with none, its free-text topic
 mapped through `SERVICE_OFFERINGS`; a session with neither has no topic.
 
@@ -82,6 +84,7 @@ __all__ = [
     "mentor_figures",
     "offerings",
     "quote_candidates",
+    "reviews_window",
     "written_reviews",
     "zone_of",
 ]
@@ -90,6 +93,15 @@ UTC = ZoneInfo("UTC")
 #: A quote the PM may pick: a published review this long, this warm.
 QUOTE_LENGTH = (60, 400)
 QUOTE_MIN_RECOMMEND = 8
+#: Before any review: `reviews_window()`'s open start.
+REVIEWS_SINCE = dt.datetime(2000, 1, 1, tzinfo=dt.UTC)
+
+
+def reviews_window(window: Window) -> Window:
+    """The reviews a letter counts: every one written before ``window``
+    ends, whatever year (owner, 12 Dec), so the rating, the written reviews
+    and the quote candidates agree."""
+    return Window(REVIEWS_SINCE, window.until)
 
 
 @dataclass(frozen=True, slots=True)
@@ -229,14 +241,14 @@ async def _approved_at(session: AsyncSession, mentor: UUID) -> dt.datetime | Non
 async def written_reviews(
     session: AsyncSession, mentor: UUID, window: Window, zone: ZoneInfo
 ) -> list[WrittenReview]:
-    """The mentor's newest `published()` reviews with words, written in
-    ``window``: the text, its `review_value()` and the day it was written.
-    Never who wrote it."""
+    """The mentor's newest `published()` reviews with words, written before
+    ``window`` ends (`reviews_window()`): the text, its `review_value()` and
+    the day it was written. Never who wrote it."""
     rows = await session.execute(
         select(Review.id, Review.public_review, review_value(), Review.created_at)
         .where(
             published(mentor),
-            during(Review.created_at, window),
+            during(Review.created_at, reviews_window(window)),
             func.char_length(func.btrim(Review.public_review)) > 0,
         )
         .order_by(Review.created_at.desc(), Review.id.desc())
@@ -286,7 +298,9 @@ async def _figures(
         person, mine = people[mentor], counts[mentor]
         zone, fallback = zones[mentor]
         profile = await mentor_stats(session, mentor)
-        count, mean = (await session.execute(select(*window_summary(mentor, window)))).one()
+        count, mean = (
+            await session.execute(select(*window_summary(mentor, reviews_window(window))))
+        ).one()
         absent, first = await _all_time(session, mentor)
         approved = await _approved_at(session, mentor) or person.created_at
         all_time = AllTime(
@@ -339,15 +353,15 @@ async def quote_candidates(
     session: AsyncSession, mentor: UUID, window: Window
 ) -> list[QuoteCandidate]:
     """The mentor's published reviews the PM may quote: 60-400 characters and
-    a recommend score of 8 or more, written in ``window`` as the rating's
-    reviews are, the warmest and newest first. For the
+    a recommend score of 8 or more, written before ``window`` ends as the
+    rating's reviews are (`reviews_window()`), the warmest and newest first. For the
     team's report only; the letter carries the PM's picks."""
     low, high = QUOTE_LENGTH
     rows = await session.execute(
         select(Review.id, Review.nps_recommend_score, Review.public_review, Review.created_at)
         .where(
             published(mentor),
-            during(Review.created_at, window),
+            during(Review.created_at, reviews_window(window)),
             func.char_length(Review.public_review).between(low, high),
             Review.nps_recommend_score >= QUOTE_MIN_RECOMMEND,
         )

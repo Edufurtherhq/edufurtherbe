@@ -16,6 +16,8 @@ from tests.integration.factories import (
 )
 
 from app.domain.mentor_stats import Window
+from app.domain.wrap_scenes import scenes
+from app.domain.wraps import effective_flags
 from app.infra.db.demo_seed import DEMO_DOMAIN
 from app.infra.db.wrap_figures import (
     MentorWrap,
@@ -199,11 +201,17 @@ async def test_one_mentor_s_figures_are_their_audience_figures(db_engine: AsyncE
         assert await mentor_figures(session, WINDOW, mentee, year=YEAR, now=NOW) is None
 
 
-async def test_the_rating_is_the_window_s_published_reviews(db_engine: AsyncEngine) -> None:
+async def test_the_rating_is_every_published_review_before_the_window_ends(
+    db_engine: AsyncEngine,
+) -> None:
+    """Owner, 12 Dec: a review is of the mentor's work, so an earlier year's
+    counts; one written after the edition's window does not."""
     rated, unrated = await a_mentor(db_engine), await a_mentor(db_engine)
     for mentor in (rated, unrated):
         await add_session(db_engine, mentor, starts_at=at("2022-04-04"))
-    for overall, written in ((5, "2022-06-01"), (4, "2022-07-01"), (1, "2021-07-01")):
+    for overall, written in (
+        (5, "2022-06-01"), (4, "2022-07-01"), (3, "2021-07-01"), (1, "2023-01-01")
+    ):  # fmt: skip
         await sql(
             db_engine,
             "INSERT INTO reviews (reviewed_by, reviewed_for, communication_rating, "
@@ -219,7 +227,7 @@ async def test_the_rating_is_the_window_s_published_reviews(db_engine: AsyncEngi
     by_id = await figures(db_engine)
 
     rating = by_id[rated].figures.rating
-    assert rating is not None and (rating.value, rating.count) == (4.5, 2)
+    assert rating is not None and (rating.value, rating.count) == (4.0, 3)
     assert by_id[unrated].figures.rating is None
 
 
@@ -245,6 +253,7 @@ async def test_quote_candidates_are_warm_published_reviews_of_a_quotable_length(
         (7, long_enough, at("2022-06-01")),
         (10, "Too short.", at("2022-06-01")),
         (10, long_enough.replace("Goodness", "She"), at("2021-06-01")),
+        (10, long_enough.replace("Goodness", "Later"), at("2023-01-01", 0)),
     ]
     for score, words, written in cases:
         await sql(
@@ -263,7 +272,10 @@ async def test_quote_candidates_are_warm_published_reviews_of_a_quotable_length(
     async with AsyncSession(db_engine) as session:
         found = await quote_candidates(session, mentor, WINDOW)
 
-    assert [(q.recommend_score, q.text) for q in found] == [(9, long_enough)]
+    assert [(q.recommend_score, q.text) for q in found] == [
+        (10, long_enough.replace("Goodness", "She")),
+        (9, long_enough),
+    ]
 
 
 async def test_a_session_the_mentee_missed_counts_when_the_mentor_attended(
@@ -352,6 +364,7 @@ async def test_the_reviews_are_the_three_newest_with_words_and_no_reviewer(
     await review(db_engine, mentor, " Third. ", "2022-05-01")
     await review(db_engine, mentor, "Fourth.", "2022-06-01")
     await review(db_engine, mentor, "Last year.", "2021-12-01")
+    await review(db_engine, mentor, "Next year.", "2023-01-01")
 
     reviews = (await figures(db_engine))[mentor].figures.reviews
 
@@ -362,6 +375,23 @@ async def test_the_reviews_are_the_three_newest_with_words_and_no_reviewer(
         ("Third.", 5.0, dt.date(2022, 5, 1)),
         ("Second.", 4.0, dt.date(2022, 3, 1)),
     ]
+
+
+async def test_a_mentor_reviewed_only_in_an_earlier_year_gets_the_reviews_scene(
+    db_engine: AsyncEngine,
+) -> None:
+    mentor = await a_mentor(db_engine)
+    await add_session(db_engine, mentor, starts_at=at("2022-04-04"))
+    await review(db_engine, mentor, "Helped me choose my schools.", "2021-09-15", overall=4)
+
+    wrap = (await figures(db_engine))[mentor]
+
+    assert [(r.text, r.written_on) for r in wrap.figures.reviews] == [
+        ("Helped me choose my schools.", dt.date(2021, 9, 15))
+    ]
+    rating = wrap.figures.rating
+    assert rating is not None and (rating.value, rating.count) == (4.0, 1)
+    assert "reviews" in scenes(wrap.figures, wrap.doc, effective_flags({}))
 
 
 async def test_the_joining_badge_is_by_first_approval_else_joining_the_platform(
