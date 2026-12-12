@@ -1176,10 +1176,12 @@ class Settings(BaseSettings):
     link_events_per_minute: int = Field(
         default=600, ge=1, le=100_000, validation_alias=env_key("link_events_per_minute")
     )
-    #: How many public Platform wrap reads (`/api/v1/wraps/public/{year}`) one
-    #: worker process answers in any minute, every caller together (decision
-    #: 379). Past it the read is `429` with `Retry-After`. Per process, like the
-    #: link events budget; the read is cacheable, so a CDN absorbs most repeats.
+    #: How many public Platform wrap pages (`/api/v1/wraps/public/{year}`) one
+    #: worker process builds in any minute, every caller together (decision
+    #: 379): a page it keeps for five minutes spends none. Every read, kept or
+    #: not, also spends a budget ten times this before it touches the database.
+    #: Past either the read is `429` with `Retry-After`. Per process, like the
+    #: link events budget.
     platform_wrap_public_per_minute: int = Field(
         default=120,
         ge=1,

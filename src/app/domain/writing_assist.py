@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
 import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -33,6 +32,7 @@ from app.domain.profile_text import (
     PROMPT_VERSION_MAX_LENGTH,
     PROMPT_VERSION_PATTERN,
 )
+from app.domain.rate_limits import retry_after_seconds
 from app.domain.text import JOINERS, visible_only
 
 __all__ = [
@@ -270,7 +270,7 @@ def window_retry_after(freeing_call_at: datetime, now: datetime) -> int:
     """Whole seconds until the call made at `freeing_call_at` leaves the window;
     never below one, since "retry in 0 seconds" invites a loop."""
     remaining = (freeing_call_at + DAILY_WINDOW - now).total_seconds()
-    return max(1, math.ceil(remaining))
+    return retry_after_seconds(remaining)
 
 
 def provenance_problem(sent: dict[str, Any]) -> tuple[str, str] | None:

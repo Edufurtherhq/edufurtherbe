@@ -23,10 +23,14 @@ import pytest_asyncio
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.factories import add_session, make_public_mentor, token_for
+from tests.integration.test_api_preview_sessions import an_admin, start
+from tests.integration.test_api_preview_swap import previewing
 from tests.integration.test_api_wraps import move, switch
 from tests.integration.test_wrap_edition_script import APP, call
 
+from app.api.deps import wraps as wraps_deps
 from app.core.config import Settings
+from app.domain.analytics import TabCache
 from app.domain.rate_limits import SlidingWindow
 from app.infra.etl.cli import EXIT_OK
 from conftest import PROBLEM_JSON, add_user, bearer, build_api_app, client_for
@@ -57,6 +61,8 @@ class Day:
     day: dt.datetime
     listed: uuid.UUID | None = None
     paused: uuid.UUID | None = None
+    pending: uuid.UUID | None = None
+    blank: uuid.UUID | None = None
     mentee_name: str = ""
     review: str = ""
 
@@ -102,17 +108,27 @@ async def session_on(
         )
 
 
-async def a_platform(engine: AsyncEngine, day: Day) -> Day:
-    """Two mentors on ``day``: one listed with a photo, living in Ghana, one
-    paused. One mentee, from Nigeria aiming for the UK, met both: three held
-    sessions, one cancelled, and a published review quoted by the team."""
+async def a_platform(engine: AsyncEngine, day: Day, *, live: bool = True) -> Day:
+    """Four mentors on ``day``: Ada, listed with a photo, living in Ghana;
+    Abe, paused, whose photo is blank (so after Ada: photos first); Cleo,
+    listed but never approved; and one approved and listed whose first name
+    is blank. One mentee, from
+    Nigeria aiming for the UK, met them all: five held sessions, one
+    cancelled, and a published review of Ada's quoted by the team."""
     tag = uuid.uuid4().hex[:8]
     day.listed = await make_public_mentor(engine, f"listed-{tag}")
     day.paused = await make_public_mentor(engine, f"paused-{tag}", listed=False)
+    day.pending = await make_public_mentor(engine, f"pending-{tag}", approved=False)
+    day.blank = await make_public_mentor(engine, f"blank-{tag}")
     day.mentee_name = f"Zeb{tag}"
     async with engine.begin() as conn:
+        for mentor, name in ((day.paused, "Abe"), (day.pending, "Cleo"), (day.blank, "  ")):
+            await conn.execute(
+                text("UPDATE users SET first_name = :n WHERE id = :u"), {"n": name, "u": mentor}
+            )
         await conn.execute(
-            text("UPDATE users SET first_name = 'Bola' WHERE id = :u"), {"u": day.paused}
+            text("INSERT INTO user_profiles (user_id, avatar_url) VALUES (:u, '   ')"),
+            {"u": day.paused},
         )
         await conn.execute(
             text(
@@ -144,6 +160,8 @@ async def a_platform(engine: AsyncEngine, day: Day) -> Day:
     await session_on(engine, day, day.listed, mentee, minutes=60)
     await session_on(engine, day, day.listed, mentee, minutes=30)
     await session_on(engine, day, day.paused, mentee, minutes=45)
+    await session_on(engine, day, day.pending, mentee, minutes=45)
+    await session_on(engine, day, day.blank, mentee, minutes=45)
     await session_on(engine, day, day.listed, mentee, status="cancelled", participant=False)
     async with engine.begin() as conn:
         day.review = str(
@@ -170,7 +188,7 @@ async def a_platform(engine: AsyncEngine, day: Day) -> Day:
             text("UPDATE wrap_editions SET content = CAST(:c AS jsonb) WHERE key = :k"),
             {"c": json.dumps(words), "k": day.letter},
         )
-    await move(engine, day.key, "preview", "live")
+    await move(engine, day.key, *(("preview", "live") if live else ("preview",)))
     return day
 
 
@@ -199,15 +217,15 @@ async def test_the_platform_wrap_is_the_platform_s_year_for_a_mentor(
     body = response.json()
     assert body["edition"]["key"] == day.key
     f = body["figures"]
-    assert (f["mentors"], f["mentees"], f["pairs"]) == (2, 1, 2)
-    assert (f["sessions"], f["sessions_booked"], f["minutes"]) == (3, 4, 135)
+    assert (f["mentors"], f["mentees"], f["pairs"]) == (4, 1, 4)
+    assert (f["sessions"], f["sessions_booked"], f["minutes"]) == (5, 6, 225)
     assert f["avg_session_minutes"] == 45
-    assert sum(f["months"]) == 3 and len(f["months"]) == 12 and len(f["weekdays"]) == 7
+    assert sum(f["months"]) == 5 and len(f["months"]) == 12 and len(f["weekdays"]) == 7
     assert f["busiest_month"] == day.day.month
     this_year = next(y for y in f["booked_by_year"] if y["year"] == day.day.year)
-    assert this_year["sessions_booked"] >= 4 and this_year["sessions"] >= 3
+    assert this_year["sessions_booked"] >= 6 and this_year["sessions"] >= 5
     every_request = sum(y["sessions_booked"] for y in f["booked_by_year"])
-    assert f["share_of_all_time_pct"] == round(100 * 4 / every_request)
+    assert f["share_of_all_time_pct"] == round(100 * 6 / every_request)
     assert f["origins"] == [{"code": "NG", "name": f["origins"][0]["name"], "mentees": 1}]
     assert [c["code"] for c in f["destinations"]] == ["GB"]
     assert f["rating"] == {"value": 5.0, "count": 1}
@@ -218,7 +236,8 @@ async def test_the_platform_wrap_is_the_platform_s_year_for_a_mentor(
             "country_name": body["mentors"][0]["country_name"],
             "avatar_url": "https://cdn.example.test/ada.png",
         },
-        {"first_name": "Bola", "country_code": None, "country_name": None, "avatar_url": None},
+        {"first_name": "Abe", "country_code": None, "country_name": None, "avatar_url": None},
+        {"first_name": "Cleo", "country_code": None, "country_name": None, "avatar_url": None},
     ]
     assert body["content"] == {
         "wins": 8,
@@ -242,6 +261,7 @@ async def test_current_lists_the_platform_edition_only_while_its_switch_is_on(
     db_engine: AsyncEngine, day: Day
 ) -> None:
     await a_platform(db_engine, day)
+    await move(db_engine, day.letter, "preview", "live")
     assert day.listed is not None
     auth = bearer(await token_for(db_engine, day.listed))
 
@@ -257,6 +277,7 @@ async def test_current_lists_the_platform_edition_only_while_its_switch_is_on(
     assert mine and mine[0]["kind"] == "platform" and mine[0]["has_letter"] is False
     assert all(e["kind"] == "platform" for e in on)
     assert all(e["key"] != day.key for e in off)
+    assert any(e["key"] == day.letter for e in off)
 
 
 async def test_a_mentee_neither_sees_nor_reads_the_platform_wrap(
@@ -283,8 +304,76 @@ async def test_the_platform_wrap_switch_on_the_edition_hides_it(
     await switch(db_engine, day.key, "platform_wrap=off")
 
     async with app_client(db_engine) as client:
+        listed = (await client.get(f"{BASE}/current", headers=auth)).json()["editions"]
         assert_404(await client.get(f"{BASE}/{day.key}/platform", headers=auth))
         assert_404(await client.get(f"{BASE}/public/{day.year}"))
+
+    # Never a link to a 404.
+    assert all(e["key"] != day.key for e in listed)
+
+
+@pytest.mark.isolated_db
+async def test_an_admin_previews_a_platform_edition_still_in_preview(
+    db_engine: AsyncEngine, day: Day
+) -> None:
+    await a_platform(db_engine, day, live=False)
+    assert day.listed is not None
+    admin = await an_admin(db_engine)
+
+    mine = bearer(await token_for(db_engine, day.listed))
+
+    async with app_client(db_engine) as client:
+        preview = (await start(client, admin, day.listed))["id"]
+        seen = await client.get(f"{BASE}/{day.key}/platform", headers=previewing(admin, preview))
+        alone = await client.get(f"{BASE}/{day.key}/platform", headers=mine)
+
+    assert seen.status_code == 200, seen.text
+    assert seen.json()["edition"]["key"] == day.key
+    assert_404(alone)
+
+
+async def test_a_quote_of_a_mentor_no_longer_public_leaves_the_public_page(
+    db_engine: AsyncEngine, day: Day
+) -> None:
+    await a_platform(db_engine, day)
+    assert day.listed is not None
+    auth = bearer(await token_for(db_engine, day.listed))
+    async with db_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE mentor_profiles SET listing_status = 'unlisted' WHERE user_id = :u"),
+            {"u": day.listed},
+        )
+
+    async with app_client(db_engine) as client:
+        public = (await client.get(f"{BASE}/public/{day.year}")).json()["content"]["quotes"]
+        in_app = await client.get(f"{BASE}/{day.key}/platform", headers=auth)
+
+    assert public == []
+    assert [q["review_id"] for q in in_app.json()["content"]["quotes"]] == [day.review]
+
+
+async def test_a_mentor_whose_profile_is_deleted_is_neither_shown_nor_quoted_anywhere(
+    db_engine: AsyncEngine, day: Day
+) -> None:
+    await a_platform(db_engine, day)
+    assert day.paused is not None
+    auth = bearer(await token_for(db_engine, day.paused))
+    async with db_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE mentor_profiles SET deleted_at = now() WHERE user_id = :u"),
+            {"u": day.listed},
+        )
+
+    async with app_client(db_engine) as client:
+        in_app = await client.get(f"{BASE}/{day.key}/platform", headers=auth)
+        public = await client.get(f"{BASE}/public/{day.year}")
+
+    assert in_app.status_code == public.status_code == 200, in_app.text
+    for page in (in_app.json(), public.json()):
+        assert page["content"]["quotes"] == []
+        assert "Ada" not in [m["first_name"] for m in page["mentors"]]
+    # Their sessions still happened: the figures keep them.
+    assert in_app.json()["figures"]["sessions"] == 5
 
 
 async def test_a_letter_edition_is_not_a_platform_page(db_engine: AsyncEngine, day: Day) -> None:
@@ -313,7 +402,8 @@ async def test_the_public_page_names_no_reviewer_and_no_paused_mentor(
     assert response.status_code == 200, response.text
     assert response.headers["cache-control"] == "public, max-age=300"
     body = response.json()
-    assert body["figures"]["mentors"] == 2
+    assert body["figures"]["mentors"] == 4
+    # Abe is paused, Cleo was never approved; a blank name is never shown.
     assert [m["first_name"] for m in body["mentors"]] == ["Ada"]
     assert body["content"]["quotes"][0]["first_name"] is None
     assert body["content"]["quotes"][0]["text"] == QUOTE
@@ -341,6 +431,83 @@ async def test_a_preview_edition_is_never_public(db_engine: AsyncEngine, day: Da
         assert_404(await client.get(f"{BASE}/public/{day.year}"))
 
 
+async def test_the_public_page_is_kept_for_five_minutes_and_spends_no_budget_again(
+    db_engine: AsyncEngine, day: Day
+) -> None:
+    await a_platform(db_engine, day)
+    app = build_api_app(
+        db_engine,
+        None,
+        Settings(_env_file=None, platform_wrap_enabled=True, app_base_url=APP),
+    )
+    # Two pages may be built: the first, and the one after quotes go off.
+    app.state.platform_wrap_public_budget = SlidingWindow(2, window_seconds=60.0)
+
+    async with client_for(app) as client:
+        first = await client.get(f"{BASE}/public/{day.year}")
+        async with db_engine.begin() as conn:
+            await conn.execute(
+                text("UPDATE reviews SET deleted_at = now() WHERE id = :r"), {"r": day.review}
+            )
+        again = await client.get(f"{BASE}/public/{day.year}")
+        await switch(db_engine, day.key, "quotes=off")
+        unquoted = await client.get(f"{BASE}/public/{day.year}")
+        await switch(db_engine, day.key, "platform_public_link=off")
+        closed = await client.get(f"{BASE}/public/{day.year}")
+
+    assert first.status_code == again.status_code == 200, again.text
+    assert again.json() == first.json()
+    # A switch is part of what is kept: the next read shows it.
+    assert unquoted.status_code == 200, unquoted.text
+    assert unquoted.json()["content"]["quotes"] == []
+    # The switches are read on every request: a closed link closes at once.
+    assert_404(closed)
+
+
+async def test_a_kept_page_says_only_the_time_it_has_left(
+    db_engine: AsyncEngine, day: Day, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await a_platform(db_engine, day)
+    start_at = dt.datetime(2030, 1, 1, tzinfo=dt.UTC)
+    clock = [start_at]
+    monkeypatch.setattr(wraps_deps, "_now", lambda: clock[0])
+
+    async with app_client(db_engine) as client:
+        fresh = await client.get(f"{BASE}/public/{day.year}")
+        clock[0] = start_at + dt.timedelta(seconds=100)
+        kept = await client.get(f"{BASE}/public/{day.year}")
+
+    assert fresh.headers["cache-control"] == "public, max-age=300"
+    assert kept.headers["cache-control"] == "public, max-age=200"
+
+
+async def test_past_the_lookup_budget_a_public_read_is_429_before_the_database(
+    db_engine: AsyncEngine, day: Day
+) -> None:
+    await a_platform(db_engine, day)
+    app = build_api_app(
+        db_engine,
+        None,
+        Settings(_env_file=None, platform_wrap_enabled=True, app_base_url=APP),
+    )
+    app.state.platform_wrap_public_lookups = SlidingWindow(1, window_seconds=60.0)
+
+    async with client_for(app) as client:
+        assert (await client.get(f"{BASE}/public/{day.year}")).status_code == 200
+        # A year with no edition would be 404; refused first, it never looks.
+        refused = await client.get(f"{BASE}/public/{day.year + 1}")
+
+    assert refused.status_code == 429, refused.text
+    assert int(refused.headers["retry-after"]) >= 1
+
+
+async def test_the_public_page_s_429_is_documented_with_retry_after(
+    openapi_spec: dict[str, Any],
+) -> None:
+    refused = openapi_spec["paths"][f"{BASE}/public/{{year}}"]["get"]["responses"]["429"]
+    assert "Retry-After" in refused["headers"]
+
+
 async def test_the_public_page_past_its_budget_is_429_with_retry_after(
     db_engine: AsyncEngine, day: Day
 ) -> None:
@@ -354,6 +521,7 @@ async def test_the_public_page_past_its_budget_is_429_with_retry_after(
 
     async with client_for(app) as client:
         assert (await client.get(f"{BASE}/public/{day.year}")).status_code == 200
+        app.state.platform_wrap_public_cache = TabCache()
         refused = await client.get(f"{BASE}/public/{day.year}")
 
     assert refused.status_code == 429, refused.text

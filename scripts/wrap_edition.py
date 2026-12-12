@@ -190,6 +190,10 @@ async def report(engine: AsyncEngine, key: str, *, quotes: bool, now: dt.datetim
             return EXIT_REFUSED
         window = Window(edition.window_start, edition.window_end)
         if edition.kind == WrapKind.PLATFORM:
+            if quotes:
+                print("refused: --quotes is for a mentor letter edition; platform quotes are")
+                print("         chosen from the letter edition's report --quotes")
+                return EXIT_REFUSED
             await _platform_report(session, window)
             return EXIT_OK
         wraps = await audience_figures(session, window, now=now)

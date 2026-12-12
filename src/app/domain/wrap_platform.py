@@ -26,7 +26,7 @@ from app.domain.wrap_figures import Held, Rating, Tally, TopicShare, pct, tally,
 __all__ = [
     "DESTINATIONS_SHOWN",
     "ORIGINS_SHOWN",
-    "TOPICS_SHOWN",
+    "PLATFORM_TOPICS_SHOWN",
     "CountryCount",
     "PlatformFigures",
     "PlatformTally",
@@ -38,7 +38,7 @@ __all__ = [
 
 
 #: How many of each list the Platform wrap shows, most first (frontend, 11 Dec).
-TOPICS_SHOWN = 6
+PLATFORM_TOPICS_SHOWN = 6
 ORIGINS_SHOWN = 7
 DESTINATIONS_SHOWN = 5
 
@@ -159,7 +159,7 @@ def platform_figures(
         busiest_month=counts.busiest_month if held else None,
         favourite_day=counts.favourite_day if held else None,
         favourite_day_pct=counts.favourite_day_pct,
-        topics=topic_shares(counts, names, order, limit=TOPICS_SHOWN),
+        topics=topic_shares(counts, names, order, limit=PLATFORM_TOPICS_SHOWN),
         origins=origins[:ORIGINS_SHOWN],
         destinations=destinations[:DESTINATIONS_SHOWN],
         rating=reviews,

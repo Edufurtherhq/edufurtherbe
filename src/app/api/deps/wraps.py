@@ -17,8 +17,8 @@ from __future__ import annotations
 
 import dataclasses
 import datetime as dt
+import json
 import logging
-import math
 import time
 from dataclasses import dataclass
 from typing import Annotated, NoReturn
@@ -47,8 +47,9 @@ from app.core.errors import (
     ValidationError,
     WrapLetterSealedError,
 )
+from app.domain.analytics import TabCache
 from app.domain.enums import WrapKind
-from app.domain.rate_limits import SlidingWindow
+from app.domain.rate_limits import SlidingWindow, retry_after_seconds
 from app.domain.wrap_content import FillError
 from app.domain.wrap_letters import check_goals, quiz_answer
 from app.domain.wrap_scenes import scenes
@@ -77,6 +78,7 @@ __all__ = [
     "OwnLetterDep",
     "PatchedStateDep",
     "PlatformWrapDep",
+    "PublicPage",
     "PublicPlatformWrapDep",
     "SealedStateDep",
     "SetGoalsDep",
@@ -260,6 +262,9 @@ SealedStateDep = Annotated[WrapStateRead, Depends(sealed)]
 # The Platform wrap
 # --------------------------------------------------------------------------
 
+#: How long the public page is kept, here and by any cache on the way.
+PUBLIC_WRAP_SECONDS = 300
+
 #: The answer when a platform page is not there for this caller.
 NO_PLATFORM_WRAP = "no platform wrap"
 
@@ -290,34 +295,59 @@ async def platform_wrap(
 PlatformWrapDep = Annotated[PlatformWrapRead, Depends(platform_wrap)]
 
 
-def _within_budget(request: Request) -> None:
-    """Refuse past `PLATFORM_WRAP_PUBLIC_PER_MINUTE` public reads this minute."""
-    budget: SlidingWindow = request.app.state.platform_wrap_public_budget
+def _within(budget: SlidingWindow, name: str) -> None:
+    """Spend one of ``budget``, or refuse `429` with `Retry-After`; the first
+    refusal of a spell is logged once."""
     now = time.monotonic()
     allowed, first_refusal = budget.take(now)
     if allowed:
         return
     if first_refusal:
-        logger.warning("public platform wrap over budget; refusing until it frees")
+        logger.warning("public platform wrap over its %s budget; refusing until it frees", name)
     raise RateLimitedError(
         "too many requests; try again shortly",
-        retry_after_seconds=max(1, math.ceil(budget.wait(now))),
+        retry_after_seconds=budget.retry_after(now),
     )
 
 
-async def public_platform_wrap(
-    year: WrapYear, request: Request, session: SessionDep
-) -> PlatformWrapRead:
+@dataclass(frozen=True, slots=True)
+class PublicPage:
+    """The public page, and how many more seconds a cache may keep it."""
+
+    page: PlatformWrapRead
+    max_age: int
+
+
+async def public_platform_wrap(year: WrapYear, request: Request, session: SessionDep) -> PublicPage:
     """``year``'s Platform wrap for anyone, or `404`: no reviewer's name, and
-    only mentors whose profile is public. Writes nothing."""
+    only mentors whose profile is public. Writes nothing.
+
+    **Two budgets.** Every read spends the lookups budget before it touches
+    the database (ten times the page budget); only a page not kept spends the
+    page budget. The edition and its switches are read every time and are
+    part of what a page is kept under, so a switch shows on the next read; a
+    kept page tells caches only the time it has left, so no copy anywhere is
+    older than `PUBLIC_WRAP_SECONDS`.
+    """
     if not _platform_on(request):
         raise NotFoundError(NO_SUCH_ENDPOINT)
-    _within_budget(request)
+    _within(request.app.state.platform_wrap_public_lookups, "lookups")
     found = await public_edition(session, year)
     if found is None:
         raise NotFoundError(NO_PLATFORM_WRAP)
-    payload = await platform_payload(session, *found, public=True)
-    return PlatformWrapRead.model_validate(payload)
+    edition, flags = found
+    cache: TabCache = request.app.state.platform_wrap_public_cache
+    key = ("platform_wrap", edition.id, edition.status, json.dumps(flags, sort_keys=True))
+    now = _now()
+    kept = cache.get(key, now)
+    if isinstance(kept, tuple):
+        page, until = kept
+        return PublicPage(page, retry_after_seconds((until - now).total_seconds()))
+    _within(request.app.state.platform_wrap_public_budget, "page")
+    page = PlatformWrapRead.model_validate(await platform_payload(session, *found, public=True))
+    keep_for = dt.timedelta(seconds=PUBLIC_WRAP_SECONDS)
+    cache.put(key, (page, now + keep_for), now, keep_for=keep_for)
+    return PublicPage(page, PUBLIC_WRAP_SECONDS)
 
 
-PublicPlatformWrapDep = Annotated[PlatformWrapRead, Depends(public_platform_wrap)]
+PublicPlatformWrapDep = Annotated[PublicPage, Depends(public_platform_wrap)]

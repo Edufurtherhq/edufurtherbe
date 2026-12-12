@@ -9,7 +9,7 @@ from app.domain.wrap_figures import Held, Rating
 from app.domain.wrap_platform import (
     DESTINATIONS_SHOWN,
     ORIGINS_SHOWN,
-    TOPICS_SHOWN,
+    PLATFORM_TOPICS_SHOWN,
     CountryCount,
     YearCount,
     average_minutes,
@@ -85,7 +85,7 @@ def test_topics_origins_and_destinations_are_capped_most_first() -> None:
     f = figures([(rows, LAGOS)], origins=countries, destinations=countries, reviews=Rating(4.5, 3))
 
     assert [t.slug for t in f.topics] == ["t7", "t6", "t5", "t4", "t3", "t2"]
-    assert len(f.topics) == TOPICS_SHOWN == 6
+    assert len(f.topics) == PLATFORM_TOPICS_SHOWN == 6
     assert [c.code for c in f.origins] == [f"C{i}" for i in range(ORIGINS_SHOWN)]
     assert ORIGINS_SHOWN == 7 and DESTINATIONS_SHOWN == 5
     assert len(f.destinations) == 5

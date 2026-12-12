@@ -18,7 +18,7 @@ from app.api.deps.wraps import (
     SealedStateDep,
     SetGoalsDep,
 )
-from app.api.errors import UNAUTHORISED
+from app.api.errors import UNAUTHORISED, retry_after_header
 from app.api.schemas.wrap_platform import PlatformWrapRead
 from app.api.schemas.wraps import WrapLetterRead, WrapsCurrentRead, WrapStateRead
 
@@ -142,8 +142,6 @@ async def seal_own_wrap_letter(state: SealedStateDep) -> WrapStateRead:
     return state
 
 
-#: The public Platform wrap: shared links, read again and again.
-PUBLIC_WRAP_CACHE = "public, max-age=300"
 NO_PLATFORM: dict[int | str, dict[str, Any]] = {
     status.HTTP_404_NOT_FOUND: {
         "description": (
@@ -184,17 +182,19 @@ async def read_platform_wrap(wrap: PlatformWrapDep, response: Response) -> Platf
         "`/{key}/platform`, with every quote's `first_name` null and only "
         "mentors whose profile is public. `404` unless the edition is live or "
         "archived with both its `platform_wrap` and `platform_public_link` on. "
-        "Writes nothing. `Cache-Control: public, max-age=300`."
+        "Writes nothing. `Cache-Control: public, max-age=` at most 300: a page "
+        "kept here says only the time it has left."
     ),
     responses={
         **NO_PLATFORM,
         status.HTTP_429_TOO_MANY_REQUESTS: {
-            "description": "Too many public reads this minute; `Retry-After` says when to retry."
+            "description": "Too many public reads this minute; `Retry-After` says when to retry.",
+            "headers": retry_after_header("Seconds until the page may be asked for again."),
         },
     },
 )
 async def read_public_platform_wrap(
     wrap: PublicPlatformWrapDep, response: Response
 ) -> PlatformWrapRead:
-    response.headers["Cache-Control"] = PUBLIC_WRAP_CACHE
-    return wrap
+    response.headers["Cache-Control"] = f"public, max-age={wrap.max_age}"
+    return wrap.page
