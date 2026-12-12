@@ -44,13 +44,17 @@ import datetime as dt
 import sys
 import uuid
 from collections.abc import Callable, Sequence
+from pathlib import Path
 
+import yaml
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.core.config import get_settings
 from app.domain.enums import WrapAudience, WrapKind, WrapStatus
 from app.domain.mentor_stats import Window
 from app.domain.spreadsheets import safe_cell
+from app.domain.wrap_content import ContentError, parse_file
+from app.domain.wrap_scenes import scenes
 from app.domain.wraps import (
     WrapRuleError,
     design_version,
@@ -62,6 +66,7 @@ from app.domain.wraps import (
 )
 from app.infra.db.engine import create_database_engine, create_session_factory
 from app.infra.db.models.wraps import WrapEdition
+from app.infra.db.wrap_content import load_content, mentor_content
 from app.infra.db.wrap_editions import (
     NewEdition,
     create_edition,
@@ -129,6 +134,8 @@ MENTOR_COLUMNS = (
     "handle",
     "excluded",
     "hidden_scenes",
+    "scenes",
+    "has_content",
     "time_zone",
     "sessions",
     "minutes",
@@ -160,6 +167,7 @@ async def report(engine: AsyncEngine, key: str, *, quotes: bool, now: dt.datetim
         window = Window(edition.window_start, edition.window_end)
         wraps = await audience_figures(session, window, now=now)
         taken = await overrides(session, edition.id)
+        flags = effective_flags(edition.flags)
         writer = csv.writer(sys.stdout, lineterminator="\n")
 
         def row(cells: Sequence[object]) -> None:
@@ -188,6 +196,8 @@ async def report(engine: AsyncEngine, key: str, *, quotes: bool, now: dt.datetim
                     wrap.handle,
                     _shown(bool(override and override.excluded)),
                     " ".join(override.hide_scenes) if override else "",
+                    " ".join(scenes(f, flags, override.hide_scenes if override else ())),
+                    _shown(await mentor_content(session, edition.id, wrap.mentor_id) is not None),
                     f"{wrap.zone.key} (fallback)" if wrap.zone_fallback else wrap.zone.key,
                     f.sessions,
                     f.minutes,
@@ -209,9 +219,50 @@ async def report(engine: AsyncEngine, key: str, *, quotes: bool, now: dt.datetim
     return EXIT_OK
 
 
-async def run(engine: AsyncEngine, args: argparse.Namespace, *, now: dt.datetime) -> int:
+async def load(
+    engine: AsyncEngine, key: str, path: Path, *, app_base_url: str | None, now: dt.datetime
+) -> int:
+    """Check the content file and load it, or print every reason it is refused."""
+    if not app_base_url:
+        print("refused: APP_BASE_URL is not set, so no profile link can be made")
+        return EXIT_REFUSED
+    factory = create_session_factory(engine)
+    async with factory() as session:
+        try:
+            raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+            parsed = parse_file(raw, edition=key)
+            loaded = await load_content(session, key, parsed, app_base_url=app_base_url, now=now)
+            await session.commit()
+        except (OSError, yaml.YAMLError) as unreadable:
+            print(f"refused: cannot read {path}: {unreadable}")
+            return EXIT_REFUSED
+        except ContentError as refused:
+            await session.rollback()
+            print(f"refused: {len(refused.problems)} problem(s), nothing loaded")
+            for problem in refused.problems:
+                print(f"  - {problem}")
+            return EXIT_REFUSED
+        except WrapRuleError as refused:
+            await session.rollback()
+            print(f"refused: {refused}")
+            return EXIT_REFUSED
+    print(f"loaded         {loaded.mentors} mentor(s), version {parsed.content_version}")
+    for mentor in loaded.without_entry:
+        print(f"no entry       {mentor} is in the audience but not the file: no letter")
+    return EXIT_OK
+
+
+async def run(
+    engine: AsyncEngine,
+    args: argparse.Namespace,
+    *,
+    now: dt.datetime,
+    app_base_url: str | None = None,
+) -> int:
     if args.command == "report":
         return await report(engine, args.edition, quotes=args.quotes, now=now)
+    if args.command == "load-content":
+        return await load(engine, args.edition, args.file, app_base_url=app_base_url, now=now)
     factory = create_session_factory(engine)
     async with factory() as session:
         try:
@@ -305,6 +356,10 @@ def parser() -> argparse.ArgumentParser:
     )
     override.add_argument("--note", help="Why, for the team; never logged.")
 
+    content = commands.add_parser("load-content", help="Check the PM's YAML file and load it.")
+    content.add_argument("--edition", type=_argument(edition_key), required=True)
+    content.add_argument("--file", type=Path, required=True, help="content/wraps/<key>.yaml")
+
     listing = commands.add_parser("report", help="Print the letter mentors as CSV; writes nothing.")
     listing.add_argument("--edition", type=_argument(edition_key), required=True)
     listing.add_argument("--quotes", action="store_true", help="Print quote candidates instead.")
@@ -314,7 +369,10 @@ def parser() -> argparse.ArgumentParser:
 async def _main(args: argparse.Namespace) -> int:
     engine = create_database_engine(get_settings())
     try:
-        return await run(engine, args, now=dt.datetime.now(dt.UTC))
+        settings = get_settings()
+        return await run(
+            engine, args, now=dt.datetime.now(dt.UTC), app_base_url=settings.app_base_url
+        )
     finally:
         await engine.dispose()
 

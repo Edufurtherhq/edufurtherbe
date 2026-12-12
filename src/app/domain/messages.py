@@ -262,11 +262,22 @@ EMAIL_SOURCE = "email"
 PUSH_SOURCE = "push"
 
 
-def tracked(link: str, *, source: str, campaign: str) -> str:
-    """``link`` (a path or a URL) with the visit's source, medium and campaign
-    added to its query, before any ``#fragment``: the one place they are put."""
+def tracked(
+    link: str,
+    *,
+    source: str,
+    campaign: str,
+    medium: str = UTM_MEDIUM,
+    content: str | None = None,
+) -> str:
+    """``link`` (a path or a URL) with the visit's source, medium, campaign and
+    any content tag added to its query, before any ``#fragment``: the one
+    place they are put. The medium is a notification's unless given."""
     parts = urlsplit(link)
-    tags = urlencode({"utm_source": source, "utm_medium": UTM_MEDIUM, "utm_campaign": campaign})
+    utm = {"utm_source": source, "utm_medium": medium, "utm_campaign": campaign}
+    if content is not None:
+        utm["utm_content"] = content
+    tags = urlencode(utm)
     query = f"{parts.query}&{tags}" if parts.query else tags
     return urlunsplit(parts._replace(query=query))
 

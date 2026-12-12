@@ -214,8 +214,11 @@ class Comparison:
     count: int
 
 
-def comparison(minutes: int) -> Comparison:
-    unit = LECTURE_MINUTES if minutes >= LECTURE_FROM_MINUTES else CLASS_PERIOD_MINUTES
+def comparison(minutes: int, unit: int | None = None) -> Comparison:
+    """How many ``unit``-minute blocks the minutes make; the founder's unit by
+    minutes when the PM names none."""
+    if unit is None:
+        unit = LECTURE_MINUTES if minutes >= LECTURE_FROM_MINUTES else CLASS_PERIOD_MINUTES
     return Comparison(unit_minutes=unit, count=whole(Decimal(minutes) / unit))
 
 
