@@ -46,7 +46,9 @@ from app.domain.wrap_figures import (
 )
 
 __all__ = [
+    "MAX_PLATFORM_QUOTES",
     "MAX_QUOTES",
+    "MAX_SHIPPED",
     "PLACEHOLDERS",
     "ContentError",
     "ContentFile",
@@ -97,6 +99,10 @@ _BRACED = re.compile(r"\{([^{}]*)\}")
 _STRAY = re.compile(r"[{}]")
 
 MAX_QUOTES = 4
+#: The Platform wrap's Voices and Shipped scenes hold at most this many
+#: (frontend, 11 Dec); a file naming more is refused, as a letter's is.
+MAX_PLATFORM_QUOTES = 3
+MAX_SHIPPED = 10
 STAMP_SLOTS = (1, 2, 3)
 #: The comparison unit's words when neither the file nor its defaults name
 #: one; the founder's rule picks the unit by minutes.
@@ -117,7 +123,11 @@ ENTRY_KEYS = DEFAULT_KEYS | {
 }
 REQUIRED = ("archetype", "stamps", "letter", "ps", "carousel_post", "banner_body")
 FILE_KEYS = frozenset({"edition", "content_version", "defaults", "mentors", "platform"})
-PLATFORM_KEYS = frozenset({"wins", "wins_line", "shipped", "quote_review_ids"})
+PLATFORM_KEYS = frozenset(
+    {"wins", "wins_line", "shipped", "shipped_period", "journeys_line", "quote_review_ids"}
+)
+#: The Platform wrap's words as shown, never filled: no placeholder.
+PLATFORM_TEXT_KEYS = ("wins_line", "shipped_period", "journeys_line")
 _FIELDS = {
     "archetype": (("name", "line", "icon"), ()),
     "stamp": (("slot", "name", "sub", "caption_1"), ("caption_2", "icon")),
@@ -171,6 +181,14 @@ def _check_text(value: Any, where: str, problems: _Problems, *, goals: bool = Fa
             problems.add(where, f"{{{name}}} is only for ps, once goals are set")
     if _STRAY.search(_BRACED.sub("", value)):
         problems.add(where, "a { or } without its pair")
+
+
+def _check_plain(value: Any, where: str, problems: _Problems) -> None:
+    """Shown as written: non-empty text, and no placeholder, since nothing fills it."""
+    if not isinstance(value, str) or not value.strip():
+        problems.add(where, "must be non-empty text")
+    elif _STRAY.search(value):
+        problems.add(where, "is shown as written, so it takes no { or }")
 
 
 def _check_fields(
@@ -388,11 +406,18 @@ def parse_file(raw: Any, *, edition: str) -> ContentFile:
         platform_quotes = []
     for review in platform_quotes:
         _check_uuid(review, "platform.quote_review_ids", problems)
+    if len(platform_quotes) > MAX_PLATFORM_QUOTES:
+        problems.add("platform", f"at most {MAX_PLATFORM_QUOTES} quotes")
+    if len(set(_ids(platform_quotes))) != len(_ids(platform_quotes)):
+        problems.add("platform", "a quote is named twice")
     if "wins" in platform:
         _check_number(platform["wins"], "platform.wins", problems, nullable=False)
-    if "wins_line" in platform:
-        _check_text(platform["wins_line"], "platform.wins_line", problems)
+    for key in PLATFORM_TEXT_KEYS:
+        if key in platform:
+            _check_plain(platform[key], f"platform.{key}", problems)
     shipped = platform.get("shipped", [])
+    if isinstance(shipped, list) and len(shipped) > MAX_SHIPPED:
+        problems.add("platform.shipped", f"at most {MAX_SHIPPED} items")
     if not isinstance(shipped, list) or not all(
         isinstance(item, Mapping)
         and set(item) == {"icon", "name"}
