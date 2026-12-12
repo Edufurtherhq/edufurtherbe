@@ -8,13 +8,14 @@ import pytest
 
 from app.domain.wrap_figures import (
     Held,
+    TopTopic,
     comparison,
     goal_starts,
     minutes_quiz,
     months_between,
     share_pct,
     tally,
-    top_pct,
+    top_topic,
     topic_shares,
 )
 
@@ -28,12 +29,15 @@ def held(
     at: str,
     minutes: int = 60,
     topics: tuple[str, ...] = (),
+    *,
+    completed: bool = True,
 ) -> Held:
     return Held(
         mentee_id=mentee,
         starts_at=dt.datetime.fromisoformat(at),
         minutes=minutes,
         topics=topics,
+        completed=completed,
     )
 
 
@@ -80,6 +84,68 @@ def test_the_busiest_month_and_favourite_day_take_the_earlier_on_a_tie() -> None
     assert t.active_months == 2
     assert t.favourite_day == 3
     assert t.favourite_day_pct == 50
+
+
+def test_the_favourite_day_s_tie_takes_the_latest_tied_session_s_day() -> None:
+    rows = [
+        held(A, "2026-02-02T10:00:00+00:00"),  # Monday
+        held(B, "2026-05-06T10:00:00+00:00"),  # Wednesday, the latest
+        held(C, "2026-03-02T10:00:00+00:00"),  # Monday
+        held(C, "2026-02-04T10:00:00+00:00"),  # Wednesday
+    ]
+
+    assert tally(rows, ZoneInfo("UTC")).favourite_day == 3
+    assert tally(rows[:1] + rows[2:], ZoneInfo("UTC")).favourite_day == 1
+
+
+def test_a_mentee_no_show_counts_as_a_session_but_not_as_time_given() -> None:
+    """Owner, 12 Dec: the mentor turned up, so the session, its month, day and
+    date count; nobody was mentored, so no minutes, mentee or topic."""
+    rows = [
+        held(A, "2026-03-02T10:00:00+00:00", 60, ("document-preparation",)),
+        held(B, "2026-04-07T10:00:00+00:00", 45, ("test-preparation",), completed=False),
+        held(A, "2026-04-08T10:00:00+00:00", 30, ("school-selection",), completed=False),
+    ]
+
+    t = tally(rows, LAGOS)
+
+    assert (t.sessions, t.no_shows) == (3, 2)
+    assert (t.minutes, t.mentees, t.returning) == (60, 1, 0)
+    assert t.months[3] == 2 and t.active_months == 2
+    assert t.session_days == (dt.date(2026, 3, 2), dt.date(2026, 4, 7), dt.date(2026, 4, 8))
+    assert t.topic_counts == {"document-preparation": 1}
+    assert t.canonical_counts == {"document-preparation": 1}
+    assert t.family_counts == {"wordsmith": 1}
+    assert t.latest_families == {"wordsmith"}
+
+
+def test_canonical_topics_merge_school_and_program_and_count_a_session_once() -> None:
+    rows = [
+        held(A, "2026-03-02T10:00:00+00:00", topics=("school-selection", "program-selection")),
+        held(B, "2026-03-03T10:00:00+00:00", topics=("program-selection",)),
+        held(C, "2026-03-04T10:00:00+00:00", topics=("document-preparation",)),
+        held(C, "2026-03-05T10:00:00+00:00", topics=("general-guidance",)),
+    ]
+
+    t = tally(rows, LAGOS)
+
+    assert t.canonical_counts == {"school-program-selection": 2, "document-preparation": 1}
+    assert t.with_canonical == 3
+    assert t.family_counts == {"pathfinder": 2, "wordsmith": 1}
+    assert t.latest_families == {"wordsmith"}
+    assert top_topic(t) == TopTopic("school-program-selection", "School and program selection", 2)
+
+
+def test_the_top_topic_s_tie_follows_the_quiz_order_and_none_without_one() -> None:
+    rows = [
+        held(A, "2026-03-02T10:00:00+00:00", topics=("scholarships-financial-aid",)),
+        held(B, "2026-03-03T10:00:00+00:00", topics=("interview-preparation",)),
+    ]
+
+    assert top_topic(tally(rows, LAGOS)) == TopTopic(
+        "interview-preparation", "Interview preparation", 1
+    )
+    assert top_topic(tally([held(A, "2026-03-02T10:00:00+00:00")], LAGOS)) is None
 
 
 # --------------------------------------------------------------------------
@@ -138,28 +204,6 @@ def test_the_share_has_one_decimal_and_hides_under_five_percent(
     mine: int, everyone: int, expected: float | None
 ) -> None:
     assert share_pct(mine, everyone) == expected
-
-
-def test_top_percent_is_shown_only_inside_the_top_ten() -> None:
-    minutes = {uuid4(): m for m in range(100, 1800, 100)}  # 17 mentors
-    ranked = sorted(minutes, key=minutes.__getitem__, reverse=True)
-
-    assert top_pct(ranked[0], minutes) == 6  # 1 of 17
-    assert top_pct(ranked[1], minutes) is None  # 2 of 17 is 12%
-
-
-def test_exactly_ten_percent_is_still_the_top_ten() -> None:
-    minutes = {uuid4(): m for m in range(100, 1100, 100)}  # 10 mentors
-    best = max(minutes, key=minutes.__getitem__)
-
-    assert top_pct(best, minutes) == 10
-
-
-def test_mentors_on_equal_minutes_share_the_better_rank() -> None:
-    first, second = uuid4(), uuid4()
-    minutes = {first: 500, second: 500, **{uuid4(): 10 for _ in range(18)}}
-
-    assert top_pct(first, minutes) == top_pct(second, minutes) == 5
 
 
 # --------------------------------------------------------------------------

@@ -124,6 +124,7 @@ __all__ = [
     "has_attended",
     "held",
     "held_count",
+    "mentee_absent",
     "mentee_attended",
     "mentee_completed_sessions",
     "mentee_missed",
@@ -190,6 +191,18 @@ def completed() -> Any:
     sibling status that also means delivered, both sides change together.
     """
     return Session.status == SessionStatus.COMPLETED
+
+
+def mentee_absent() -> Any:
+    """A session the mentor turned up for and the mentee did not: `no_show`,
+    with the mentor's own participant row `ATTENDED` (`attended_by`). A
+    session both missed is not one.
+
+    **Not `completed()`.** Nobody was mentored, so it adds no minutes, mentee
+    or topic; the Mentor Wrap counts it as the mentor's showing up (owner,
+    12 Dec, decision 379), as `figures.no_show_sessions`.
+    """
+    return and_(Session.status == SessionStatus.NO_SHOW, attended_by(Session.mentor_id))
 
 
 async def mentee_completed_sessions(session: AsyncSession, user_id: UUID) -> int:

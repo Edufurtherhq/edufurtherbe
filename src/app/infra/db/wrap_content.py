@@ -105,7 +105,9 @@ async def load_content(
     if edition is None or edition.kind != WrapKind.MENTOR_LETTER:
         raise WrapRuleError(f"no mentor letter edition {key!r}")
     window = Window(edition.window_start, edition.window_end)
-    audience = {w.mentor_id: w for w in await audience_figures(session, window, now=now)}
+    audience = {
+        w.mentor_id: w for w in await audience_figures(session, window, year=edition.year, now=now)
+    }
     named = [r for mentor in parsed.mentors for r in parsed.review_ids(mentor)]
     reviews = await _published_reviews(session, [*named, *parsed.platform_review_ids()])
 

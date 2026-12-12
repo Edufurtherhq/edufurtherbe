@@ -495,7 +495,9 @@ async def test_past_the_lookup_budget_a_public_read_is_429_before_the_database(
     async with client_for(app) as client:
         assert (await client.get(f"{BASE}/public/{day.year}")).status_code == 200
         # A year with no edition would be 404; refused first, it never looks.
-        refused = await client.get(f"{BASE}/public/{day.year + 1}")
+        # Inside the route's `YEARS` (to 2100), whichever year the fixture drew.
+        other = day.year - 1 if day.year == 2100 else day.year + 1
+        refused = await client.get(f"{BASE}/public/{other}")
 
     assert refused.status_code == 429, refused.text
     assert int(refused.headers["retry-after"]) >= 1

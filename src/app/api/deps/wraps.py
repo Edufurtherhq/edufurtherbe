@@ -194,7 +194,7 @@ async def patched_state(
 ) -> WrapStateRead:
     """Record the scene reached, a quiz answer or the banner dismissed."""
     letter = own.letter
-    shown = scenes(letter.wrap.figures, letter.flags, letter.hidden)
+    shown = scenes(letter.wrap.figures, letter.wrap.doc, letter.flags, letter.hidden)
     problems: list[tuple[str, str]] = []
     if body.last_scene_key is not None and body.last_scene_key not in shown:
         problems.append(("/last_scene_key", "not one of this letter's scenes"))

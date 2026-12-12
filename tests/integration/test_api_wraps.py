@@ -141,7 +141,8 @@ async def test_the_letter_is_the_mentor_s_own_year_in_the_team_s_words(
     assert body["figures"]["minutes"] == 60
     assert body["figures"]["sessions"] == 1
     assert body["scenes"][0] == "envelope"
-    assert "rating" in body["scenes"]
+    assert "reviews" in body["scenes"] and "rating" not in body["scenes"]
+    assert "archetype" not in body["scenes"] and "stamps" in body["scenes"]
     assert body["carousel_pages"][0] == "letter"
     assert body["content"]["letter"][1] == "I recommend Goodness."
     assert body["content"]["quotes"] == [
@@ -154,7 +155,48 @@ async def test_the_letter_is_the_mentor_s_own_year_in_the_team_s_words(
     ]
     assert body["content"]["quotes"][0]["first_name"].startswith("Zeb")
     assert body["content"]["carousel_quote_review_id"] == review
-    assert body["content"]["stamps"][0]["caption_2"] is None
+    # Computed by the server (contract v2, 12 Dec).
+    assert body["tier"] == "light"
+    assert body["content"]["archetype"] is None
+    assert [(s["slot"], s["category"], s["key"]) for s in body["content"]["stamps"]] == [
+        (1, "joining", "founding_mentor"),
+        (2, "activity", "first_light"),
+        (3, "day", "midweek_mvp"),
+    ]
+    assert body["content"]["stamps"][2] == {
+        "slot": 3,
+        "key": "midweek_mvp",
+        "category": "day",
+        "name": "Midweek MVP",
+        "sub": "Tue\u2013Thu",
+        "caption_1": "Right in the middle of a busy week, you made time for someone else's future.",
+        "caption_2": None,
+        "icon": "star",
+    }
+    assert body["rules"] == {
+        "minutes_guess": False,
+        "day_guess": False,
+        "month_view": "calendar",
+        "mentees_view": "cards",
+        "show_all_time_mentees": False,
+        "show_all_time_sessions": False,
+        "travel": None,
+    }
+    assert body["reviews"] == [{"text": QUOTE, "stars": 5.0, "written_on": "2019-03-20"}]
+    figures = body["figures"]
+    assert figures["top_pct"] is None and figures["share_pct"] is None
+    assert figures["no_show_sessions"] == 0
+    assert figures["session_dates"] == ["2019-03-06"]
+    assert figures["first_session_date"] == "2019-03-06"
+    assert figures["top_topic"] is None
+    assert [t["key"] for t in figures["topic_options"]] == [
+        "document-preparation",
+        "interview-preparation",
+        "test-preparation",
+        "school-program-selection",
+        "scholarships-financial-aid",
+    ]
+    assert QUOTE not in str(figures) and "Zeb" not in str(body["reviews"])
     assert body["state"] == {
         "first_opened_at": None,
         "last_scene_key": None,
@@ -359,7 +401,8 @@ async def test_current_lists_the_live_edition_with_the_caller_s_letter(
     )
     assert edition["banner"] == {
         "first_name": "Goodness",
-        "archetype_icon": "anchor",
+        # One session with no topic: a light year with no archetype to show.
+        "archetype_icon": None,
         "body": "EduFurther wrote you a letter.",
     }
 
@@ -464,8 +507,8 @@ async def test_quiz_answers_are_kept_for_metrics(
     [
         {},
         {"last_scene_key": "nowhere"},
-        # One active month: the letter plays momentum, not consistency.
-        {"last_scene_key": "consistency"},
+        # A retired scene is never one a letter plays now.
+        {"last_scene_key": "momentum"},
         {"banner_dismissed": False},
         {"quiz_answer": {"scene_key": "reach", "answer": 3}},
         {"quiz_answer": {"scene_key": "rhythm", "answer": 8}},

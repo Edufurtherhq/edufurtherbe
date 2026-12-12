@@ -4,8 +4,9 @@
 **The backend decides; the frontend renders the list and nothing else.** A
 scene shows when its show rule holds, its edition switch
 (``scenes.{key}.enabled``) is not off and the mentor's override does not hide
-it: any "off" wins. The order is the design's (LetterV2's ``SEQ``); a scene
-that does not show leaves no gap.
+it: any "off" wins. The order is the frontend's (contract v2, 12 Dec); a
+scene that does not show leaves no gap. The rules are the designer's handoff
+(`wrap_badges`).
 
 The carousel is the same story in nine pages at most, picked by the same
 rules: a page whose scene does not show is left out.
@@ -16,36 +17,49 @@ from __future__ import annotations
 from collections.abc import Collection, Mapping
 from typing import Any
 
+from app.domain.wrap_badges import WrapDoc
 from app.domain.wrap_figures import LetterFigures
 from app.domain.wraps import SCENES
 
-__all__ = ["CAROUSEL_PAGES", "LETTER_SCENES", "MOMENTUM_BELOW", "carousel_pages", "scenes"]
+__all__ = [
+    "CAROUSEL_PAGES",
+    "LETTER_SCENES",
+    "RETIRED_SCENES",
+    "RETURNING_FROM",
+    "carousel_pages",
+    "scenes",
+]
 
-#: Every scene, in play order (the frontend's ``WRAP_SCENE_KEYS``).
+#: Every scene, in play order (the frontend's ``WRAP_SCENE_KEYS``, contract v2
+#: of 12 Dec).
 LETTER_SCENES = (
     "envelope",
     "member_since",
     "contents",
     "minutes",
     "reach",
+    "returning",
     "consistency",
-    "momentum",
     "rhythm",
     "share",
     "topics",
-    "rating",
+    "reviews",
+    "stamps",
     "archetype",
     "recap",
     "goals",
     "letter",
 )
+#: Keys a letter no longer plays but an older state or switch may still name:
+#: ``consistency`` tells every month story now, and ``reviews`` replaced
+#: ``rating``.
+RETIRED_SCENES = ("momentum", "rating")
 #: Every carousel page, in order (the frontend's ``WRAP_CAROUSEL_PAGES``).
 CAROUSEL_PAGES = (
     "letter",
     "minutes",
     "reach",
     "consistency",
-    "momentum",
     "rhythm",
     "share",
     "topics",
@@ -53,24 +67,22 @@ CAROUSEL_PAGES = (
     "archetype",
     "ps",
 )
-#: Fewer active months than this tells the momentum story instead of the
-#: consistency one; exactly one of the two shows.
-MOMENTUM_BELOW = 6
+#: The returning scene shows at this many repeat mentees or more.
+RETURNING_FROM = 3
 
 
-def _shows(scene: str, figures: LetterFigures, flags: Mapping[str, Any]) -> bool:
+def _shows(scene: str, figures: LetterFigures, doc: WrapDoc, flags: Mapping[str, Any]) -> bool:
     """The scene's own show rule, before any switch or override."""
-    if scene == "consistency":
-        return figures.active_months >= MOMENTUM_BELOW
-    if scene == "momentum":
-        return figures.active_months < MOMENTUM_BELOW
+    if scene == "returning":
+        return figures.returning >= RETURNING_FROM
     if scene == "share":
-        return figures.share_pct is not None
+        return figures.share_pct is not None and doc.tier == "active"
     if scene == "topics":
-        # Two or more topics make the quiz; one shows its bar alone.
-        return bool(figures.topics)
-    if scene == "rating":
-        return figures.rating is not None
+        return figures.top_topic is not None
+    if scene == "reviews":
+        return bool(figures.reviews)
+    if scene == "archetype":
+        return doc.archetype is not None
     if scene == "goals":
         return bool(flags.get("goals"))
     return True
@@ -82,7 +94,10 @@ def _switched_on(scene: str, flags: Mapping[str, Any]) -> bool:
 
 
 def scenes(
-    figures: LetterFigures, flags: Mapping[str, Any], hidden: Collection[str] = ()
+    figures: LetterFigures,
+    doc: WrapDoc,
+    flags: Mapping[str, Any],
+    hidden: Collection[str] = (),
 ) -> list[str]:
     """The mentor's scenes, in play order. ``flags`` are the edition's
     effective switches (`domain.wraps.effective_flags`); ``hidden`` the
@@ -90,15 +105,20 @@ def scenes(
     return [
         scene
         for scene in LETTER_SCENES
-        if _shows(scene, figures, flags) and _switched_on(scene, flags) and scene not in hidden
+        if _shows(scene, figures, doc, flags) and _switched_on(scene, flags) and scene not in hidden
     ]
 
 
 def carousel_pages(shown: Collection[str]) -> list[str]:
     """The carousel's pages for a letter showing ``shown``: the letter page
-    and the P.S. always, every other page only with its scene, and page six
-    is the share, else the topics, never both."""
-    pages = [page for page in CAROUSEL_PAGES if page in ("letter", "ps") or page in shown]
+    and the P.S. always, the rating page with the reviews scene, every other
+    page only with its scene, and page six is the share, else the topics,
+    never both."""
+    pages = [
+        page
+        for page in CAROUSEL_PAGES
+        if page in ("letter", "ps") or page in shown or (page == "rating" and "reviews" in shown)
+    ]
     if "share" in pages and "topics" in pages:
         pages.remove("topics")
     return pages

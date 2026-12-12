@@ -1,11 +1,22 @@
-"""Which scenes and carousel pages a mentor's letter has (decision 379)."""
+"""Which scenes and carousel pages a mentor's letter has (decision 379,
+contract v2 of 12 Dec)."""
 
+import datetime as dt
 from dataclasses import replace
 
-from app.domain.wrap_figures import AllTime, LetterFigures, Rating, TopicShare
+from app.domain.wrap_badges import ANCHOR, Rules, WrapDoc
+from app.domain.wrap_figures import (
+    AllTime,
+    LetterFigures,
+    Rating,
+    TopicShare,
+    TopTopic,
+    WrittenReview,
+)
 from app.domain.wrap_scenes import carousel_pages, scenes
 from app.domain.wraps import effective_flags
 
+REVIEW = WrittenReview(text="Thank you.", stars=5.0, written_on=dt.date(2026, 3, 2))
 GOODNESS = LetterFigures(
     sessions=36,
     minutes=2160,
@@ -19,61 +30,95 @@ GOODNESS = LetterFigures(
     favourite_day_pct=33,
     weekdays=[6, 5, 12, 5, 4, 2, 2],
     share_pct=33.6,
-    top_pct=6,
     topics=[TopicShare("document-preparation", "Document preparation", 42)],
     rating=Rating(value=5.0, count=4),
+    top_topic=TopTopic("document-preparation", "Document preparation", 15),
+    reviews=[REVIEW],
 )
-#: A light year: four active months, under the share floor, no review.
+#: A light year: four sessions, two mentees, no review, under the share floor.
 MUHAMMAD = replace(
     GOODNESS,
-    months=[0, 0, 0, 0, 1, 0, 0, 0, 2, 1, 1, 0],
-    active_months=4,
+    sessions=4,
+    mentees=2,
+    returning=1,
+    months=[0, 0, 0, 0, 1, 0, 0, 0, 2, 1, 0, 0],
+    active_months=3,
     share_pct=None,
-    top_pct=None,
     rating=None,
+    reviews=[],
 )
+RULES = Rules(
+    minutes_guess=True,
+    day_guess=True,
+    month_view="bars",
+    mentees_view="icons",
+    show_all_time_mentees=True,
+    show_all_time_sessions=True,
+    travel=None,
+)
+ACTIVE = WrapDoc(tier="active", archetype=ANCHOR, stamps=[], rules=RULES)
+LIGHT = replace(ACTIVE, tier="light")
 FLAGS = effective_flags({})
 
 
-def test_a_full_year_plays_every_scene_but_momentum() -> None:
-    assert scenes(GOODNESS, FLAGS) == [
-        "envelope", "member_since", "contents", "minutes", "reach", "consistency",
-        "rhythm", "share", "topics", "rating", "archetype", "recap", "goals", "letter",
+def test_an_active_year_plays_every_scene_in_the_frontend_s_order() -> None:
+    assert scenes(GOODNESS, ACTIVE, FLAGS) == [
+        "envelope", "member_since", "contents", "minutes", "reach", "returning",
+        "consistency", "rhythm", "share", "topics", "reviews", "stamps", "archetype",
+        "recap", "goals", "letter",
     ]  # fmt: skip
 
 
-def test_a_light_year_swaps_in_momentum_and_drops_share_and_rating() -> None:
-    shown = scenes(MUHAMMAD, FLAGS)
-
-    assert "momentum" in shown and "consistency" not in shown
-    assert "share" not in shown and "rating" not in shown
-
-
-def test_six_active_months_is_consistency_five_is_momentum() -> None:
-    assert "consistency" in scenes(replace(GOODNESS, active_months=6), FLAGS)
-    assert "momentum" in scenes(replace(GOODNESS, active_months=5), FLAGS)
+def test_momentum_and_rating_are_never_played_again() -> None:
+    for figures in (GOODNESS, MUHAMMAD):
+        shown = scenes(figures, LIGHT, FLAGS)
+        assert "momentum" not in shown and "rating" not in shown
+        assert "consistency" in shown and "stamps" in shown
 
 
-def test_no_topic_drops_the_topics_scene() -> None:
-    assert "topics" not in scenes(replace(GOODNESS, topics=[]), FLAGS)
+def test_returning_shows_from_three_repeat_mentees() -> None:
+    assert "returning" in scenes(replace(GOODNESS, returning=3), ACTIVE, FLAGS)
+    assert "returning" not in scenes(replace(GOODNESS, returning=2), ACTIVE, FLAGS)
+
+
+def test_a_light_mentor_never_sees_the_share() -> None:
+    assert "share" in scenes(GOODNESS, ACTIVE, FLAGS)
+    assert "share" not in scenes(GOODNESS, LIGHT, FLAGS)
+    assert "share" not in scenes(replace(GOODNESS, share_pct=None), ACTIVE, FLAGS)
+
+
+def test_reviews_show_with_one_written_review() -> None:
+    assert "reviews" in scenes(GOODNESS, ACTIVE, FLAGS)
+    assert "reviews" not in scenes(MUHAMMAD, ACTIVE, FLAGS)
+
+
+def test_topics_need_a_mapped_topic() -> None:
+    assert "topics" in scenes(GOODNESS, ACTIVE, FLAGS)
+    assert "topics" not in scenes(replace(GOODNESS, top_topic=None), ACTIVE, FLAGS)
+
+
+def test_no_archetype_skips_the_reveal() -> None:
+    assert "archetype" in scenes(GOODNESS, LIGHT, FLAGS)
+    assert "archetype" not in scenes(GOODNESS, replace(LIGHT, archetype=None), FLAGS)
 
 
 def test_goals_off_drops_the_goals_scene() -> None:
-    assert "goals" not in scenes(GOODNESS, effective_flags({"goals": False}))
+    assert "goals" not in scenes(GOODNESS, ACTIVE, effective_flags({"goals": False}))
 
 
 def test_a_scene_switch_and_a_mentor_override_each_drop_a_scene() -> None:
-    switched = effective_flags({"scenes": {"rating": {"enabled": False}}})
+    switched = effective_flags({"scenes": {"reviews": {"enabled": False}}})
 
-    assert "rating" not in scenes(GOODNESS, switched)
-    assert "reach" not in scenes(GOODNESS, FLAGS, hidden=["reach"])
-    assert "rating" in scenes(GOODNESS, effective_flags({"scenes": {"rating": {"enabled": True}}}))
+    assert "reviews" not in scenes(GOODNESS, ACTIVE, switched)
+    assert "reach" not in scenes(GOODNESS, ACTIVE, FLAGS, hidden=["reach"])
+    on = effective_flags({"scenes": {"reviews": {"enabled": True}}})
+    assert "reviews" in scenes(GOODNESS, ACTIVE, on)
 
 
 def test_the_carousel_follows_the_letter_with_share_before_topics() -> None:
-    assert carousel_pages(scenes(GOODNESS, FLAGS)) == [
+    assert carousel_pages(scenes(GOODNESS, ACTIVE, FLAGS)) == [
         "letter", "minutes", "reach", "consistency", "rhythm", "share", "rating", "archetype", "ps",
     ]  # fmt: skip
-    assert carousel_pages(scenes(MUHAMMAD, FLAGS)) == [
-        "letter", "minutes", "reach", "momentum", "rhythm", "topics", "archetype", "ps",
+    assert carousel_pages(scenes(MUHAMMAD, LIGHT, FLAGS)) == [
+        "letter", "minutes", "reach", "consistency", "rhythm", "topics", "archetype", "ps",
     ]  # fmt: skip
