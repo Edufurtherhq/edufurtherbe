@@ -20,7 +20,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from app.domain.enums import WrapStatus
+from app.domain.enums import WrapKind, WrapStatus
 
 
 class WrapRuleError(ValueError):
@@ -197,3 +197,47 @@ def check_move(current: WrapStatus, target: WrapStatus) -> None:
     if target not in STATUS_MOVES[current]:
         allowed = ", ".join(sorted(STATUS_MOVES[current])) or "nothing"
         raise WrapRuleError(f"{current} can move to {allowed}, not {target}")
+
+
+#: The one path shape a wrap invitation may link to: the app's own, never
+#: another origin (``//host``) or a scheme.
+_INVITE_PATH = re.compile(r"^/(?!/)[A-Za-z0-9_\-./?=&%]*$")
+
+
+def invite_path(value: str) -> str:
+    """``value`` as the invitation's link into the app; refused unless it is a
+    path on the app's own origin."""
+    if not _INVITE_PATH.fullmatch(value):
+        raise WrapRuleError(f"{value!r} is not a path in the app, such as /wraps/platform_2026")
+    return value
+
+
+def check_invite(
+    kind: WrapKind,
+    status: WrapStatus,
+    flags: Mapping[str, Any],
+    *,
+    switched_on: bool,
+    allow_preview: bool,
+    production: bool,
+) -> None:
+    """Refuse a Platform wrap invitation the rules do not allow, now or when a
+    queued one is sent. Only a platform edition, switched on with its
+    ``platform_wrap`` and ``entry_email`` on, while ``PLATFORM_WRAP_ENABLED``
+    (``switched_on``) is set; and live, or in preview with ``allow_preview``
+    outside production, where only the team's test inboxes receive it."""
+    if kind is not WrapKind.PLATFORM:
+        raise WrapRuleError("only a platform edition sends an invitation")
+    if not switched_on:
+        raise WrapRuleError("PLATFORM_WRAP_ENABLED is off")
+    off = [name for name in ("enabled", "platform_wrap", "entry_email") if not flags[name]]
+    if off:
+        raise WrapRuleError(f"the edition's {', '.join(off)} is off")
+    if status is WrapStatus.LIVE:
+        return
+    if status is WrapStatus.PREVIEW and allow_preview and not production:
+        return
+    raise WrapRuleError(
+        f"the edition is {status}: an invitation needs it live"
+        + ("" if production else ", or in preview with --allow-preview")
+    )

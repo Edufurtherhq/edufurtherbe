@@ -57,6 +57,7 @@ from app.domain.enums import EmailLine, SessionReasonCode
 from app.domain.message_emails import FEW_MAX, SENDER_ROWS
 from app.domain.notifications import TEAM_NOTE, Notification
 from app.domain.sessions import request_deadline
+from app.domain.wraps import WrapRuleError, invite_path
 
 __all__ = [
     "ALIASES",
@@ -241,6 +242,20 @@ def _app_link(context: MessageContext, path: str, name: str) -> str:
     link would go out as a bare path that no mail client can open.
     """
     return _email_link(context, app_url(_needs(context.app_base_url, name), path))
+
+
+def _wrap_url(context: MessageContext) -> str:
+    """The invitation's link: its queued path, checked again as it is sent."""
+    try:
+        path = invite_path(_needs(context.extras.get("wrap_path"), "wrapUrl"))
+    except WrapRuleError as exc:
+        raise UnresolvedVariableError(f"wrapUrl: {exc}") from exc
+    return _app_link(context, path, "wrapUrl")
+
+
+def _wrap_count(context: MessageContext, key: str, name: str) -> str:
+    """One of the invitation's platform figures, as ``1,240``."""
+    return f"{int(_needs(context.extras.get(key), name)):,}"
 
 
 def clip_length(seconds: int) -> str:
@@ -467,6 +482,11 @@ RESOLVERS: dict[str, Callable[[MessageContext], str]] = {
     "sessionName": lambda c: c.session_type_name or SESSION_TOPIC_FALLBACK,
     "chatUrl": lambda c: _button_url(c, "chatUrl"),
     "sessionDuration": lambda c: f"{_needs(c.duration_minutes, 'sessionDuration')} min",
+    # The Platform wrap invitation (decision 379): the queued path and figures.
+    "wrapUrl": _wrap_url,
+    "wrapSessions": lambda c: _wrap_count(c, "wrap_sessions", "wrapSessions"),
+    "wrapMentees": lambda c: _wrap_count(c, "wrap_mentees", "wrapMentees"),
+    "wrapMentors": lambda c: _wrap_count(c, "wrap_mentors", "wrapMentors"),
 }
 
 

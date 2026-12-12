@@ -38,6 +38,22 @@ reviews the PM may quote instead. A mentee is never named in either, and
 no cell can run as a formula when opened in a spreadsheet. For a platform
 edition it prints the headline figures instead: held, booked (every request)
 and, for reference, the requests that went ahead or still may.
+
+    railway run uv run python scripts/wrap_edition.py invite --edition platform_2026 \\
+        --path /wraps/platform_2026
+    railway run uv run python scripts/wrap_edition.py invite --edition platform_2026 \\
+        --path /wraps/platform_2026 --apply
+
+``invite`` emails the Platform wrap to every approved mentor with no letter
+this year (``wrap_platform_invite``). A dry run unless ``--apply``: it prints
+counts only, never a name or an address. It is refused unless the edition is
+live, switched on with ``platform_wrap`` and ``entry_email`` on, and
+``PLATFORM_WRAP_ENABLED`` is set; ``--allow-preview`` accepts a preview edition
+outside production, where only the allowed test inboxes receive anything.
+``--apply`` also needs ``EMAIL_TEMPLATES`` to map ``wrap_platform_invite``;
+it queues one email per mentor and edition, so running it again queues only
+who is new, and the hourly settle run sends them. ``set-flag entry_email=off``
+cancels what is still queued: those mentors are not queued again.
 """
 
 from __future__ import annotations
@@ -55,7 +71,7 @@ from typing import Any
 import yaml
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
-from app.core.config import get_settings
+from app.core.config import Settings, get_settings
 from app.domain.enums import WrapAudience, WrapKind, WrapStatus
 from app.domain.mentor_stats import Window
 from app.domain.spreadsheets import safe_cell
@@ -67,6 +83,7 @@ from app.domain.wraps import (
     edition_key,
     edition_year,
     effective_flags,
+    invite_path,
     parse_flag,
     scene_key,
 )
@@ -83,6 +100,8 @@ from app.infra.db.wrap_editions import (
     set_override,
 )
 from app.infra.db.wrap_figures import MentorWrap, audience_figures, quote_candidates
+from app.infra.db.wrap_invite_state import check_invite_edition, check_template
+from app.infra.db.wrap_invites import invitations, queue_invites
 from app.infra.db.wrap_platform import booked_went_ahead, platform_year
 from app.infra.etl.cli import EXIT_OK, EXIT_REFUSED, configure_streams
 
@@ -316,13 +335,56 @@ async def load(
     return EXIT_OK
 
 
+async def invite(
+    engine: AsyncEngine,
+    key: str,
+    path: str,
+    settings: Settings,
+    *,
+    apply: bool,
+    allow_preview: bool,
+) -> int:
+    """Count, or with ``apply`` queue, the Platform wrap invitations."""
+    factory = create_session_factory(engine)
+    async with factory() as session:
+        edition = await edition_by_key(session, key)
+        try:
+            if edition is None:
+                raise WrapRuleError(f"no edition {key!r}")
+            check_invite_edition(edition, settings, allow_preview=allow_preview)
+            if apply:
+                check_template(settings)
+        except WrapRuleError as refused:
+            print(f"refused: {refused}")
+            return EXIT_REFUSED
+        found = await invitations(session, edition, path)
+        print(f"letter_mentors {found.letter_mentors}")
+        print(f"invitees       {len(found.invitees)}")
+        print(f"already_queued {len(found.invitees) - len(found.new)}")
+        print(f"{'queued' if apply else 'would_queue'}    {len(found.new)}")
+        if apply:
+            await queue_invites(session, edition, found, allow_preview=allow_preview)
+            await session.commit()
+    return EXIT_OK
+
+
 async def run(
     engine: AsyncEngine,
     args: argparse.Namespace,
     *,
     now: dt.datetime,
     app_base_url: str | None = None,
+    settings: Settings | None = None,
 ) -> int:
+    if args.command == "invite":
+        return await invite(
+            engine,
+            args.edition,
+            args.path,
+            settings or get_settings(),
+            apply=args.apply,
+            allow_preview=args.allow_preview,
+        )
     if args.command == "report":
         return await report(
             engine, args.edition, quotes=args.quotes, now=now, app_base_url=app_base_url
@@ -432,6 +494,18 @@ def parser() -> argparse.ArgumentParser:
     )
     listing.add_argument("--edition", type=_argument(edition_key), required=True)
     listing.add_argument("--quotes", action="store_true", help="Print quote candidates instead.")
+
+    invitation = commands.add_parser(
+        "invite", help="Email the Platform wrap to approved mentors with no letter."
+    )
+    invitation.add_argument("--edition", type=_argument(edition_key), required=True)
+    invitation.add_argument(
+        "--path", type=_argument(invite_path), required=True, help="The wrap's page in the app."
+    )
+    invitation.add_argument("--apply", action="store_true", help="Queue them; else a dry run.")
+    invitation.add_argument(
+        "--allow-preview", action="store_true", help="Accept a preview edition outside production."
+    )
     return parser
 
 

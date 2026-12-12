@@ -159,6 +159,8 @@ def test_every_session_message_has_an_audience() -> None:
             Notification.MESSAGE_IN_SESSION_WINDOW,
             # About a thank-you invite, to the admins the setting names.
             Notification.THANK_YOU_VIDEO_RECEIVED,
+            # About a wrap edition, to each mentor the invite command names.
+            Notification.WRAP_PLATFORM_INVITE,
         }
     }
 

@@ -90,6 +90,7 @@ from app.infra.db.predicates import LIVE, erased
 from app.infra.db.push_store import forget_gone, subscriptions_for
 from app.infra.db.session_answer_rows import answer_previews
 from app.infra.db.session_store import is_a_party
+from app.infra.db.wrap_invite_state import invite_state
 
 __all__ = [
     "MAX_ATTEMPTS",
@@ -917,6 +918,8 @@ STILL_DUE = {
     Notification.SESSION_SUGGESTION_REMINDER: suggestion_reminder_state,
     # A mentee's nudge (decision 294): not once the mentor has answered.
     Notification.MENTEE_REQUEST_REMINDER: request_reminder_state,
+    # Decision 379: not once the edition stops inviting or the mentor goes.
+    Notification.WRAP_PLATFORM_INVITE: invite_state,
 }
 
 
