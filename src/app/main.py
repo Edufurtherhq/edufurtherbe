@@ -626,7 +626,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.state.platform_wrap_public_budget = SlidingWindow(
         resolved.platform_wrap_public_per_minute, window_seconds=60.0
     )
-    # Its pages, each kept five minutes, so the budget only meters misses.
+    # Ten times that for every read, spent before the database is touched.
+    application.state.platform_wrap_public_lookups = SlidingWindow(
+        10 * resolved.platform_wrap_public_per_minute, window_seconds=60.0
+    )
+    # Its pages, each kept five minutes, so the page budget only meters misses.
     application.state.platform_wrap_public_cache = TabCache()
     # Thank-you video upload URLs, per invite (decision 372).
     application.state.thank_you_upload_windows = KeyedSlidingWindows(

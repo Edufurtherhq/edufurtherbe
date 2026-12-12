@@ -28,6 +28,7 @@ from tests.integration.test_api_preview_swap import previewing
 from tests.integration.test_api_wraps import move, switch
 from tests.integration.test_wrap_edition_script import APP, call
 
+from app.api.deps import wraps as wraps_deps
 from app.core.config import Settings
 from app.domain.analytics import TabCache
 from app.domain.rate_limits import SlidingWindow
@@ -351,7 +352,7 @@ async def test_a_quote_of_a_mentor_no_longer_public_leaves_the_public_page(
     assert [q["review_id"] for q in in_app.json()["content"]["quotes"]] == [day.review]
 
 
-async def test_a_quote_of_a_deleted_mentor_is_dropped_everywhere(
+async def test_a_mentor_whose_profile_is_deleted_is_neither_shown_nor_quoted_anywhere(
     db_engine: AsyncEngine, day: Day
 ) -> None:
     await a_platform(db_engine, day)
@@ -359,14 +360,20 @@ async def test_a_quote_of_a_deleted_mentor_is_dropped_everywhere(
     auth = bearer(await token_for(db_engine, day.paused))
     async with db_engine.begin() as conn:
         await conn.execute(
-            text("UPDATE users SET deleted_at = now() WHERE id = :u"), {"u": day.listed}
+            text("UPDATE mentor_profiles SET deleted_at = now() WHERE user_id = :u"),
+            {"u": day.listed},
         )
 
     async with app_client(db_engine) as client:
         in_app = await client.get(f"{BASE}/{day.key}/platform", headers=auth)
+        public = await client.get(f"{BASE}/public/{day.year}")
 
-    assert in_app.status_code == 200, in_app.text
-    assert in_app.json()["content"]["quotes"] == []
+    assert in_app.status_code == public.status_code == 200, in_app.text
+    for page in (in_app.json(), public.json()):
+        assert page["content"]["quotes"] == []
+        assert "Ada" not in [m["first_name"] for m in page["mentors"]]
+    # Their sessions still happened: the figures keep them.
+    assert in_app.json()["figures"]["sessions"] == 5
 
 
 async def test_a_letter_edition_is_not_a_platform_page(db_engine: AsyncEngine, day: Day) -> None:
@@ -433,7 +440,8 @@ async def test_the_public_page_is_kept_for_five_minutes_and_spends_no_budget_aga
         None,
         Settings(_env_file=None, platform_wrap_enabled=True, app_base_url=APP),
     )
-    app.state.platform_wrap_public_budget = SlidingWindow(1, window_seconds=60.0)
+    # Two pages may be built: the first, and the one after quotes go off.
+    app.state.platform_wrap_public_budget = SlidingWindow(2, window_seconds=60.0)
 
     async with client_for(app) as client:
         first = await client.get(f"{BASE}/public/{day.year}")
@@ -442,13 +450,55 @@ async def test_the_public_page_is_kept_for_five_minutes_and_spends_no_budget_aga
                 text("UPDATE reviews SET deleted_at = now() WHERE id = :r"), {"r": day.review}
             )
         again = await client.get(f"{BASE}/public/{day.year}")
+        await switch(db_engine, day.key, "quotes=off")
+        unquoted = await client.get(f"{BASE}/public/{day.year}")
         await switch(db_engine, day.key, "platform_public_link=off")
         closed = await client.get(f"{BASE}/public/{day.year}")
 
     assert first.status_code == again.status_code == 200, again.text
     assert again.json() == first.json()
+    # A switch is part of what is kept: the next read shows it.
+    assert unquoted.status_code == 200, unquoted.text
+    assert unquoted.json()["content"]["quotes"] == []
     # The switches are read on every request: a closed link closes at once.
     assert_404(closed)
+
+
+async def test_a_kept_page_says_only_the_time_it_has_left(
+    db_engine: AsyncEngine, day: Day, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await a_platform(db_engine, day)
+    start_at = dt.datetime(2030, 1, 1, tzinfo=dt.UTC)
+    clock = [start_at]
+    monkeypatch.setattr(wraps_deps, "_now", lambda: clock[0])
+
+    async with app_client(db_engine) as client:
+        fresh = await client.get(f"{BASE}/public/{day.year}")
+        clock[0] = start_at + dt.timedelta(seconds=100)
+        kept = await client.get(f"{BASE}/public/{day.year}")
+
+    assert fresh.headers["cache-control"] == "public, max-age=300"
+    assert kept.headers["cache-control"] == "public, max-age=200"
+
+
+async def test_past_the_lookup_budget_a_public_read_is_429_before_the_database(
+    db_engine: AsyncEngine, day: Day
+) -> None:
+    await a_platform(db_engine, day)
+    app = build_api_app(
+        db_engine,
+        None,
+        Settings(_env_file=None, platform_wrap_enabled=True, app_base_url=APP),
+    )
+    app.state.platform_wrap_public_lookups = SlidingWindow(1, window_seconds=60.0)
+
+    async with client_for(app) as client:
+        assert (await client.get(f"{BASE}/public/{day.year}")).status_code == 200
+        # A year with no edition would be 404; refused first, it never looks.
+        refused = await client.get(f"{BASE}/public/{day.year + 1}")
+
+    assert refused.status_code == 429, refused.text
+    assert int(refused.headers["retry-after"]) >= 1
 
 
 async def test_the_public_page_s_429_is_documented_with_retry_after(

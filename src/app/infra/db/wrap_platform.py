@@ -176,7 +176,8 @@ async def platform_mentors(session: AsyncSession, mentors: list[UUID]) -> list[P
     """``mentors`` with a first name, those with a photo first, then by first
     name: where each lives now (``current_country_id``) and their photo. A
     blank name or photo (`blank()`) is never sent: no name is no mentor here,
-    no photo is ``None``. ``public`` is `mentor_is_public()`."""
+    no photo is ``None``; nor is a mentor who no longer exists
+    (`mentor_exists`), though their sessions still count. ``public`` is `mentor_is_public()`."""
     if not mentors:
         return []
     no_photo = blank(UserProfile.avatar_url)
@@ -191,7 +192,7 @@ async def platform_mentors(session: AsyncSession, mentors: list[UUID]) -> list[P
         .outerjoin(MentorProfile, MentorProfile.user_id == User.id)
         .outerjoin(UserProfile, UserProfile.user_id == User.id)
         .outerjoin(Country, Country.id == UserProfile.current_country_id)
-        .where(User.id.in_(mentors), not_(blank(User.first_name)))
+        .where(User.id.in_(mentors), *mentor_exists(), not_(blank(User.first_name)))
         .order_by(no_photo, User.first_name, User.id)
     )
     return [

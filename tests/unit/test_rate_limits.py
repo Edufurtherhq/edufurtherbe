@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from app.domain.rate_limits import KeyedSlidingWindows, SlidingWindow
+from app.domain.rate_limits import KeyedSlidingWindows, SlidingWindow, retry_after_seconds
 
 
 def test_the_limit_is_allowed_and_the_next_is_refused() -> None:
@@ -96,3 +96,11 @@ def test_retry_after_is_whole_seconds_rounded_up_and_at_least_one() -> None:
     assert window.retry_after(150.5) == 10
     # Allowed again: still never zero, so a header is always a real wait.
     assert window.retry_after(200.0) == 1
+
+
+def test_retry_after_seconds_rounds_up_and_is_never_below_one() -> None:
+    assert retry_after_seconds(59.01) == 60
+    assert retry_after_seconds(60.0) == 60
+    assert retry_after_seconds(0.2) == 1
+    assert retry_after_seconds(0.0) == 1
+    assert retry_after_seconds(-5.0) == 1

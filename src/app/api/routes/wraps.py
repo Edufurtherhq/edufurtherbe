@@ -10,7 +10,6 @@ from fastapi import APIRouter, Response, status
 
 from app.api.deps.core import PRIVATE_NO_STORE
 from app.api.deps.wraps import (
-    PUBLIC_WRAP_SECONDS,
     CurrentWrapsDep,
     LetterDep,
     PatchedStateDep,
@@ -143,8 +142,6 @@ async def seal_own_wrap_letter(state: SealedStateDep) -> WrapStateRead:
     return state
 
 
-#: The public Platform wrap: shared links, read again and again.
-PUBLIC_WRAP_CACHE = f"public, max-age={PUBLIC_WRAP_SECONDS}"
 NO_PLATFORM: dict[int | str, dict[str, Any]] = {
     status.HTTP_404_NOT_FOUND: {
         "description": (
@@ -185,7 +182,8 @@ async def read_platform_wrap(wrap: PlatformWrapDep, response: Response) -> Platf
         "`/{key}/platform`, with every quote's `first_name` null and only "
         "mentors whose profile is public. `404` unless the edition is live or "
         "archived with both its `platform_wrap` and `platform_public_link` on. "
-        "Writes nothing. `Cache-Control: public, max-age=300`."
+        "Writes nothing. `Cache-Control: public, max-age=` at most 300: a page "
+        "kept here says only the time it has left."
     ),
     responses={
         **NO_PLATFORM,
@@ -198,5 +196,5 @@ async def read_platform_wrap(wrap: PlatformWrapDep, response: Response) -> Platf
 async def read_public_platform_wrap(
     wrap: PublicPlatformWrapDep, response: Response
 ) -> PlatformWrapRead:
-    response.headers["Cache-Control"] = PUBLIC_WRAP_CACHE
-    return wrap
+    response.headers["Cache-Control"] = f"public, max-age={wrap.max_age}"
+    return wrap.page
