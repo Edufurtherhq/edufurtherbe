@@ -7,6 +7,7 @@ will, against a mentor with one session held in the edition's window
 
 from __future__ import annotations
 
+import datetime as dt
 import uuid
 from collections.abc import AsyncIterator
 from typing import Any
@@ -16,7 +17,7 @@ import pytest
 import pytest_asyncio
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
-from tests.integration.factories import token_for
+from tests.integration.factories import add_session, token_for
 from tests.integration.test_api_preview_sessions import an_admin, start
 from tests.integration.test_api_preview_swap import assert_read_only, previewing
 from tests.integration.test_wrap_edition_script import (  # noqa: F401 - letter_fixture is a fixture
@@ -405,8 +406,33 @@ async def test_current_lists_the_live_edition_with_the_caller_s_letter(
         "first_name": "Goodness",
         # One session with no topic: a light year with no archetype to show.
         "archetype_icon": None,
+        "archetype_key": None,
         "body": "EduFurther wrote you a letter.",
     }
+
+
+async def test_the_banner_names_the_letter_s_archetype(
+    db_engine: AsyncEngine, client: httpx.AsyncClient, letter: str, tmp_path: Any
+) -> None:
+    mentor, auth = await a_letter(db_engine, tmp_path, letter)
+    # Ten more sessions make eleven: an active year, which always has an archetype.
+    for day in range(7, 17):
+        await add_session(
+            db_engine, mentor, minutes=60, starts_at=dt.datetime(2019, 3, day, 10, tzinfo=dt.UTC)
+        )
+    await switch(db_engine, letter, "entry_banner=on")
+
+    archetype = (await client.get(f"{BASE}/{letter}/me", headers=auth)).json()["content"][
+        "archetype"
+    ]
+    current = (await client.get(f"{BASE}/current", headers=auth)).json()["editions"]
+
+    [banner] = [e["banner"] for e in current if e["key"] == letter]
+    assert archetype is not None
+    assert (banner["archetype_key"], banner["archetype_icon"]) == (
+        archetype["key"],
+        archetype["icon"],
+    )
 
 
 async def test_with_the_banner_off_current_sends_no_banner(
