@@ -18,9 +18,9 @@ from tests.integration.factories import add_session, applicant, approved
 
 from app.core.config import Settings
 from app.domain.messages import build_variables
-from app.infra.db import wrap_invite_state
+from app.infra.db import wrap_email_state
 from app.infra.db.outbox import drain
-from app.infra.db.wrap_invite_state import INVITE_KIND
+from app.infra.db.wrap_email_state import INVITE_KIND
 from app.infra.etl.cli import EXIT_OK, EXIT_REFUSED
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
@@ -166,7 +166,7 @@ async def test_apply_invites_each_dormant_mentor_once(
     assert found["dormant"] in invited
     assert {found["lettered"], found["applicant"], found["internal"]}.isdisjoint(invited)
     assert recipients(await queued(db_engine, edition.key)) == invited
-    assert "queued    0" in again
+    assert dict(line.split() for line in again.splitlines())["queued"] == "0"
     mine = next(r for r in first if r["payload"]["recipient_id"] == str(found["dormant"]))
     assert mine["payload"]["kind"] == INVITE_KIND
     assert mine["payload"]["wrap_path"] == PATH
@@ -249,7 +249,7 @@ class Capture:
 async def sent(
     engine: AsyncEngine, edition: Edition, config: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> list[tuple[str, Any]]:
-    monkeypatch.setattr(wrap_invite_state, "get_settings", lambda: config)
+    monkeypatch.setattr(wrap_email_state, "get_settings", lambda: config)
     async with engine.connect() as conn:
         edition_id = await conn.scalar(
             text("SELECT id FROM wrap_editions WHERE key = :k"), {"k": edition.key}

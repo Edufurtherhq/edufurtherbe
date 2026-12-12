@@ -35,12 +35,12 @@ from app.domain.wrap_scenes import carousel_pages, scenes
 from app.domain.wraps import effective_flags
 from app.infra.db.models.reviews import Review
 from app.infra.db.models.user import User
-from app.infra.db.models.wraps import MentorWrapOverride, MentorWrapState, WrapEdition
+from app.infra.db.models.wraps import MentorWrapState, WrapEdition
 from app.infra.db.outbox import enqueue_analytics
 from app.infra.db.predicates import LIVE
 from app.infra.db.review_stats import published
 from app.infra.db.wrap_content import letter_values, mentor_content
-from app.infra.db.wrap_editions import edition_by_key
+from app.infra.db.wrap_editions import edition_by_key, override_of
 from app.infra.db.wrap_figures import MentorWrap, mentor_figures
 
 __all__ = [
@@ -86,11 +86,7 @@ async def _letter(
     stored = await mentor_content(session, edition.id, mentor)
     if stored is None:
         return None
-    override = await session.scalar(
-        select(MentorWrapOverride).where(
-            MentorWrapOverride.edition_id == edition.id, MentorWrapOverride.mentor_id == mentor
-        )
-    )
+    override = await override_of(session, edition.id, mentor)
     if override is not None and override.excluded:
         return None
     wrap = await mentor_figures(session, _window(edition), mentor, year=edition.year, now=now)

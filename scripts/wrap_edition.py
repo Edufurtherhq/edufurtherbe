@@ -41,19 +41,26 @@ and, for reference, the requests that went ahead or still may.
 
     railway run uv run python scripts/wrap_edition.py invite --edition platform_2026 \\
         --path /wraps/platform_2026
-    railway run uv run python scripts/wrap_edition.py invite --edition platform_2026 \\
-        --path /wraps/platform_2026 --apply
+    railway run uv run python scripts/wrap_edition.py invite --edition mentor_2026 \\
+        --path "/dashboard?wrap=2026" --apply
 
-``invite`` emails the Platform wrap to every approved mentor with no letter
-this year (``wrap_platform_invite``). A dry run unless ``--apply``: it prints
-counts only, never a name or an address. It is refused unless the edition is
-live, switched on with ``platform_wrap`` and ``entry_email`` on, and
-``PLATFORM_WRAP_ENABLED`` is set; ``--allow-preview`` accepts a preview edition
-outside production, where only the allowed test inboxes receive anything.
-``--apply`` also needs ``EMAIL_TEMPLATES`` to map ``wrap_platform_invite``;
-it queues one email per mentor and edition, so running it again queues only
-who is new, and the hourly settle run sends them. ``set-flag entry_email=off``
-cancels what is still queued: those mentors are not queued again.
+``invite`` sends the edition's one entry email. For a platform edition it
+invites every approved mentor with no letter this year
+(``wrap_platform_invite``); for a letter edition it tells every mentor whose
+letter shows that it is ready (``wrap_letter_ready``), counting apart those
+excluded, with no words, whose words ``cannot_fill`` (as ``report`` names
+them) or who can no longer be emailed. A dry run unless ``--apply``: it
+prints counts only, never a name or an address. It is refused unless the
+edition is live, switched on with ``entry_email`` on (and ``platform_wrap`` for
+a platform edition), and its setting is on: ``PLATFORM_WRAP_ENABLED`` or
+``MENTOR_WRAP_ENABLED``. ``--allow-preview`` accepts a preview edition outside
+production, where only the allowed test inboxes receive anything. ``--apply``
+also needs ``EMAIL_TEMPLATES`` to map the email (for the letter,
+``"wrap_letter_ready":"emailit:tem_4NOLxDfFSAY2qizQo5BOoNEfJqY"``); it queues
+one email per mentor and edition, so running it again queues only who is new,
+and the hourly settle run sends them, checking each again first.
+``set-flag entry_email=off`` cancels what is still queued: those mentors are
+not queued again.
 """
 
 from __future__ import annotations
@@ -66,7 +73,6 @@ import sys
 import uuid
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Any
 
 import yaml
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
@@ -89,19 +95,18 @@ from app.domain.wraps import (
 )
 from app.infra.db.engine import create_database_engine, create_session_factory
 from app.infra.db.models.wraps import WrapEdition
-from app.infra.db.wrap_content import fill_problem, load_content, mentor_content
+from app.infra.db.wrap_content import letter_rows, load_content
 from app.infra.db.wrap_editions import (
     NewEdition,
     create_edition,
     edition_by_key,
     move_status,
-    overrides,
     set_flags,
     set_override,
 )
-from app.infra.db.wrap_figures import MentorWrap, audience_figures, quote_candidates
-from app.infra.db.wrap_invite_state import check_invite_edition, check_template
-from app.infra.db.wrap_invites import invitations, queue_invites
+from app.infra.db.wrap_email_state import check_entry_edition, check_template
+from app.infra.db.wrap_emails import queue_emails, recipients
+from app.infra.db.wrap_figures import audience_figures, quote_candidates
 from app.infra.db.wrap_platform import booked_went_ahead, platform_year
 from app.infra.etl.cli import EXIT_OK, EXIT_REFUSED, configure_streams
 
@@ -207,23 +212,6 @@ async def _platform_report(session: AsyncSession, window: Window) -> None:
         print(f"{name:<24}{value}")
 
 
-def _unfilled(
-    wrap: MentorWrap, entry: dict[str, Any] | None, year: int, app_base_url: str | None
-) -> str:
-    """Why the mentor's stored words no longer fill, blank when they do or
-    there are none: that mentor is shown no letter until the file is fixed
-    and loaded again."""
-    if entry is None:
-        return ""
-    if not app_base_url:
-        return "unchecked: APP_BASE_URL is not set"
-    try:
-        return fill_problem(wrap, entry, year, app_base_url) or ""
-    except (KeyError, TypeError, ValueError) as unreadable:
-        # Words stored under an earlier format: one such row must not stop the CSV.
-        return f"cannot read the stored words: {unreadable}"
-
-
 async def report(
     engine: AsyncEngine, key: str, *, quotes: bool, now: dt.datetime, app_base_url: str | None
 ) -> int:
@@ -243,17 +231,15 @@ async def report(
                 return EXIT_REFUSED
             await _platform_report(session, window)
             return EXIT_OK
-        wraps = await audience_figures(session, window, year=edition.year, now=now)
-        taken = await overrides(session, edition.id)
         flags = effective_flags(edition.flags)
         writer = csv.writer(sys.stdout, lineterminator="\n")
 
         def row(cells: Sequence[object]) -> None:
             writer.writerow([safe_cell(cell) for cell in cells])
 
-        row(QUOTE_COLUMNS if quotes else MENTOR_COLUMNS)
-        for wrap in wraps:
-            if quotes:
+        if quotes:
+            row(QUOTE_COLUMNS)
+            for wrap in await audience_figures(session, window, year=edition.year, now=now):
                 for quote in await quote_candidates(session, wrap.mentor_id, window):
                     row(
                         (
@@ -265,18 +251,20 @@ async def report(
                             quote.text,
                         )
                     )
-                continue
-            f, override = wrap.figures, taken.get(wrap.mentor_id)
-            entry = await mentor_content(session, edition.id, wrap.mentor_id)
+            return EXIT_OK
+        row(MENTOR_COLUMNS)
+        for found in await letter_rows(session, edition, now=now, app_base_url=app_base_url):
+            wrap, override = found.wrap, found.override
+            f, hidden = wrap.figures, override.hide_scenes if override else ()
             row(
                 (
                     wrap.mentor_id,
                     wrap.first_name,
                     wrap.handle,
-                    _shown(bool(override and override.excluded)),
-                    " ".join(override.hide_scenes) if override else "",
-                    " ".join(scenes(f, wrap.doc, flags, override.hide_scenes if override else ())),
-                    _shown(entry is not None),
+                    _shown(found.excluded),
+                    " ".join(hidden),
+                    " ".join(scenes(f, wrap.doc, flags, hidden)),
+                    _shown(found.entry is not None),
                     f"{wrap.zone.key} (fallback)" if wrap.zone_fallback else wrap.zone.key,
                     f.sessions,
                     f.minutes,
@@ -296,7 +284,7 @@ async def report(
                     wrap.doc.tier,
                     "" if wrap.doc.archetype is None else wrap.doc.archetype.key,
                     *(badge.key for badge in wrap.doc.stamps),
-                    _unfilled(wrap, entry, edition.year, app_base_url),
+                    found.unfilled,
                 )
             )
     return EXIT_OK
@@ -343,27 +331,30 @@ async def invite(
     *,
     apply: bool,
     allow_preview: bool,
+    now: dt.datetime,
+    app_base_url: str | None,
 ) -> int:
-    """Count, or with ``apply`` queue, the Platform wrap invitations."""
+    """Count, or with ``apply`` queue, the edition's entry email: the Platform
+    wrap's invitation, or the letter's "your letter is ready"."""
     factory = create_session_factory(engine)
     async with factory() as session:
         edition = await edition_by_key(session, key)
         try:
             if edition is None:
                 raise WrapRuleError(f"no edition {key!r}")
-            check_invite_edition(edition, settings, allow_preview=allow_preview)
+            check_entry_edition(edition, settings, allow_preview=allow_preview)
             if apply:
-                check_template(settings)
+                check_template(settings, edition.kind)
         except WrapRuleError as refused:
             print(f"refused: {refused}")
             return EXIT_REFUSED
-        found = await invitations(session, edition, path)
-        print(f"letter_mentors {found.letter_mentors}")
-        print(f"invitees       {len(found.invitees)}")
-        print(f"already_queued {len(found.invitees) - len(found.new)}")
-        print(f"{'queued' if apply else 'would_queue'}    {len(found.new)}")
+        found = await recipients(session, edition, path, now=now, app_base_url=app_base_url)
+        for name, count in found.counts.items():
+            print(f"{name:<15}{count}")
+        print(f"{'already_queued':<15}{len(found.recipients) - len(found.new)}")
+        print(f"{'queued' if apply else 'would_queue':<15}{len(found.new)}")
         if apply:
-            await queue_invites(session, edition, found, allow_preview=allow_preview)
+            await queue_emails(session, edition, found, allow_preview=allow_preview)
             await session.commit()
     return EXIT_OK
 
@@ -384,6 +375,8 @@ async def run(
             settings or get_settings(),
             apply=args.apply,
             allow_preview=args.allow_preview,
+            now=now,
+            app_base_url=app_base_url,
         )
     if args.command == "report":
         return await report(
@@ -496,11 +489,16 @@ def parser() -> argparse.ArgumentParser:
     listing.add_argument("--quotes", action="store_true", help="Print quote candidates instead.")
 
     invitation = commands.add_parser(
-        "invite", help="Email the Platform wrap to approved mentors with no letter."
+        "invite",
+        help="Email the edition's mentors: the Platform wrap's invitation, or 'your letter "
+        "is ready'.",
     )
     invitation.add_argument("--edition", type=_argument(edition_key), required=True)
     invitation.add_argument(
-        "--path", type=_argument(invite_path), required=True, help="The wrap's page in the app."
+        "--path",
+        type=_argument(invite_path),
+        required=True,
+        help="The email's page in the app: the Platform wrap's, or /dashboard?wrap=2026.",
     )
     invitation.add_argument("--apply", action="store_true", help="Queue them; else a dry run.")
     invitation.add_argument(

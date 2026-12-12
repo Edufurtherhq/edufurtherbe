@@ -240,6 +240,12 @@ EMAILS: tuple[EmailEntry, ...] = (
         "The team invites mentors with no letter this year to the Platform wrap",
         _MENTOR,
     ),
+    _e(
+        N.WRAP_LETTER_READY,
+        "Mentor wrap letter ready",
+        "The team tells each mentor with a letter this year that it is ready",
+        _MENTOR,
+    ),
 )
 
 _BY_KEY = {email.key: email for email in EMAILS}

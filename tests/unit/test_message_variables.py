@@ -660,3 +660,31 @@ def test_an_email_without_the_invitation_s_values_refuses_them(name: str) -> Non
 def test_a_queued_path_off_the_app_is_refused_at_send_time() -> None:
     with pytest.raises(UnresolvedVariableError, match="wrapUrl"):
         build_variables(["wrapUrl"], context(extras={**INVITE, "wrap_path": "//evil.example"}))
+
+
+# --------------------------------------------------------------------------
+# The letter's "your letter is ready" email (decision 379)
+# --------------------------------------------------------------------------
+
+
+def test_the_letter_email_links_to_the_members_only_letter() -> None:
+    built = build_variables(
+        ["letterUrl"],
+        context(
+            extras={"wrap_path": "/dashboard?wrap=2026"},
+            notification=Notification.WRAP_LETTER_READY,
+        ),
+    )
+
+    assert built["letterUrl"].startswith("https://app.edufurther.org/dashboard?wrap=2026&utm_")
+    assert "utm_campaign=wrap_letter_ready" in built["letterUrl"]
+
+
+def test_a_letter_email_without_its_path_refuses_by_its_own_name() -> None:
+    with pytest.raises(UnresolvedVariableError, match="letterUrl"):
+        build_variables(["letterUrl"], context())
+
+
+def test_a_letter_path_off_the_app_is_refused_at_send_time() -> None:
+    with pytest.raises(UnresolvedVariableError, match="letterUrl"):
+        build_variables(["letterUrl"], context(extras={"wrap_path": "https://evil.example"}))

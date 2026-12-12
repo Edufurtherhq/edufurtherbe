@@ -283,8 +283,14 @@ class Notification(StrEnum):
     #: wrap** (decision 379). Queued once per mentor and edition by
     #: `scripts/wrap_edition.py invite`, carrying the link's path and three
     #: platform figures; dropped at send time once the edition stops inviting
-    #: (`domain.wraps.check_invite`) or the mentor is no longer approved.
+    #: (`domain.wraps.check_entry_email`) or the mentor is no longer approved.
     WRAP_PLATFORM_INVITE = "wrap_platform_invite"
+
+    #: **A letter mentor is told their letter is ready** (decision 379). Queued
+    #: once per mentor and edition by the same `invite` command on a letter
+    #: edition, carrying the members-only letter's path; dropped at send time
+    #: once the edition stops sending or the mentor's letter no longer shows.
+    WRAP_LETTER_READY = "wrap_letter_ready"
 
 
 class Audience(StrEnum):
