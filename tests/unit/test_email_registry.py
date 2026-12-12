@@ -342,3 +342,11 @@ def test_the_answered_line_fills_for_every_email_of_its_templates(
     built = build_variables(PUBLISHED_TEMPLATES[group], sample_context(email, variant))
     to_the_mentor = email in {N.SESSION_REQUESTED, N.SESSION_BOOKED} and variant != "mentee"
     assert built["answeredQuestions"] == ("3 questions" if to_the_mentor else "")
+
+
+def test_the_wrap_invitation_is_previewed_as_its_mentor_reads_it() -> None:
+    """Decision 379: a mentor-only email about no session or profile still
+    previews in the mentor's name, not a mentee's."""
+    context = sample_context(N.WRAP_PLATFORM_INVITE, "default")
+    assert context.recipient_name == "Ada Obi"
+    assert build_variables(["recipientFirstName"], context) == {"recipientFirstName": "Ada"}

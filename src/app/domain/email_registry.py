@@ -234,6 +234,12 @@ EMAILS: tuple[EmailEntry, ...] = (
         "A mentor's Google Calendar link stops working",
         _MENTOR,
     ),
+    _e(
+        N.WRAP_PLATFORM_INVITE,
+        "Platform wrap invitation",
+        "The team invites mentors with no letter this year to the Platform wrap",
+        _MENTOR,
+    ),
 )
 
 _BY_KEY = {email.key: email for email in EMAILS}
@@ -375,7 +381,7 @@ def _reader_side(email: Notification, variant: str) -> str:
         return variant
     if email in READ_BY_ADMINS:
         return "admins"
-    if AUDIENCE.get(email) is Audience.MENTOR or email in _ABOUT_A_MENTOR:
+    if _BY_KEY[email].recipients == _MENTOR:
         return "mentor"
     return "mentee"
 
