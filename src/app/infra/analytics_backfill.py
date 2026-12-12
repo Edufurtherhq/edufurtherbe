@@ -53,6 +53,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.core.config import Settings, analytics_gaps, env_key
 from app.domain.analytics_events import (
+    LIVE_ONLY,
     MENTOR_COUNTERPARTS,
     AnalyticsEvent,
     cancelled_properties,
@@ -387,7 +388,9 @@ async def backfill_analytics(
                 position = Position(cursor, kind, last, until, target)
                 await _send(session, sink, pending, report, position)
 
-    report.counts = {event.value: counts[event.value] for event in AnalyticsEvent}
+    report.counts = {
+        event.value: counts[event.value] for event in AnalyticsEvent if event not in LIVE_ONLY
+    }
     return report
 
 

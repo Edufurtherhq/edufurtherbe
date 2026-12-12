@@ -25,6 +25,7 @@ from app.domain.enums import ApprovalStatus, ListingStatus, SessionStatus
 __all__ = [
     "ENTRY_POINT",
     "HISTORY_NAMESPACE",
+    "LIVE_ONLY",
     "MENTOR_COUNTERPARTS",
     "PERSONAL_KEYS",
     "PERSONAL_WORDS",
@@ -67,6 +68,11 @@ class AnalyticsEvent(StrEnum):
     WRAP_GOALS_SET = "wrap_goals_set"
     #: A mentor sealed their wrap letter, once per edition (decision 379).
     WRAP_LETTER_SEALED = "wrap_letter_sealed"
+
+
+#: Events with no history to rebuild: they began after the outbox did, so
+#: only the live writer queues them and the backfill neither builds nor counts them.
+LIVE_ONLY = frozenset({AnalyticsEvent.WRAP_GOALS_SET, AnalyticsEvent.WRAP_LETTER_SEALED})
 
 
 #: The mentor's side of a mentee's event (decision 337): queued with it, about
