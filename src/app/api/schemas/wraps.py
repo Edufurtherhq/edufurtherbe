@@ -40,6 +40,10 @@ class WrapBannerRead(BaseModel):
     archetype_icon: str | None = Field(
         description="A Material Symbols name; null when the letter has no archetype."
     )
+    archetype_key: str | None = Field(
+        description="The letter's archetype key, as `content.archetype.key`; null when the "
+        "letter has no archetype."
+    )
     body: str
 
 
