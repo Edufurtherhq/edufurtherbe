@@ -388,12 +388,52 @@ async def test_report_quotes_lists_reviews_the_pm_may_quote_without_the_reviewer
     assert mentee_name not in out
 
 
-async def test_report_refuses_an_edition_that_is_not_a_mentor_letter(
-    db_engine: AsyncEngine, fresh: Fresh
+async def test_report_quotes_of_a_platform_edition_is_refused(
+    db_engine: AsyncEngine, fresh: Fresh, capsys: pytest.CaptureFixture[str]
 ) -> None:
     await created(db_engine, fresh)
+    capsys.readouterr()
 
-    assert await call(db_engine, "report", "--edition", fresh.key) == EXIT_REFUSED
+    code = await call(db_engine, "report", "--edition", fresh.key, "--quotes")
+
+    assert code == EXIT_REFUSED
+    assert "--quotes" in capsys.readouterr().out
+
+
+async def test_report_of_a_platform_edition_prints_held_beside_both_booked_counts(
+    db_engine: AsyncEngine, fresh: Fresh, capsys: pytest.CaptureFixture[str]
+) -> None:
+    day = dt.datetime(1979, 6, 5, tzinfo=dt.UTC)
+    assert await call(
+        db_engine, *fresh.create("--window-start", "1979-06-05", "--window-end", "1979-06-06")
+    ) == EXIT_OK  # fmt: skip
+    capsys.readouterr()
+    before = await call(db_engine, "report", "--edition", fresh.key)
+    first = dict(line.split(maxsplit=1) for line in capsys.readouterr().out.splitlines())
+    mentor, mentee_name = await held_in_march(db_engine)
+    async with db_engine.begin() as conn:
+        mentee = await conn.scalar(
+            text("SELECT mentee_id FROM sessions WHERE mentor_id = :m"), {"m": mentor}
+        )
+    for status in ("completed", "declined", "pending_mentor_approval"):
+        made = await add_session(
+            db_engine, mentor, mentee=mentee, status=status, participant=status == "completed",
+            starts_at=day + dt.timedelta(hours=9),
+        )  # fmt: skip
+        async with db_engine.begin() as conn:
+            await conn.execute(
+                text("UPDATE sessions SET created_at = :at WHERE id = :s"), {"at": day, "s": made}
+            )
+
+    assert before == EXIT_OK
+    assert await call(db_engine, "report", "--edition", fresh.key) == EXIT_OK
+
+    out = capsys.readouterr().out
+    lines = dict(line.split(maxsplit=1) for line in out.splitlines())
+    assert int(lines["held"]) - int(first["held"]) == 1
+    assert int(lines["booked_every_request"]) - int(first["booked_every_request"]) == 3
+    assert int(lines["booked_went_ahead"]) - int(first["booked_went_ahead"]) == 2
+    assert mentee_name not in out
 
 
 async def test_report_quotes_cannot_run_as_a_spreadsheet_formula(

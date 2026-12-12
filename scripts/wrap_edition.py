@@ -22,7 +22,8 @@ not given is kept.
 
 Every command writes at once; there is no dry run, because each changes one
 row the team names. Exit 1 when a rule refuses it, with nothing written.
-``MENTOR_WRAP_ENABLED`` must also be on for anyone to see an edition.
+``MENTOR_WRAP_ENABLED`` (a letter edition) or ``PLATFORM_WRAP_ENABLED`` (a
+platform edition) must also be on for anyone to see it.
 
     railway run uv run python scripts/wrap_edition.py report --edition mentor_2026 > mentors.csv
     railway run uv run python scripts/wrap_edition.py report --edition mentor_2026 --quotes \\
@@ -32,7 +33,9 @@ row the team names. Exit 1 when a rule refuses it, with nothing written.
 letter audience with their figures, the most minutes first, marked when
 excluded or counted in UTC for want of a time zone; with ``--quotes``, the
 reviews the PM may quote instead. A mentee is never named in either, and
-no cell can run as a formula when opened in a spreadsheet.
+no cell can run as a formula when opened in a spreadsheet. For a platform
+edition it prints the headline figures instead: held, booked (every request)
+and, for reference, the requests that went ahead or still may.
 """
 
 from __future__ import annotations
@@ -47,7 +50,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import yaml
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.core.config import get_settings
 from app.domain.enums import WrapAudience, WrapKind, WrapStatus
@@ -77,6 +80,7 @@ from app.infra.db.wrap_editions import (
     set_override,
 )
 from app.infra.db.wrap_figures import audience_figures, quote_candidates
+from app.infra.db.wrap_platform import booked_went_ahead, platform_year
 from app.infra.etl.cli import EXIT_OK, EXIT_REFUSED, configure_streams
 
 
@@ -156,15 +160,42 @@ MENTOR_COLUMNS = (
 QUOTE_COLUMNS = ("mentor_id", "first_name", "review_id", "recommend_score", "written", "text")
 
 
+async def _platform_report(session: AsyncSession, window: Window) -> None:
+    """The Platform wrap's headline figures, one ``name value`` a line: held
+    beside booked (every request, what the wrap shows) and, for reference
+    only, the requests that went ahead or still may (owner, 11 Dec)."""
+    figures, _ = await platform_year(session, window)
+    lines = {
+        "held": figures.sessions,
+        "booked_every_request": figures.sessions_booked,
+        "booked_went_ahead": await booked_went_ahead(session, window),
+        "share_of_all_time_pct": figures.share_of_all_time_pct,
+        "mentors": figures.mentors,
+        "mentees": figures.mentees,
+        "pairs": figures.pairs,
+        "minutes": figures.minutes,
+    }
+    for name, value in lines.items():
+        print(f"{name:<24}{value}")
+
+
 async def report(engine: AsyncEngine, key: str, *, quotes: bool, now: dt.datetime) -> int:
-    """Print the edition's letter mentors, or their quote candidates, as CSV."""
+    """Print the edition's letter mentors, or their quote candidates, as CSV;
+    for a platform edition, its headline figures."""
     factory = create_session_factory(engine)
     async with factory() as session:
         edition = await edition_by_key(session, key)
-        if edition is None or edition.kind != WrapKind.MENTOR_LETTER:
-            print(f"refused: no mentor letter edition {key!r}")
+        if edition is None:
+            print(f"refused: no edition {key!r}")
             return EXIT_REFUSED
         window = Window(edition.window_start, edition.window_end)
+        if edition.kind == WrapKind.PLATFORM:
+            if quotes:
+                print("refused: --quotes is for a mentor letter edition; platform quotes are")
+                print("         chosen from the letter edition's report --quotes")
+                return EXIT_REFUSED
+            await _platform_report(session, window)
+            return EXIT_OK
         wraps = await audience_figures(session, window, now=now)
         taken = await overrides(session, edition.id)
         flags = effective_flags(edition.flags)
@@ -360,7 +391,10 @@ def parser() -> argparse.ArgumentParser:
     content.add_argument("--edition", type=_argument(edition_key), required=True)
     content.add_argument("--file", type=Path, required=True, help="content/wraps/<key>.yaml")
 
-    listing = commands.add_parser("report", help="Print the letter mentors as CSV; writes nothing.")
+    listing = commands.add_parser(
+        "report",
+        help="Print the letter mentors as CSV, or a platform edition's figures; writes nothing.",
+    )
     listing.add_argument("--edition", type=_argument(edition_key), required=True)
     listing.add_argument("--quotes", action="store_true", help="Print quote candidates instead.")
     return parser

@@ -1033,11 +1033,19 @@ class Settings(BaseSettings):
     thank_you_reveal_enabled: bool = Field(
         default=False, validation_alias=env_key("thank_you_reveal_enabled")
     )
-    #: Year-end wraps (decision 379), every edition at once. **Off by default**,
-    #: and off every `/api/v1/wraps` route answers `404` and `/current` lists
-    #: nothing. Each edition also has its own `enabled` switch.
+    #: Mentors' wrap letters (decision 379), every ``mentor_letter`` edition
+    #: at once. **Off by default**: off, every letter route answers `404` and
+    #: `/current` lists no letter edition. Each edition also has its own
+    #: `enabled` switch. The Platform wrap has its own switch, below.
     mentor_wrap_enabled: bool = Field(
         default=False, validation_alias=env_key("mentor_wrap_enabled")
+    )
+    #: The Platform wrap (decision 379), every ``platform`` edition at once, in
+    #: the app and on its public link. **Off by default**: off, its routes
+    #: answer `404` and `/current` lists no platform edition. Apart from
+    #: `mentor_wrap_enabled` so either wrap can be stopped alone (owner, 11 Dec).
+    platform_wrap_enabled: bool = Field(
+        default=False, validation_alias=env_key("platform_wrap_enabled")
     )
     #: The team's own thank-you video on Mux, a **signed** playback id. Unset,
     #: the reveal is not ready and answers `404`, so no mentor sees half of it.
@@ -1167,6 +1175,18 @@ class Settings(BaseSettings):
     #: dropped and still answered `204`. Per process, like the free/busy budget.
     link_events_per_minute: int = Field(
         default=600, ge=1, le=100_000, validation_alias=env_key("link_events_per_minute")
+    )
+    #: How many public Platform wrap pages (`/api/v1/wraps/public/{year}`) one
+    #: worker process builds in any minute, every caller together (decision
+    #: 379): a page it keeps for five minutes spends none. Every read, kept or
+    #: not, also spends a budget ten times this before it touches the database.
+    #: Past either the read is `429` with `Retry-After`. Per process, like the
+    #: link events budget.
+    platform_wrap_public_per_minute: int = Field(
+        default=120,
+        ge=1,
+        le=100_000,
+        validation_alias=env_key("platform_wrap_public_per_minute"),
     )
 
     @field_validator(

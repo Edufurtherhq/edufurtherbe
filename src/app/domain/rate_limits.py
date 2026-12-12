@@ -7,9 +7,17 @@ worth across a boundary; it holds at most `limit` timestamps.
 
 from __future__ import annotations
 
+import math
 from collections import OrderedDict, deque
 from collections.abc import Hashable
 from dataclasses import dataclass, field
+
+
+def retry_after_seconds(remaining: float) -> int:
+    """``remaining`` seconds as a `Retry-After` value: whole seconds, rounded
+    up, never below one, since "retry in 0 seconds" invites a loop. The one
+    rounding every rate limit's refusal uses."""
+    return max(1, math.ceil(remaining))
 
 
 @dataclass
@@ -42,6 +50,10 @@ class SlidingWindow:
     def _prune(self, now: float) -> None:
         while self._events and self._events[0] <= now - self.window_seconds:
             self._events.popleft()
+
+    def retry_after(self, now: float) -> int:
+        """`wait` as a `Retry-After` value: whole seconds, rounded up, at least 1."""
+        return retry_after_seconds(self.wait(now))
 
     def wait(self, now: float) -> float:
         """Seconds until one more event would be allowed: 0 while one is."""

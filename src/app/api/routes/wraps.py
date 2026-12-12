@@ -1,4 +1,4 @@
-"""A mentor's year-end wrap letter (decision 379, PRD 32).
+"""Year-end wraps: a mentor's letter and the Platform wrap (decision 379, PRD 32).
 
 Transport only: every rule is in `api.deps.wraps`, and every read and write is
 scoped to the caller there.
@@ -13,10 +13,13 @@ from app.api.deps.wraps import (
     CurrentWrapsDep,
     LetterDep,
     PatchedStateDep,
+    PlatformWrapDep,
+    PublicPlatformWrapDep,
     SealedStateDep,
     SetGoalsDep,
 )
-from app.api.errors import UNAUTHORISED
+from app.api.errors import UNAUTHORISED, retry_after_header
+from app.api.schemas.wrap_platform import PlatformWrapRead
 from app.api.schemas.wraps import WrapLetterRead, WrapsCurrentRead, WrapStateRead
 
 router = APIRouter(prefix="/api/v1/wraps", tags=["wraps"])
@@ -52,7 +55,9 @@ SEALED: dict[int | str, dict[str, Any]] = {
         "Every wrap edition the caller sees, the newest first, with what Home "
         "needs: the entry-point switches, and from the caller's own letter "
         "`has_letter`, `sealed`, `banner_dismissed` and the banner's words.\n\n"
-        "`editions` is empty while wraps are switched off. An admin previewing a "
+        "Letter editions are listed only while letters are switched on, and "
+        "platform editions only while the Platform wrap is and to an approved "
+        "mentor; a platform edition has `has_letter` false. An admin previewing a "
         "member also sees an edition still in preview. Writes nothing. "
         "`Cache-Control: private, no-store`."
     ),
@@ -135,3 +140,61 @@ async def put_own_wrap_goals(state: SetGoalsDep) -> WrapStateRead:
 )
 async def seal_own_wrap_letter(state: SealedStateDep) -> WrapStateRead:
     return state
+
+
+NO_PLATFORM: dict[int | str, dict[str, Any]] = {
+    status.HTTP_404_NOT_FOUND: {
+        "description": (
+            "The Platform wrap is switched off, the edition is unknown, not a "
+            "platform edition or not shown, or the caller is not in its audience: "
+            "one answer for each."
+        )
+    }
+}
+
+
+@router.get(
+    "/{key}/platform",
+    response_model=PlatformWrapRead,
+    summary="The platform's year",
+    description=(
+        "The Platform wrap `key`, for an approved mentor: the platform's year in "
+        "figures counted live over the edition's window, the mentors who held "
+        "sessions, and the team's words. `sessions` is held; `sessions_booked` "
+        "every session requested. No mentee is named.\n\n"
+        "`404` while its `platform_wrap` switch is off. An admin's preview also "
+        "reads an edition still in preview. Writes nothing. "
+        "`Cache-Control: private, no-store`."
+    ),
+    responses=UNAUTHORISED | NO_PLATFORM,
+)
+async def read_platform_wrap(wrap: PlatformWrapDep, response: Response) -> PlatformWrapRead:
+    response.headers["Cache-Control"] = PRIVATE_NO_STORE
+    return wrap
+
+
+@router.get(
+    "/public/{year}",
+    response_model=PlatformWrapRead,
+    summary="The platform's year, public",
+    description=(
+        "`year`'s Platform wrap for anyone, signed in or not: the same shape as "
+        "`/{key}/platform`, with every quote's `first_name` null and only "
+        "mentors whose profile is public. `404` unless the edition is live or "
+        "archived with both its `platform_wrap` and `platform_public_link` on. "
+        "Writes nothing. `Cache-Control: public, max-age=` at most 300: a page "
+        "kept here says only the time it has left."
+    ),
+    responses={
+        **NO_PLATFORM,
+        status.HTTP_429_TOO_MANY_REQUESTS: {
+            "description": "Too many public reads this minute; `Retry-After` says when to retry.",
+            "headers": retry_after_header("Seconds until the page may be asked for again."),
+        },
+    },
+)
+async def read_public_platform_wrap(
+    wrap: PublicPlatformWrapDep, response: Response
+) -> PlatformWrapRead:
+    response.headers["Cache-Control"] = f"public, max-age={wrap.max_age}"
+    return wrap.page

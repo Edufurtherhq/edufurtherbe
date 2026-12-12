@@ -56,8 +56,12 @@ __all__ = [
     "MentorWrap",
     "QuoteCandidate",
     "audience_figures",
+    "counted",
+    "held_rows",
     "mentor_figures",
+    "offerings",
     "quote_candidates",
+    "zone_of",
 ]
 
 UTC = ZoneInfo("UTC")
@@ -81,16 +85,16 @@ class MentorWrap:
     figures: LetterFigures
 
 
-def _zone(name: str | None) -> tuple[ZoneInfo, bool]:
+def zone_of(name: str | None) -> tuple[ZoneInfo, bool]:
     try:
         return (ZoneInfo(name), name == "UTC") if name else (UTC, True)
     except ZoneInfoNotFoundError, ValueError:
         return UTC, True
 
 
-def _counted(window: Window) -> tuple[Any, ...]:
-    """The one filter for a letter mentor's sessions: held in the window,
-    between counted people, the mentor not deleted."""
+def counted(window: Window | None) -> tuple[Any, ...]:
+    """The one filter for a letter mentor's sessions: held in the window (all
+    time for ``None``), between counted people, the mentor not deleted."""
     return (held(Session.mentor_id, window), counted_session(), LIVE)
 
 
@@ -100,13 +104,13 @@ async def _minutes(session: AsyncSession, window: Window) -> dict[UUID, int]:
     rows = await session.execute(
         select(Session.mentor_id, func.coalesce(func.sum(counted_minutes()), 0))
         .join(User, User.id == Session.mentor_id)
-        .where(*_counted(window))
+        .where(*counted(window))
         .group_by(Session.mentor_id)
     )
     return {mentor: int(total) for mentor, total in rows.all()}
 
 
-async def _held_rows(
+async def held_rows(
     session: AsyncSession, window: Window, only: UUID | None = None
 ) -> dict[UUID, list[Held]]:
     """Every held session in the window, by mentor, with its topics; with
@@ -123,7 +127,7 @@ async def _held_rows(
                 Session.topic,
             )
             .join(User, User.id == Session.mentor_id)
-            .where(*_counted(window), *mine)
+            .where(*counted(window), *mine)
         )
     ).all()
     types = {row.session_type_id for row in rows if row.session_type_id is not None}
@@ -145,7 +149,7 @@ async def _held_rows(
     return by_mentor
 
 
-async def _offerings(session: AsyncSession) -> tuple[dict[str, str], list[str]]:
+async def offerings(session: AsyncSession) -> tuple[dict[str, str], list[str]]:
     """Every live offering's display name, and the platform's order."""
     rows = (
         await session.execute(
@@ -181,11 +185,11 @@ async def mentor_figures(
 async def _figures(
     session: AsyncSession, window: Window, *, now: dt.datetime, only: UUID | None
 ) -> list[MentorWrap]:
-    by_mentor = await _held_rows(session, window, only)
+    by_mentor = await held_rows(session, window, only)
     chosen = list(by_mentor)
     if not chosen:
         return []
-    names, order = await _offerings(session)
+    names, order = await offerings(session)
     people = {
         row.id: row
         for row in (
@@ -206,7 +210,7 @@ async def _figures(
     for mentor in chosen:
         rows = by_mentor[mentor]
         person = people[mentor]
-        zone, fallback = _zone(person.timezone)
+        zone, fallback = zone_of(person.timezone)
         counts = tally(rows, zone)
         profile = await mentor_stats(session, mentor)
         count, mean = (await session.execute(select(*window_summary(mentor, window)))).one()

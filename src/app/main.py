@@ -75,6 +75,7 @@ from app.core.config import (
     production_gaps,
 )
 from app.core.errors import ConfigurationError
+from app.domain.analytics import TabCache
 from app.domain.rate_limits import KeyedSlidingWindows, SlidingWindow
 from app.domain.thank_you_videos import (
     UPLOAD_WINDOW_KEYS,
@@ -350,9 +351,12 @@ OPENAPI_TAGS: list[dict[str, str]] = [
         "description": (
             "A mentor's year-end wrap letter (decision 379): their year's figures, "
             "counted live, in the team's words, played scene by scene, then kept, "
-            "shared or sealed. Switched off by `MENTOR_WRAP_ENABLED`; every route "
-            "but `/current` is then `404`, and so is a letter the caller does not "
-            "have, whatever the reason."
+            "shared or sealed; and the Platform wrap, the platform's own year, in the "
+            "app and on a public link. Letters are switched off by "
+            "`MENTOR_WRAP_ENABLED` and the Platform wrap by `PLATFORM_WRAP_ENABLED`; "
+            "off, that wrap's routes are `404` and `/current` lists none of its "
+            "editions. A letter or page the caller cannot see is `404` too, "
+            "whatever the reason."
         ),
     },
     {
@@ -618,6 +622,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.state.link_events_budget = SlidingWindow(
         resolved.link_events_per_minute, window_seconds=60.0
     )
+    # The public Platform wrap's budget (decision 379).
+    application.state.platform_wrap_public_budget = SlidingWindow(
+        resolved.platform_wrap_public_per_minute, window_seconds=60.0
+    )
+    # Ten times that for every read, spent before the database is touched.
+    application.state.platform_wrap_public_lookups = SlidingWindow(
+        10 * resolved.platform_wrap_public_per_minute, window_seconds=60.0
+    )
+    # Its pages, each kept five minutes, so the page budget only meters misses.
+    application.state.platform_wrap_public_cache = TabCache()
     # Thank-you video upload URLs, per invite (decision 372).
     application.state.thank_you_upload_windows = KeyedSlidingWindows(
         UPLOADS_PER_INVITE, UPLOAD_WINDOW_SECONDS, max_keys=UPLOAD_WINDOW_KEYS

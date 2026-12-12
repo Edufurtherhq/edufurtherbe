@@ -46,7 +46,9 @@ from app.domain.wrap_figures import (
 )
 
 __all__ = [
+    "MAX_PLATFORM_QUOTES",
     "MAX_QUOTES",
+    "MAX_SHIPPED",
     "PLACEHOLDERS",
     "ContentError",
     "ContentFile",
@@ -97,6 +99,10 @@ _BRACED = re.compile(r"\{([^{}]*)\}")
 _STRAY = re.compile(r"[{}]")
 
 MAX_QUOTES = 4
+#: The Platform wrap's Voices and Shipped scenes hold at most this many
+#: (frontend, 11 Dec); a file naming more is refused, as a letter's is.
+MAX_PLATFORM_QUOTES = 3
+MAX_SHIPPED = 10
 STAMP_SLOTS = (1, 2, 3)
 #: The comparison unit's words when neither the file nor its defaults name
 #: one; the founder's rule picks the unit by minutes.
@@ -117,7 +123,11 @@ ENTRY_KEYS = DEFAULT_KEYS | {
 }
 REQUIRED = ("archetype", "stamps", "letter", "ps", "carousel_post", "banner_body")
 FILE_KEYS = frozenset({"edition", "content_version", "defaults", "mentors", "platform"})
-PLATFORM_KEYS = frozenset({"wins", "wins_line", "shipped", "quote_review_ids"})
+PLATFORM_KEYS = frozenset(
+    {"wins", "wins_line", "shipped", "shipped_period", "journeys_line", "quote_review_ids"}
+)
+#: The Platform wrap's words as shown, never filled: no placeholder.
+PLATFORM_TEXT_KEYS = ("wins_line", "shipped_period", "journeys_line")
 _FIELDS = {
     "archetype": (("name", "line", "icon"), ()),
     "stamp": (("slot", "name", "sub", "caption_1"), ("caption_2", "icon")),
@@ -171,6 +181,14 @@ def _check_text(value: Any, where: str, problems: _Problems, *, goals: bool = Fa
             problems.add(where, f"{{{name}}} is only for ps, once goals are set")
     if _STRAY.search(_BRACED.sub("", value)):
         problems.add(where, "a { or } without its pair")
+
+
+def _check_plain(value: Any, where: str, problems: _Problems) -> None:
+    """Shown as written: non-empty text, and no placeholder, since nothing fills it."""
+    if not isinstance(value, str) or not value.strip():
+        problems.add(where, "must be non-empty text")
+    elif _STRAY.search(value):
+        problems.add(where, "is shown as written, so it takes no { or }")
 
 
 def _check_fields(
@@ -249,13 +267,24 @@ def _check_entry(entry: Mapping[str, Any], where: str, problems: _Problems) -> N
                 if key == "comparison" and value.get("unit_minutes") == 0:
                     problems.add(f"{at}.unit_minutes", "must be more than 0")
         elif key == "quote_review_ids":
-            if not isinstance(value, list):
-                problems.add(at, "must be a list of review ids")
-            else:
-                for review in value:
-                    _check_uuid(review, at, problems)
+            _check_quote_ids(value, MAX_QUOTES, at, problems)
         elif key in ("carousel_quote_review_id", "mentor_id"):
             _check_uuid(value, at, problems)
+
+
+def _check_quote_ids(values: Any, cap: int, where: str, problems: _Problems) -> None:
+    """A list of at most ``cap`` review ids, each well formed and none twice:
+    the one rule for a letter's quotes and the Platform wrap's."""
+    if not isinstance(values, list):
+        problems.add(where, "must be a list of review ids")
+        return
+    for review in values:
+        _check_uuid(review, where, problems)
+    if len(values) > cap:
+        problems.add(where, f"at most {cap} quotes")
+    named = _ids(values)
+    if len(set(named)) != len(named):
+        problems.add(where, "a quote is named twice")
 
 
 def _check_stamps(value: Any, where: str, problems: _Problems) -> None:
@@ -366,10 +395,6 @@ def parse_file(raw: Any, *, edition: str) -> ContentFile:
         if not isinstance(closing, Mapping) or "closing" not in closing:
             problems.add(where, "missing comparison.closing, and defaults do not give it")
         named = _ids(merged.get("quote_review_ids"))
-        if len(named) > MAX_QUOTES:
-            problems.add(where, f"at most {MAX_QUOTES} quotes")
-        if len(set(named)) != len(named):
-            problems.add(where, "a quote is named twice")
         carousel = _ids([merged.get("carousel_quote_review_id")])
         if merged.get("carousel_quote_review_id") is not None and not set(carousel) <= set(named):
             problems.add(where, "carousel_quote_review_id must be one of quote_review_ids")
@@ -383,16 +408,15 @@ def parse_file(raw: Any, *, edition: str) -> ContentFile:
         if key not in PLATFORM_KEYS:
             problems.add("platform", f"unknown key {key!r}")
     platform_quotes = platform.get("quote_review_ids") or []
-    if not isinstance(platform_quotes, list):
-        problems.add("platform.quote_review_ids", "must be a list of review ids")
-        platform_quotes = []
-    for review in platform_quotes:
-        _check_uuid(review, "platform.quote_review_ids", problems)
+    _check_quote_ids(platform_quotes, MAX_PLATFORM_QUOTES, "platform.quote_review_ids", problems)
     if "wins" in platform:
         _check_number(platform["wins"], "platform.wins", problems, nullable=False)
-    if "wins_line" in platform:
-        _check_text(platform["wins_line"], "platform.wins_line", problems)
+    for key in PLATFORM_TEXT_KEYS:
+        if key in platform:
+            _check_plain(platform[key], f"platform.{key}", problems)
     shipped = platform.get("shipped", [])
+    if isinstance(shipped, list) and len(shipped) > MAX_SHIPPED:
+        problems.add("platform.shipped", f"at most {MAX_SHIPPED} items")
     if not isinstance(shipped, list) or not all(
         isinstance(item, Mapping)
         and set(item) == {"icon", "name"}

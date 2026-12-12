@@ -45,10 +45,13 @@ from app.infra.db.wrap_figures import MentorWrap, mentor_figures
 __all__ = [
     "Letter",
     "current_editions",
+    "edition_block",
     "letter_for",
     "letter_payload",
     "patch_state",
+    "quotes",
     "seal_letter",
+    "seen",
     "set_goals",
     "state_payload",
 ]
@@ -101,7 +104,7 @@ async def _letter(
     return Letter(edition, flags, wrap, stored, hidden, state)
 
 
-def _seen(edition: WrapEdition, *, in_preview: bool) -> dict[str, Any] | None:
+def seen(edition: WrapEdition, *, in_preview: bool) -> dict[str, Any] | None:
     """The edition's switches, when the request sees it; else ``None``."""
     flags = effective_flags(edition.flags)
     return flags if visible(edition.status, in_preview=in_preview) and flags["enabled"] else None
@@ -114,21 +117,22 @@ async def letter_for(
     edition = await edition_by_key(session, key)
     if edition is None or edition.kind is not WrapKind.MENTOR_LETTER:
         return None
-    flags = _seen(edition, in_preview=in_preview)
+    flags = seen(edition, in_preview=in_preview)
     return None if flags is None else await _letter(session, edition, flags, mentor, now)
 
 
-async def _quotes(session: AsyncSession, mentor: UUID, ids: list[str]) -> list[dict[str, Any]]:
-    """The PM's picks still `published()` for ``mentor``, in the PM's order,
-    each with its reviewer's first name; a review taken down since, or whose
-    reviewer left, is dropped."""
+async def quotes(session: AsyncSession, ids: list[str], *about: Any) -> list[dict[str, Any]]:
+    """The PM's picks that ``about`` (the review's own rule, such as
+    `published()` for one mentor) still admits, in the PM's order, each with
+    its reviewer's first name; a review taken down since, or whose reviewer
+    left, is dropped."""
     if not ids:
         return []
     rows = await session.execute(
         select(Review.id, Review.public_review, User.first_name, Review.nps_recommend_score)
         .join(User, User.id == Review.reviewed_by)
         .where(
-            published(mentor),
+            *about,
             Review.id.in_([UUID(review) for review in ids]),
             LIVE,
             User.first_name.is_not(None),
@@ -145,6 +149,19 @@ async def _quotes(session: AsyncSession, mentor: UUID, ids: list[str]) -> list[d
         for review in ids
         if review in found
     ]
+
+
+def edition_block(edition: WrapEdition, flags: dict[str, Any]) -> dict[str, Any]:
+    """The edition as a letter or the Platform wrap shows it (``WireWrapEdition``)."""
+    return {
+        "key": edition.key,
+        "year": edition.year,
+        "design_version": edition.design_version,
+        "window_start": edition.window_start,
+        "window_end": edition.window_end,
+        "letter_date": edition.live_at or edition.window_end,
+        "flags": {name: value for name, value in flags.items() if name != "scenes"},
+    }
 
 
 def _values(letter: Letter, app_base_url: str) -> LetterValues:
@@ -182,19 +199,11 @@ async def letter_payload(
     edition, wrap, flags = letter.edition, letter.wrap, letter.flags
     values = _values(letter, app_base_url)
     picked = [str(review) for review in letter.stored.get("quote_review_ids", [])]
-    quotes = await _quotes(session, wrap.mentor_id, picked) if flags["quotes"] else []
+    voices = await quotes(session, picked, published(wrap.mentor_id)) if flags["quotes"] else []
     shown = scenes(wrap.figures, flags, letter.hidden)
     joined = wrap.member_since.astimezone(wrap.zone).date()
     return {
-        "edition": {
-            "key": edition.key,
-            "year": edition.year,
-            "design_version": edition.design_version,
-            "window_start": edition.window_start,
-            "window_end": edition.window_end,
-            "letter_date": edition.live_at or edition.window_end,
-            "flags": {name: value for name, value in flags.items() if name != "scenes"},
-        },
+        "edition": edition_block(edition, flags),
         "mentor": {
             "first_name": values.first_name,
             "handle": wrap.handle,
@@ -204,32 +213,43 @@ async def letter_payload(
         "scenes": shown,
         "carousel_pages": carousel_pages(shown),
         "figures": wrap.figures,
-        "content": letter_content(letter.stored, values, quotes),
+        "content": letter_content(letter.stored, values, voices),
         "state": state_payload(letter, app_base_url),
     }
 
 
 async def current_editions(
-    session: AsyncSession, user: UUID, app_base_url: str, *, in_preview: bool, now: dt.datetime
+    session: AsyncSession,
+    user: UUID,
+    app_base_url: str | None,
+    *,
+    kinds: frozenset[WrapKind],
+    in_preview: bool,
+    now: dt.datetime,
 ) -> list[dict[str, Any]]:
-    """Every edition this request sees, the newest first, with what Home needs
-    from the caller's own letter (contract ``WireWrapEditionSummary``)."""
+    """Every edition of ``kinds`` this request sees, the newest first, with
+    what Home needs from the caller's own letter (contract
+    ``WireWrapEditionSummary``). Each kind has its own switch, so the caller
+    passes the kinds switched on and the caller may see."""
+    if not kinds:
+        return []
     statuses = SHOWN | ({WrapStatus.PREVIEW} if in_preview else set())
     editions = await session.scalars(
         select(WrapEdition)
-        .where(WrapEdition.status.in_(statuses))
+        .where(WrapEdition.status.in_(statuses), WrapEdition.kind.in_(kinds))
         .order_by(WrapEdition.year.desc(), WrapEdition.kind)
     )
     found = []
     for edition in editions.all():
-        flags = _seen(edition, in_preview=in_preview)
-        if flags is None:
+        flags = seen(edition, in_preview=in_preview)
+        if flags is None or (edition.kind is WrapKind.PLATFORM and not flags["platform_wrap"]):
+            # A platform edition switched off in the app is never a link to a 404.
             continue
         letter = None
-        if edition.kind is WrapKind.MENTOR_LETTER:
+        if edition.kind is WrapKind.MENTOR_LETTER and app_base_url is not None:
             letter = await _letter(session, edition, flags, user, now)
         banner = None
-        if letter is not None:
+        if letter is not None and app_base_url is not None:
             try:
                 content = letter_content(letter.stored, _values(letter, app_base_url), [])
             except FillError as exc:

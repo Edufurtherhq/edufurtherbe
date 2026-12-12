@@ -37,7 +37,6 @@ from __future__ import annotations
 
 import datetime as dt
 import io
-import math
 import unicodedata
 import zipfile
 import zlib
@@ -49,6 +48,7 @@ from defusedxml import DefusedXmlException
 from defusedxml.ElementTree import fromstring
 
 from app.domain.enums import IntakeFileType
+from app.domain.rate_limits import retry_after_seconds
 from app.domain.text import visible_only
 
 PDF_MAGIC = b"%PDF-"
@@ -213,4 +213,4 @@ def upload_retry_after(freeing_upload_at: dt.datetime, now: dt.datetime) -> int:
     says. Never below one: "retry in 0 seconds" invites a loop.
     """
     remaining = (freeing_upload_at + UPLOAD_RATE_WINDOW - now).total_seconds()
-    return max(1, math.ceil(remaining))
+    return retry_after_seconds(remaining)
