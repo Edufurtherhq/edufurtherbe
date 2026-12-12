@@ -31,7 +31,9 @@ platform edition) must also be on for anyone to see it.
 
 ``report`` writes nothing. It prints a CSV for the team: every mentor in the
 letter audience with their figures, the most minutes first, marked when
-excluded or counted in UTC for want of a time zone; with ``--quotes``, the
+excluded or counted in UTC for want of a time zone, and with ``cannot_fill``
+naming why stored words no longer fill the live figures (that mentor sees no
+letter until the file is fixed and loaded again); with ``--quotes``, the
 reviews the PM may quote instead. A mentee is never named in either, and
 no cell can run as a formula when opened in a spreadsheet. For a platform
 edition it prints the headline figures instead: held, booked (every request)
@@ -64,6 +66,7 @@ import sys
 import uuid
 from collections.abc import Callable, Sequence
 from pathlib import Path
+from typing import Any
 
 import yaml
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
@@ -86,7 +89,7 @@ from app.domain.wraps import (
 )
 from app.infra.db.engine import create_database_engine, create_session_factory
 from app.infra.db.models.wraps import WrapEdition
-from app.infra.db.wrap_content import load_content, mentor_content
+from app.infra.db.wrap_content import fill_problem, load_content, mentor_content
 from app.infra.db.wrap_editions import (
     NewEdition,
     create_edition,
@@ -96,7 +99,7 @@ from app.infra.db.wrap_editions import (
     set_flags,
     set_override,
 )
-from app.infra.db.wrap_figures import audience_figures, quote_candidates
+from app.infra.db.wrap_figures import MentorWrap, audience_figures, quote_candidates
 from app.infra.db.wrap_invite_state import check_invite_edition, check_template
 from app.infra.db.wrap_invites import invitations, queue_invites
 from app.infra.db.wrap_platform import booked_went_ahead, platform_year
@@ -180,6 +183,7 @@ MENTOR_COLUMNS = (
     "joining_badge",
     "activity_badge",
     "day_badge",
+    "cannot_fill",
 )
 QUOTE_COLUMNS = ("mentor_id", "first_name", "review_id", "recommend_score", "written", "text")
 
@@ -203,7 +207,26 @@ async def _platform_report(session: AsyncSession, window: Window) -> None:
         print(f"{name:<24}{value}")
 
 
-async def report(engine: AsyncEngine, key: str, *, quotes: bool, now: dt.datetime) -> int:
+def _unfilled(
+    wrap: MentorWrap, entry: dict[str, Any] | None, year: int, app_base_url: str | None
+) -> str:
+    """Why the mentor's stored words no longer fill, blank when they do or
+    there are none: that mentor is shown no letter until the file is fixed
+    and loaded again."""
+    if entry is None:
+        return ""
+    if not app_base_url:
+        return "unchecked: APP_BASE_URL is not set"
+    try:
+        return fill_problem(wrap, entry, year, app_base_url) or ""
+    except (KeyError, TypeError, ValueError) as unreadable:
+        # Words stored under an earlier format: one such row must not stop the CSV.
+        return f"cannot read the stored words: {unreadable}"
+
+
+async def report(
+    engine: AsyncEngine, key: str, *, quotes: bool, now: dt.datetime, app_base_url: str | None
+) -> int:
     """Print the edition's letter mentors, or their quote candidates, as CSV;
     for a platform edition, its headline figures."""
     factory = create_session_factory(engine)
@@ -244,6 +267,7 @@ async def report(engine: AsyncEngine, key: str, *, quotes: bool, now: dt.datetim
                     )
                 continue
             f, override = wrap.figures, taken.get(wrap.mentor_id)
+            entry = await mentor_content(session, edition.id, wrap.mentor_id)
             row(
                 (
                     wrap.mentor_id,
@@ -252,7 +276,7 @@ async def report(engine: AsyncEngine, key: str, *, quotes: bool, now: dt.datetim
                     _shown(bool(override and override.excluded)),
                     " ".join(override.hide_scenes) if override else "",
                     " ".join(scenes(f, wrap.doc, flags, override.hide_scenes if override else ())),
-                    _shown(await mentor_content(session, edition.id, wrap.mentor_id) is not None),
+                    _shown(entry is not None),
                     f"{wrap.zone.key} (fallback)" if wrap.zone_fallback else wrap.zone.key,
                     f.sessions,
                     f.minutes,
@@ -272,6 +296,7 @@ async def report(engine: AsyncEngine, key: str, *, quotes: bool, now: dt.datetim
                     wrap.doc.tier,
                     "" if wrap.doc.archetype is None else wrap.doc.archetype.key,
                     *(badge.key for badge in wrap.doc.stamps),
+                    _unfilled(wrap, entry, edition.year, app_base_url),
                 )
             )
     return EXIT_OK
@@ -361,7 +386,9 @@ async def run(
             allow_preview=args.allow_preview,
         )
     if args.command == "report":
-        return await report(engine, args.edition, quotes=args.quotes, now=now)
+        return await report(
+            engine, args.edition, quotes=args.quotes, now=now, app_base_url=app_base_url
+        )
     if args.command == "load-content":
         return await load(engine, args.edition, args.file, app_base_url=app_base_url, now=now)
     factory = create_session_factory(engine)
