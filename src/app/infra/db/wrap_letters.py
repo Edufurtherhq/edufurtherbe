@@ -212,7 +212,7 @@ async def letter_payload(
             "member_since": joined,
         },
         "scenes": shown,
-        "carousel_pages": carousel_pages(shown),
+        "carousel_pages": carousel_pages(shown, wrap.figures),
         "figures": wrap.figures,
         "content": letter_content(letter.stored, values, voices) | doc_content(wrap.doc),
         "tier": wrap.doc.tier,

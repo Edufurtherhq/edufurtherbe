@@ -233,7 +233,7 @@ async def written_reviews(
     ``window``: the text, its `review_value()` and the day it was written.
     Never who wrote it."""
     rows = await session.execute(
-        select(Review.public_review, review_value(), Review.created_at)
+        select(Review.id, Review.public_review, review_value(), Review.created_at)
         .where(
             published(mentor),
             during(Review.created_at, window),
@@ -244,11 +244,12 @@ async def written_reviews(
     )
     return [
         WrittenReview(
+            id=str(review),
             text=text.strip(),
             stars=None if stars is None else float(stars),
             written_on=written.astimezone(zone).date(),
         )
-        for text, stars, written in rows.all()
+        for review, text, stars, written in rows.all()
     ]
 
 

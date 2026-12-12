@@ -182,7 +182,9 @@ async def test_the_letter_is_the_mentor_s_own_year_in_the_team_s_words(
         "show_all_time_sessions": False,
         "travel": None,
     }
-    assert body["reviews"] == [{"text": QUOTE, "stars": 5.0, "written_on": "2019-03-20"}]
+    assert body["reviews"] == [
+        {"id": review, "text": QUOTE, "stars": 5.0, "written_on": "2019-03-20"}
+    ]
     figures = body["figures"]
     assert figures["top_pct"] is None and figures["share_pct"] is None
     assert figures["no_show_sessions"] == 0

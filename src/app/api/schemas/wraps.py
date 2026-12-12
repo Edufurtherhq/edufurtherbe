@@ -237,6 +237,7 @@ class WrapRulesRead(_Attrs):
 class WrapReviewRead(_Attrs):
     """A published review with words; never who wrote it."""
 
+    id: str = Field(description="The review's id, as `content.quotes` name reviews.")
     text: str
     stars: float | None = Field(description="Its rating out of 5.")
     written_on: dt.date

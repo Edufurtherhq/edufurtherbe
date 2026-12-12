@@ -4,6 +4,8 @@ contract v2 of 12 Dec)."""
 import datetime as dt
 from dataclasses import replace
 
+import pytest
+
 from app.domain.wrap_badges import ANCHOR, Rules, WrapDoc
 from app.domain.wrap_figures import (
     AllTime,
@@ -16,7 +18,7 @@ from app.domain.wrap_figures import (
 from app.domain.wrap_scenes import carousel_pages, scenes
 from app.domain.wraps import effective_flags
 
-REVIEW = WrittenReview(text="Thank you.", stars=5.0, written_on=dt.date(2026, 3, 2))
+REVIEW = WrittenReview(id="r1", text="Thank you.", stars=5.0, written_on=dt.date(2026, 3, 2))
 GOODNESS = LetterFigures(
     sessions=36,
     minutes=2160,
@@ -116,9 +118,25 @@ def test_a_scene_switch_and_a_mentor_override_each_drop_a_scene() -> None:
 
 
 def test_the_carousel_follows_the_letter_with_share_before_topics() -> None:
-    assert carousel_pages(scenes(GOODNESS, ACTIVE, FLAGS)) == [
+    assert carousel_pages(scenes(GOODNESS, ACTIVE, FLAGS), GOODNESS) == [
         "letter", "minutes", "reach", "consistency", "rhythm", "share", "rating", "archetype", "ps",
     ]  # fmt: skip
-    assert carousel_pages(scenes(MUHAMMAD, LIGHT, FLAGS)) == [
+    assert carousel_pages(scenes(MUHAMMAD, LIGHT, FLAGS), MUHAMMAD) == [
         "letter", "minutes", "reach", "consistency", "rhythm", "topics", "archetype", "ps",
     ]  # fmt: skip
+
+
+def test_the_rating_page_needs_a_rating_as_well_as_a_written_review() -> None:
+    unrated = replace(GOODNESS, rating=None)
+
+    assert "rating" not in carousel_pages(scenes(unrated, ACTIVE, FLAGS), unrated)
+
+
+@pytest.mark.parametrize(("old", "new"), [("rating", "reviews"), ("momentum", "consistency")])
+def test_a_retired_key_switched_off_or_hidden_still_hides_its_successor(old: str, new: str) -> None:
+    """What the team turned off before the keys changed stays off."""
+    switched = effective_flags({"scenes": {old: {"enabled": False}}})
+
+    assert new not in scenes(GOODNESS, ACTIVE, switched)
+    assert new not in scenes(GOODNESS, ACTIVE, FLAGS, hidden=[old])
+    assert new in scenes(GOODNESS, ACTIVE, FLAGS)

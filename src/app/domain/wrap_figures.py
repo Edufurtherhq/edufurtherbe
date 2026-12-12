@@ -350,6 +350,8 @@ class WrittenReview:
     """A published review with words, as the reviews scene shows it: never
     who wrote it."""
 
+    #: The review's id, as `content.quotes` name reviews.
+    id: str
     text: str
     #: Its session value out of 5 (`review_value()`); ``None`` without one.
     stars: float | None

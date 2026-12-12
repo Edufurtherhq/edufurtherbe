@@ -355,6 +355,8 @@ async def test_the_reviews_are_the_three_newest_with_words_and_no_reviewer(
 
     reviews = (await figures(db_engine))[mentor].figures.reviews
 
+    # Each names its review, as a quote does; the API test matches one to its row.
+    assert len({UUID(r.id) for r in reviews}) == 3
     assert [(r.text, r.stars, r.written_on) for r in reviews] == [
         ("Fourth.", 5.0, dt.date(2022, 6, 1)),
         ("Third.", 5.0, dt.date(2022, 5, 1)),

@@ -50,10 +50,11 @@ LETTER_SCENES = (
     "goals",
     "letter",
 )
-#: Keys a letter no longer plays but an older state or switch may still name:
+#: Keys a letter no longer plays, each to the scene that took its place:
 #: ``consistency`` tells every month story now, and ``reviews`` replaced
-#: ``rating``.
-RETIRED_SCENES = ("momentum", "rating")
+#: ``rating``. A switch or a mentor's override naming the old key still
+#: applies to the new one, so what the team turned off stays off.
+RETIRED_SCENES = {"momentum": "consistency", "rating": "reviews"}
 #: Every carousel page, in order (the frontend's ``WRAP_CAROUSEL_PAGES``).
 CAROUSEL_PAGES = (
     "letter",
@@ -88,9 +89,17 @@ def _shows(scene: str, figures: LetterFigures, doc: WrapDoc, flags: Mapping[str,
     return True
 
 
+def _names(scene: str) -> set[str]:
+    """``scene`` and every retired key that now means it."""
+    return {scene} | {old for old, new in RETIRED_SCENES.items() if new == scene}
+
+
 def _switched_on(scene: str, flags: Mapping[str, Any]) -> bool:
-    entry = flags.get(SCENES, {}).get(scene)
-    return not (isinstance(entry, Mapping) and entry.get("enabled") is False)
+    switches = flags.get(SCENES, {})
+    return not any(
+        isinstance(entry := switches.get(name), Mapping) and entry.get("enabled") is False
+        for name in _names(scene)
+    )
 
 
 def scenes(
@@ -105,19 +114,24 @@ def scenes(
     return [
         scene
         for scene in LETTER_SCENES
-        if _shows(scene, figures, doc, flags) and _switched_on(scene, flags) and scene not in hidden
+        if _shows(scene, figures, doc, flags)
+        and _switched_on(scene, flags)
+        and not _names(scene) & set(hidden)
     ]
 
 
-def carousel_pages(shown: Collection[str]) -> list[str]:
+def carousel_pages(shown: Collection[str], figures: LetterFigures) -> list[str]:
     """The carousel's pages for a letter showing ``shown``: the letter page
-    and the P.S. always, the rating page with the reviews scene, every other
+    and the P.S. always, the rating page with the reviews scene and a rating
+    to show, every other
     page only with its scene, and page six is the share, else the topics,
     never both."""
     pages = [
         page
         for page in CAROUSEL_PAGES
-        if page in ("letter", "ps") or page in shown or (page == "rating" and "reviews" in shown)
+        if page in ("letter", "ps")
+        or page in shown
+        or (page == "rating" and "reviews" in shown and figures.rating is not None)
     ]
     if "share" in pages and "topics" in pages:
         pages.remove("topics")
