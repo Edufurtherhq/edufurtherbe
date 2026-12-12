@@ -244,13 +244,14 @@ def _app_link(context: MessageContext, path: str, name: str) -> str:
     return _email_link(context, app_url(_needs(context.app_base_url, name), path))
 
 
-def _wrap_url(context: MessageContext) -> str:
-    """The invitation's link: its queued path, checked again as it is sent."""
+def _wrap_url(context: MessageContext, name: str) -> str:
+    """A wrap email's link, named ``name`` in its template: its queued path,
+    checked again as it is sent."""
     try:
-        path = invite_path(_needs(context.extras.get("wrap_path"), "wrapUrl"))
+        path = invite_path(_needs(context.extras.get("wrap_path"), name))
     except WrapRuleError as exc:
-        raise UnresolvedVariableError(f"wrapUrl: {exc}") from exc
-    return _app_link(context, path, "wrapUrl")
+        raise UnresolvedVariableError(f"{name}: {exc}") from exc
+    return _app_link(context, path, name)
 
 
 def _wrap_count(context: MessageContext, key: str, name: str) -> str:
@@ -483,7 +484,8 @@ RESOLVERS: dict[str, Callable[[MessageContext], str]] = {
     "chatUrl": lambda c: _button_url(c, "chatUrl"),
     "sessionDuration": lambda c: f"{_needs(c.duration_minutes, 'sessionDuration')} min",
     # The Platform wrap invitation (decision 379): the queued path and figures.
-    "wrapUrl": _wrap_url,
+    "wrapUrl": lambda c: _wrap_url(c, "wrapUrl"),
+    "letterUrl": lambda c: _wrap_url(c, "letterUrl"),
     "wrapSessions": lambda c: _wrap_count(c, "wrap_sessions", "wrapSessions"),
     "wrapMentees": lambda c: _wrap_count(c, "wrap_mentees", "wrapMentees"),
     "wrapMentors": lambda c: _wrap_count(c, "wrap_mentors", "wrapMentors"),

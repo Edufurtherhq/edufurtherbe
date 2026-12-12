@@ -1,0 +1,116 @@
+"""Whether a queued wrap entry email is still owed (decision 379): the Platform
+wrap's invitation, or the letter's "your letter is ready".
+
+Apart from `wrap_emails` because the outbox's send-time check imports it,
+and `wrap_emails` reaches the outbox through `wrap_platform`.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+from dataclasses import dataclass
+from typing import Any, Literal
+from uuid import UUID
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.config import Settings, get_settings
+from app.domain.enums import WrapKind
+from app.domain.notifications import Notification
+from app.domain.wraps import WrapRuleError, check_entry_email, effective_flags
+from app.infra.db.analytics_scope import sendable
+from app.infra.db.models.mentoring import MentorProfile
+from app.infra.db.models.user import User
+from app.infra.db.models.wraps import WrapEdition
+from app.infra.db.predicates import application_approved
+from app.infra.db.wrap_content import letter_row
+
+__all__ = [
+    "ENTRY_EMAILS",
+    "INVITE_KIND",
+    "LETTER_READY_KIND",
+    "EntryEmail",
+    "check_entry_edition",
+    "check_template",
+    "entry_email_state",
+    "invitable_mentor",
+]
+
+#: An email's outbox ``kind``: with the edition and the recipient, what makes
+#: it once per mentor (`uq_outbox_events_reminder`).
+INVITE_KIND = "wrap_invite"
+LETTER_READY_KIND = "wrap_letter_ready"
+
+
+@dataclass(frozen=True, slots=True)
+class EntryEmail:
+    """The email an edition of one kind sends, and its outbox ``kind``."""
+
+    notification: Notification
+    kind: str
+
+
+#: Each kind of edition's one entry email.
+ENTRY_EMAILS: dict[WrapKind, EntryEmail] = {
+    WrapKind.PLATFORM: EntryEmail(Notification.WRAP_PLATFORM_INVITE, INVITE_KIND),
+    WrapKind.MENTOR_LETTER: EntryEmail(Notification.WRAP_LETTER_READY, LETTER_READY_KIND),
+}
+
+
+def invitable_mentor() -> list[Any]:
+    """An approved mentor on a live profile, joined to their `User`, whom an
+    email may be about (`sendable`: not deleted, not internal)."""
+    return [*application_approved(), sendable(User)]
+
+
+def check_entry_edition(edition: WrapEdition, settings: Settings, *, allow_preview: bool) -> None:
+    """`check_entry_email` for ``edition`` as ``settings`` configure it: each
+    kind waits for its own setting."""
+    platform = edition.kind is WrapKind.PLATFORM
+    check_entry_email(
+        edition.kind,
+        edition.status,
+        effective_flags(edition.flags),
+        switched_on=settings.platform_wrap_enabled if platform else settings.mentor_wrap_enabled,
+        allow_preview=allow_preview,
+        production=settings.environment == "production",
+    )
+
+
+def check_template(settings: Settings, kind: WrapKind) -> None:
+    """Refuse to queue ``kind``'s email before ``EMAIL_TEMPLATES`` maps its
+    template: a row re-checked at send time waits uncounted for one, and a
+    batch of them would fill every hourly sweep's batch meanwhile."""
+    email = ENTRY_EMAILS[kind].notification
+    if not settings.email_templates.get(email):
+        raise WrapRuleError(f"EMAIL_TEMPLATES does not map {email} yet")
+
+
+async def entry_email_state(
+    session: AsyncSession, edition_id: UUID, payload: dict[str, Any], now: dt.datetime
+) -> Literal["due", "stale"]:
+    """`due` while the edition still sends and the mentor is still owed it:
+    for an invitation, still approved and reachable; for a letter, still a
+    letter mentor (live, not internal) whose letter shows. Else `stale`,
+    skipped for good."""
+    edition = await session.get(WrapEdition, edition_id)
+    if edition is None:
+        return "stale"
+    settings = get_settings()
+    try:
+        check_entry_edition(edition, settings, allow_preview=payload.get("allow_preview") is True)
+    except WrapRuleError:
+        return "stale"
+    mentor = UUID(str(payload["recipient_id"]))
+    if edition.kind is WrapKind.MENTOR_LETTER:
+        row = await letter_row(
+            session, edition, mentor, now=now, app_base_url=settings.app_base_url
+        )
+        return "due" if row is not None and row.shows else "stale"
+    approved = await session.scalar(
+        select(MentorProfile.user_id)
+        .join(User, User.id == MentorProfile.user_id)
+        .where(MentorProfile.user_id == mentor, *invitable_mentor())
+    )
+    return "due" if approved is not None else "stale"

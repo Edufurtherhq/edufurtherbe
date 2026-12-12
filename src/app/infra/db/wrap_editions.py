@@ -29,6 +29,7 @@ __all__ = [
     "create_edition",
     "edition_by_key",
     "move_status",
+    "override_of",
     "overrides",
     "set_flags",
     "set_override",
@@ -63,6 +64,18 @@ async def overrides(session: AsyncSession, edition: UUID) -> dict[UUID, MentorWr
         select(MentorWrapOverride).where(MentorWrapOverride.edition_id == edition)
     )
     return {row.mentor_id: row for row in rows}
+
+
+async def override_of(
+    session: AsyncSession, edition: UUID, mentor: UUID
+) -> MentorWrapOverride | None:
+    """One mentor's override of one edition, or ``None``."""
+    override: MentorWrapOverride | None = await session.scalar(
+        select(MentorWrapOverride).where(
+            MentorWrapOverride.edition_id == edition, MentorWrapOverride.mentor_id == mentor
+        )
+    )
+    return override
 
 
 async def _locked(session: AsyncSession, key: str) -> WrapEdition:

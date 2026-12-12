@@ -1,4 +1,5 @@
-"""The Platform wrap invitation's rules (decision 379)."""
+"""When a wrap edition may send its entry email: the Platform wrap's invitation
+or the letter's "your letter is ready" (decision 379)."""
 
 from __future__ import annotations
 
@@ -7,7 +8,7 @@ from typing import Any
 import pytest
 
 from app.domain.enums import WrapKind, WrapStatus
-from app.domain.wraps import WrapRuleError, check_invite, effective_flags, invite_path
+from app.domain.wraps import WrapRuleError, check_entry_email, effective_flags, invite_path
 
 ON = effective_flags({"entry_email": True})
 
@@ -22,7 +23,7 @@ def allowed(
     production: bool = True,
 ) -> bool:
     try:
-        check_invite(
+        check_entry_email(
             kind,
             status,
             flags,
@@ -52,13 +53,34 @@ def test_the_setting_off_refuses() -> None:
     assert not allowed(switched_on=False)
 
 
-def test_a_letter_edition_never_invites() -> None:
-    assert not allowed(kind=WrapKind.MENTOR_LETTER)
+def test_a_live_letter_edition_with_its_email_on_may_send() -> None:
+    assert allowed(kind=WrapKind.MENTOR_LETTER)
 
 
+def test_a_letter_edition_does_not_need_the_platform_switch() -> None:
+    assert allowed(kind=WrapKind.MENTOR_LETTER, flags={**ON, "platform_wrap": False})
+
+
+@pytest.mark.parametrize("name", ["enabled", "entry_email"])
+def test_a_letter_edition_s_switch_off_refuses(name: str) -> None:
+    assert not allowed(kind=WrapKind.MENTOR_LETTER, flags={**ON, name: False})
+
+
+def test_a_letter_edition_waits_for_its_own_setting() -> None:
+    assert not allowed(kind=WrapKind.MENTOR_LETTER, switched_on=False)
+
+
+def test_a_letter_edition_in_preview_sends_only_as_a_platform_one_does() -> None:
+    letter = WrapKind.MENTOR_LETTER
+    assert not allowed(kind=letter, status=WrapStatus.PREVIEW, production=False)
+    assert not allowed(kind=letter, status=WrapStatus.PREVIEW, allow_preview=True)
+    assert allowed(kind=letter, status=WrapStatus.PREVIEW, allow_preview=True, production=False)
+
+
+@pytest.mark.parametrize("kind", list(WrapKind))
 @pytest.mark.parametrize("status", [WrapStatus.DRAFT, WrapStatus.ARCHIVED])
-def test_only_live_or_preview_invites(status: WrapStatus) -> None:
-    assert not allowed(status=status, allow_preview=True, production=False)
+def test_only_live_or_preview_sends(kind: WrapKind, status: WrapStatus) -> None:
+    assert not allowed(kind=kind, status=status, allow_preview=True, production=False)
 
 
 def test_a_preview_invites_only_when_asked_and_never_in_production() -> None:
