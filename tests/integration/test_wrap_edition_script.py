@@ -282,8 +282,8 @@ async def test_override_refuses_an_unknown_mentor(db_engine: AsyncEngine, fresh:
 # --------------------------------------------------------------------------
 
 
-@pytest_asyncio.fixture
-async def letter(db_engine: AsyncEngine) -> AsyncIterator[str]:
+@pytest_asyncio.fixture(name="letter")
+async def letter_fixture(db_engine: AsyncEngine) -> AsyncIterator[str]:
     """A mentor letter edition over March 2019, which no other fixture writes
     sessions into; deleted after."""
     async with db_engine.connect() as conn:

@@ -64,6 +64,7 @@ from app.api.routes import (
     thank_you_videos,
     user_attributes,
     users,
+    wraps,
 )
 from app.api.routes.sessions import REPLAYED_HEADER
 from app.core.config import (
@@ -342,6 +343,16 @@ OPENAPI_TAGS: list[dict[str, str]] = [
             "with one body. The clip goes straight from the browser to the video "
             "host; the host's webhook (`/callbacks/mux`) says when it is in. "
             "A mentor watches theirs, signed in, at `/me/thank-you` (decision 373)."
+        ),
+    },
+    {
+        "name": "wraps",
+        "description": (
+            "A mentor's year-end wrap letter (decision 379): their year's figures, "
+            "counted live, in the team's words, played scene by scene, then kept, "
+            "shared or sealed. Switched off by `MENTOR_WRAP_ENABLED`; every route "
+            "but `/current` is then `404`, and so is a letter the caller does not "
+            "have, whatever the reason."
         ),
     },
     {
@@ -672,6 +683,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(me_attribution.router)
     application.include_router(me_notices.router)
     application.include_router(me_thank_you.router)
+    application.include_router(wraps.router)
     application.include_router(invites.router)
     application.include_router(me_reviews.router)
     application.include_router(me_writing_assist.router)

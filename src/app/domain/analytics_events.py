@@ -63,6 +63,10 @@ class AnalyticsEvent(StrEnum):
     REFERRAL_UNLOCKED = "referral_unlocked"
     BOOKING_RECEIVED = "booking_received"
     SESSION_DELIVERED = "session_delivered"
+    #: A mentor set next year's goals in their wrap letter (decision 379).
+    WRAP_GOALS_SET = "wrap_goals_set"
+    #: A mentor sealed their wrap letter, once per edition (decision 379).
+    WRAP_LETTER_SEALED = "wrap_letter_sealed"
 
 
 #: The mentor's side of a mentee's event (decision 337): queued with it, about

@@ -549,7 +549,7 @@ def letter_content(
         "carousel_post": fill(stored["carousel_post"], values),
         "banner_body": fill(stored["banner_body"], values),
         "quotes": list(quotes),
-        "carousel_quote_review_id": stored.get("carousel_quote_review_id"),
+        "carousel_quote_review_id": _served(stored.get("carousel_quote_review_id"), quotes),
     }
 
 
@@ -562,6 +562,12 @@ def _quiz_defaults(minutes: int) -> dict[str, int]:
         "start": quiz.start,
         "tolerance": quiz.tolerance,
     }
+
+
+def _served(review: str | None, quotes: Sequence[Mapping[str, Any]]) -> str | None:
+    """The carousel's quote, while it is among the quotes served: one taken
+    down since, or every quote switched off, leaves the page without one."""
+    return review if any(quote["review_id"] == review for quote in quotes) else None
 
 
 def ps_line(stored: Mapping[str, Any], letter: LetterValues, goals: GoalValues) -> str:

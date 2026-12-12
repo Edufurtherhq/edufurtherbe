@@ -294,8 +294,16 @@ def test_four_quotes_is_the_limit_and_the_carousel_s_is_one_of_them() -> None:
     parsed = parse_file(raw, edition="mentor_2026")
 
     assert len(parsed.review_ids(MENTOR)) == 4
-    filled = letter_content(parsed.mentors[MENTOR], LETTER, [])
+    served = [
+        {"review_id": q, "text": "t", "first_name": "A", "recommend_score": 9} for q in QUOTES
+    ]
+    filled = letter_content(parsed.mentors[MENTOR], LETTER, served)
     assert filled["carousel_quote_review_id"] == QUOTES[2]
+    # Taken down since, or every quote switched off: the page has none.
+    assert (
+        letter_content(parsed.mentors[MENTOR], LETTER, served[:2])["carousel_quote_review_id"]
+        is None
+    )
 
 
 def test_no_carousel_quote_is_null() -> None:
