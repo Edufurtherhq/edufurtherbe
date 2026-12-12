@@ -89,11 +89,14 @@ def check_template(settings: Settings, kind: WrapKind) -> None:
 
 async def entry_email_state(
     session: AsyncSession, edition_id: UUID, payload: dict[str, Any], now: dt.datetime
-) -> Literal["due", "stale"]:
+) -> Literal["due", "wait", "stale"]:
     """`due` while the edition still sends and the mentor is still owed it:
     for an invitation, still approved and reachable; for a letter, still a
-    letter mentor (live, not internal) whose letter shows. Else `stale`,
-    skipped for good."""
+    letter mentor (live, not internal), not excluded, whose letter shows.
+    `wait` while a letter's words are missing or no longer fill (or there is
+    no ``APP_BASE_URL`` to check them by): the team fixes the file, and the
+    row goes once it shows, where `stale` would block it for good. Else
+    `stale`, skipped for good."""
     edition = await session.get(WrapEdition, edition_id)
     if edition is None:
         return "stale"
@@ -107,7 +110,9 @@ async def entry_email_state(
         row = await letter_row(
             session, edition, mentor, now=now, app_base_url=settings.app_base_url
         )
-        return "due" if row is not None and row.shows else "stale"
+        if row is None or row.excluded:
+            return "stale"
+        return "due" if row.shows else "wait"
     approved = await session.scalar(
         select(MentorProfile.user_id)
         .join(User, User.id == MentorProfile.user_id)

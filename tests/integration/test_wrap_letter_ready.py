@@ -129,7 +129,7 @@ async def queued(engine: AsyncEngine, key: str) -> list[dict[str, Any]]:
     async with engine.connect() as conn:
         rows = await conn.execute(
             text(
-                "SELECT o.payload, o.status FROM outbox_events o "
+                "SELECT o.payload, o.status, o.attempts FROM outbox_events o "
                 "JOIN wrap_editions e ON e.id = o.entity_id "
                 "WHERE e.key = :k AND o.event_type = 'wrap_letter_ready'"
             ),
@@ -344,18 +344,32 @@ async def test_a_reader_excluded_after_queueing_is_skipped(
     await skipped_after(db_engine, config, edition, tmp_path, monkeypatch, change)
 
 
-async def test_words_that_stop_filling_after_queueing_are_skipped(
+async def test_words_that_stop_filling_wait_until_the_file_is_fixed(
     db_engine: AsyncEngine,
     migrated_database: str,
     edition: str,
     tmp_path: Any,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    async def change(mentor: uuid.UUID) -> None:
-        await break_words(db_engine, mentor)
-
+    """Skipped for good, the row would block that mentor's email even after
+    the team reloads words that fill; so it waits, uncounted, and goes then."""
     config = settings(migrated_database)
-    await skipped_after(db_engine, config, edition, tmp_path, monkeypatch, change)
+    found = await people(db_engine, config, edition, tmp_path)
+    assert await call(db_engine, config, *send(edition, "--apply")) == EXIT_OK
+    await break_words(db_engine, found["reader"])
+
+    assert await sent(db_engine, edition, config, monkeypatch) == []
+    rows = await queued(db_engine, edition)
+    assert [(row["status"], row["attempts"]) for row in rows] == [("pending", 0)]
+
+    raw = content_file(edition, found["reader"])
+    raw["mentors"] = [{"mentor_id": str(found[name])} for name in ("reader", "out", "broken")]
+    assert await load(db_engine, tmp_path, edition, raw) == EXIT_OK
+
+    assert [name for name, _ in await sent(db_engine, edition, config, monkeypatch)] == [
+        "wrap_letter_ready"
+    ]
+    assert [row["status"] for row in await queued(db_engine, edition)] == ["sent"]
 
 
 async def test_switching_the_email_off_skips_what_is_still_queued(

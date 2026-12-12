@@ -17,7 +17,9 @@ whichever sender ``EMAIL_TEMPLATES`` maps the email to.
 **Checked again when sent** (`wrap_email_state.entry_email_state`): a row
 whose edition stopped sending (`domain.wraps.check_entry_email`), or whose
 mentor is no longer owed it, is skipped for good, so ``entry_email=off``
-cancels the rest rather than pausing them. Nothing is queued before
+cancels the rest rather than pausing them; a letter whose words stopped
+filling waits instead, and goes once the team reloads words that fill.
+Nothing is queued before
 ``EMAIL_TEMPLATES`` maps the template (`check_template`).
 """
 
