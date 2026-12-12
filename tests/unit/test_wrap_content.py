@@ -163,6 +163,12 @@ def test_an_entry_overrides_a_number_object_field_by_field() -> None:
         (lambda f: f["platform"].update(quote_review_ids=5), "must be a list"),
         (lambda f: f["platform"].update(wins="eight"), "whole number"),
         (lambda f: f["platform"].update(shipped=[{"icon": "x"}]), "{icon, name}"),
+        (lambda f: f["platform"].update(shipped=[{"icon": "x", "name": "y"}] * 11), "at most 10"),
+        (lambda f: f["platform"].update(quote_review_ids=QUOTES[:4]), "at most 3 quotes"),
+        (lambda f: f["platform"].update(quote_review_ids=[QUOTES[0]] * 2), "named twice"),
+        (lambda f: f["platform"].update(shipped_period=""), "platform.shipped_period"),
+        (lambda f: f["platform"].update(journeys_line=7), "platform.journeys_line"),
+        (lambda f: f["platform"].update(wins_line="Hi {first_name}"), "takes no { or }"),
         (lambda f: f["defaults"].update(goals_step={"hours": 0}), "must be 1 to"),
         (lambda f: f["defaults"].update(goals_start={"mentees": 500}), "must be 1 to 200"),
         (
@@ -321,6 +327,23 @@ def test_the_example_file_for_the_pm_parses() -> None:
     entry = parsed.mentors[UUID(int=0)]
     letter = letter_content(entry, LETTER, [])
     assert letter["letter"][2].startswith("Your notes on statements of purpose")
+
+
+def test_the_platform_words_keep_the_period_and_journeys_line() -> None:
+    raw = a_file()
+    raw["platform"].update(
+        shipped_period="Aug - Nov 2026",
+        journeys_line="From Lagos to Leeds.",
+        shipped=[{"icon": "x", "name": "y"}] * 10,
+        quote_review_ids=QUOTES[:3],
+    )
+
+    words = parse_file(raw, edition="mentor_2026").edition["platform"]
+
+    assert words["shipped_period"] == "Aug - Nov 2026"
+    assert words["journeys_line"] == "From Lagos to Leeds."
+    assert len(words["shipped"]) == 10
+    assert words["quote_review_ids"] == QUOTES[:3]
 
 
 def test_an_empty_platform_quote_list_loads() -> None:

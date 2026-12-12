@@ -49,7 +49,11 @@ mentors:
     # carousel_quote_review_id:   # carousel page 7: one of quote_review_ids
     personal_line: Your notes on statements of purpose became the draft three mentees took to their deadlines.
 
-# platform:                       # the Platform wrap's words (Dec 28)
+# platform:                       # the Platform wrap's words (Dec 28), shown as written
 #   wins: 8
 #   wins_line: Eight futures, officially unlocked.
-#   quote_review_ids: []
+#   journeys_line: From Lagos to Leeds, and everywhere between.   # optional
+#   shipped_period: Aug - Nov 2026                                 # optional, Shipped kicker
+#   shipped:                       # up to 10
+#     - {icon: calendar_month, name: Google Calendar sync}
+#   quote_review_ids: []           # up to 3 published review ids

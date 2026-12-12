@@ -42,6 +42,7 @@ __all__ = [
     "letter_figures",
     "minutes_quiz",
     "months_between",
+    "pct",
     "rating",
     "share_pct",
     "tally",
@@ -57,7 +58,8 @@ TOP_CEILING_PCT = 10
 TOPICS_SHOWN = 5
 
 
-def _pct(part: int, total: int) -> int:
+def pct(part: int, total: int) -> int:
+    """``part`` as a whole percent of ``total``, rounded half up; 0 of none."""
     return whole(Decimal(part) * 100 / total) if total else 0
 
 
@@ -104,7 +106,7 @@ class Tally:
 
     @property
     def favourite_day_pct(self) -> int:
-        return _pct(max(self.weekdays), self.sessions)
+        return pct(max(self.weekdays), self.sessions)
 
 
 def tally(rows: Iterable[Held], zone: ZoneInfo) -> Tally:
@@ -141,10 +143,16 @@ class TopicShare:
     pct: int
 
 
-def topic_shares(counts: Tally, names: Mapping[str, str], order: Sequence[str]) -> list[TopicShare]:
-    """The top topics by share of the sessions that have one; a tie follows
-    the platform's order of offerings. A session whose type covers two
-    offerings counts towards both, as the admin analytics' topics do, so the
+def topic_shares(
+    counts: Tally,
+    names: Mapping[str, str],
+    order: Sequence[str],
+    *,
+    limit: int = TOPICS_SHOWN,
+) -> list[TopicShare]:
+    """The top ``limit`` topics by share of the sessions that have one; a
+    tie follows the platform's order of offerings. A session whose type
+    covers two offerings counts towards both, as the admin analytics' topics do, so the
     shares can add up to more than 100."""
     rank = {slug: i for i, slug in enumerate(order)}
     ranked = sorted(
@@ -152,8 +160,8 @@ def topic_shares(counts: Tally, names: Mapping[str, str], order: Sequence[str]) 
         key=lambda slug: (-counts.topic_counts[slug], rank.get(slug, len(rank)), slug),
     )
     return [
-        TopicShare(slug, names[slug], _pct(counts.topic_counts[slug], counts.with_topic))
-        for slug in ranked[:TOPICS_SHOWN]
+        TopicShare(slug, names[slug], pct(counts.topic_counts[slug], counts.with_topic))
+        for slug in ranked[:limit]
     ]
 
 
