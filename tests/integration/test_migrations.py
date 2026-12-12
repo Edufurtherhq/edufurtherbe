@@ -233,6 +233,11 @@ EXPECTED_TABLES = [
     "user_dismissed_notices",
     # Mentees' thank-you video invites (decision 372).
     "thank_you_video_invites",
+    # Year-end wraps (decision 379).
+    "wrap_editions",
+    "mentor_wrap_content",
+    "mentor_wrap_state",
+    "mentor_wrap_overrides",
 ]
 
 # **No enum types at head, and that is settled decision #100 completed.**

@@ -661,6 +661,42 @@ async def add_user(
     return uuid.UUID(str(created.scalar_one()))
 
 
+#: The shared test wrap edition's key (decision 379). A year has one edition of
+#: each kind, so suites sharing a database share this one rather than each
+#: making their own. **The 2020 mentor letter is this edition's alone, and no
+#: test may change it**: a test that needs a status or switches makes its own
+#: edition in another year.
+TEST_WRAP_EDITION = "test_wraps"
+
+
+#: One row of each per-mentor wrap table, binding ``:edition`` and ``:mentor``.
+WRAP_ROWS: Final = {
+    "mentor_wrap_content": "INSERT INTO mentor_wrap_content "
+    "(edition_id, mentor_id, content, content_version) VALUES (:edition, :mentor, '{}', 'v1')",
+    "mentor_wrap_state": "INSERT INTO mentor_wrap_state (edition_id, mentor_id) "
+    "VALUES (:edition, :mentor)",
+    "mentor_wrap_overrides": "INSERT INTO mentor_wrap_overrides (edition_id, mentor_id) "
+    "VALUES (:edition, :mentor)",
+}
+
+
+async def add_wrap_edition(conn: AsyncConnection) -> uuid.UUID:
+    """The shared test mentor-letter edition, made once, and its id."""
+    await conn.execute(
+        text(
+            "INSERT INTO wrap_editions (key, kind, year, window_start, window_end, "
+            "audience_rule, design_version) VALUES (:key, 'mentor_letter', 2020, "
+            "'2020-01-01T00:00:00Z', '2021-01-01T00:00:00Z', 'held_session', 'v1') "
+            "ON CONFLICT DO NOTHING"
+        ),
+        {"key": TEST_WRAP_EDITION},
+    )
+    found = await conn.execute(
+        text("SELECT id FROM wrap_editions WHERE key = :key"), {"key": TEST_WRAP_EDITION}
+    )
+    return uuid.UUID(str(found.scalar_one()))
+
+
 # --------------------------------------------------------------------------
 # One canonical Bubble user record, for every suite that needs one
 #

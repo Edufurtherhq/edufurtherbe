@@ -281,6 +281,7 @@ exempt = [
     "api/deps/thank_you_reveal.py",
     "api/deps/thank_you_videos.py",
     "api/deps/writing_assist.py",
+    "api/deps/wraps.py",
 ]
 
 [tool.check-layers.allowed]

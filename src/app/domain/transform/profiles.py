@@ -205,9 +205,21 @@ LISTINGS: dict[str, ListingStatus] = {
 BOOLEANS: dict[str, bool] = {"yes": True, "no": False, "": False}
 
 
+def _legacy_key(raw: Any) -> str:
+    """How a legacy option value is looked up: trimmed and case-folded."""
+    return str(raw or "").strip().casefold()
+
+
+def legacy_offering(raw: Any) -> str | None:
+    """The service offering slug a legacy value names (`SERVICE_OFFERINGS`), or
+    ``None`` for a blank or unmapped one: a legacy session's free-text topic
+    (decision 379) is read, never refused."""
+    return SERVICE_OFFERINGS.get(_legacy_key(raw))
+
+
 def _lookup[T](table: dict[str, T], raw: Any, *, field: str, bubble_id: str) -> T:
     """Map a legacy value, or raise naming both the value and where it came from."""
-    key = str(raw or "").strip().casefold()
+    key = _legacy_key(raw)
     if key not in table:
         raise TransformError(bubble_id, f"{field}: unmapped value {str(raw)!r}")
     return table[key]
@@ -490,7 +502,7 @@ def to_mentee_goal(
     """
     bubble_id = legacy_anchor(record)
     raw_goal = _text(record, GOAL_DEGREE_FIELD)
-    slug = PROGRAM_DEGREE_LEVELS.get((raw_goal or "").strip().casefold())
+    slug = PROGRAM_DEGREE_LEVELS.get(_legacy_key(raw_goal))
 
     return MenteeGoalRow(
         legacy_bubble_id=bubble_id,

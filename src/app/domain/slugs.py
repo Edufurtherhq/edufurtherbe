@@ -19,6 +19,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator
 from itertools import chain, count
+from urllib.parse import quote
 from uuid import UUID
 
 from app.domain.handles import RESERVED_HANDLES, fold_to_handle, random_token, strip_marks
@@ -117,3 +118,9 @@ def is_servable(slug: str) -> bool:
         # a letter or digit first.
         slug[:1].isalnum() and slug not in RESERVED_HANDLES and not looks_like_id(slug)
     )
+
+
+def profile_path(handle: str) -> str:
+    """A mentor's public profile, ``/mentors/{handle}``, the handle encoded as
+    one path segment."""
+    return f"/mentors/{quote(handle, safe='')}"

@@ -40,7 +40,7 @@ from app.infra.etl.reset import (
     run,
 )
 from app.infra.storage.supabase import StorageError
-from conftest import PLATFORM_WINDOW, add_user
+from conftest import PLATFORM_WINDOW, WRAP_ROWS, add_user, add_wrap_edition
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio, pytest.mark.isolated_db]
 
@@ -223,6 +223,10 @@ async def seed_rehearsal(engine: AsyncEngine) -> UUID:
     await make_institution(engine, "Registry University")
     async with engine.begin() as conn:
         await _app_activity(conn, mentor=mentor, mentee=mentee, session=booked)
+        # A mentor's year-end letter, under an edition the reset keeps (decision 379).
+        edition = await add_wrap_edition(conn)
+        for statement in WRAP_ROWS.values():
+            await conn.execute(text(statement), {"edition": edition, "mentor": mentor})
         typist = await add_user(conn, f"typist-{uuid4()}@example.test", auth_id=uuid4())
         await conn.execute(
             text(

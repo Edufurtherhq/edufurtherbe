@@ -164,6 +164,11 @@ EXPECTED_MODELS = {
     "UserDismissedNotice",
     # Mentees' thank-you video invites (decision 372).
     "ThankYouVideoInvite",
+    # Year-end wraps (decision 379).
+    "WrapEdition",
+    "MentorWrapContent",
+    "MentorWrapState",
+    "MentorWrapOverride",
 }
 
 TIMESTAMP_COLUMNS = ("created_at", "updated_at")

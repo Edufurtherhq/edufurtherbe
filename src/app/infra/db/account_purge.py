@@ -95,6 +95,7 @@ from app.infra.db.models.user import (
     UserOnboarding,
     UserProfile,
 )
+from app.infra.db.models.wraps import MentorWrapContent, MentorWrapOverride, MentorWrapState
 from app.infra.db.models.writing_assist import WritingAssistRequest
 from app.infra.db.outbox import forget_unsent_about
 from app.infra.db.predicates import ERASED_DOMAIN, LIVE, purge_passed, restorable
@@ -145,6 +146,10 @@ _OWN_ROWS: tuple[tuple[Any, Any], ...] = (
     # (decision 372); `purge_due_accounts` deleted their clips at the host first.
     (ThankYouVideoInvite, ThankYouVideoInvite.mentee_id),
     (ThankYouVideoInvite, ThankYouVideoInvite.mentor_id),
+    # A purged mentor's year-end letter: its words, state and overrides (decision 379).
+    (MentorWrapContent, MentorWrapContent.mentor_id),
+    (MentorWrapState, MentorWrapState.mentor_id),
+    (MentorWrapOverride, MentorWrapOverride.mentor_id),
 )
 
 

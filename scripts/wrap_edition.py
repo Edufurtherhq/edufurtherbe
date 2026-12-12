@@ -1,0 +1,387 @@
+"""Set up a year-end wrap edition (decision 379, PRD 32).
+
+    railway run uv run python scripts/wrap_edition.py create --key mentor_2026 \\
+        --kind mentor_letter --year 2026 --audience held_session --design v2
+    railway run uv run python scripts/wrap_edition.py status --edition mentor_2026
+    railway run uv run python scripts/wrap_edition.py status --edition mentor_2026 --to preview
+    railway run uv run python scripts/wrap_edition.py set-flag --edition mentor_2026 \\
+        quizzes=off slide_seconds=8 scenes.rating=off
+    railway run uv run python scripts/wrap_edition.py override --edition mentor_2026 \\
+        --mentor <user id> --hide rating --note "asked to hide the rating"
+
+``create`` makes a draft; the window is the calendar year in UTC unless
+``--window-start``/``--window-end`` say otherwise. ``status`` prints the
+edition and its switches, and with ``--to`` moves it: draft → preview → live
+→ archived, or preview back to draft (`domain.wraps.STATUS_MOVES`). A live
+edition is turned off with ``set-flag enabled=off``, never moved back.
+``set-flag`` takes ``name=on|off``, ``slide_seconds=N`` or
+``scenes.<scene_key>=on|off``; every change applies on the next request, with
+no deploy. ``override`` takes one mentor out (``--exclude``, back with
+``--include``) or hides scenes for them alone (``--hide``, ``--show``); what is
+not given is kept.
+
+Every command writes at once; there is no dry run, because each changes one
+row the team names. Exit 1 when a rule refuses it, with nothing written.
+``MENTOR_WRAP_ENABLED`` must also be on for anyone to see an edition.
+
+    railway run uv run python scripts/wrap_edition.py report --edition mentor_2026 > mentors.csv
+    railway run uv run python scripts/wrap_edition.py report --edition mentor_2026 --quotes \\
+        > quotes.csv
+
+``report`` writes nothing. It prints a CSV for the team: every mentor in the
+letter audience with their figures, the most minutes first, marked when
+excluded or counted in UTC for want of a time zone; with ``--quotes``, the
+reviews the PM may quote instead. A mentee is never named in either, and
+no cell can run as a formula when opened in a spreadsheet.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import csv
+import datetime as dt
+import sys
+import uuid
+from collections.abc import Callable, Sequence
+from pathlib import Path
+
+import yaml
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from app.core.config import get_settings
+from app.domain.enums import WrapAudience, WrapKind, WrapStatus
+from app.domain.mentor_stats import Window
+from app.domain.spreadsheets import safe_cell
+from app.domain.wrap_content import ContentError, parse_file
+from app.domain.wrap_scenes import scenes
+from app.domain.wraps import (
+    WrapRuleError,
+    design_version,
+    edition_key,
+    edition_year,
+    effective_flags,
+    parse_flag,
+    scene_key,
+)
+from app.infra.db.engine import create_database_engine, create_session_factory
+from app.infra.db.models.wraps import WrapEdition
+from app.infra.db.wrap_content import load_content, mentor_content
+from app.infra.db.wrap_editions import (
+    NewEdition,
+    create_edition,
+    edition_by_key,
+    move_status,
+    overrides,
+    set_flags,
+    set_override,
+)
+from app.infra.db.wrap_figures import audience_figures, quote_candidates
+from app.infra.etl.cli import EXIT_OK, EXIT_REFUSED, configure_streams
+
+
+def _argument[T](check: Callable[[str], T]) -> Callable[[str], T]:
+    """``check`` as an argparse type that shows the rule's own refusal; a plain
+    ``ValueError`` would be replaced by argparse's generic message."""
+
+    def checked(value: str) -> T:
+        try:
+            return check(value)
+        except WrapRuleError as refused:
+            raise argparse.ArgumentTypeError(str(refused)) from None
+
+    checked.__name__ = check.__name__
+    return checked
+
+
+def _utc_day(value: str) -> dt.datetime:
+    """``YYYY-MM-DD`` as the start of that day in UTC."""
+    return dt.datetime.combine(dt.date.fromisoformat(value), dt.time(), tzinfo=dt.UTC)
+
+
+def describe(edition: WrapEdition) -> list[str]:
+    """The edition as ``status`` prints it: no person is named."""
+    lines = [
+        f"edition        {edition.key} ({edition.kind}, {edition.year})",
+        f"status         {edition.status}",
+        f"window         {edition.window_start:%Y-%m-%d} to {edition.window_end:%Y-%m-%d} (UTC, "
+        "end excluded)",
+        f"audience       {edition.audience_rule}",
+        f"design         {edition.design_version}",
+        f"live since     {f'{edition.live_at:%Y-%m-%d %H:%M} UTC' if edition.live_at else '-'}",
+        f"content        {edition.content_version or 'not loaded'}",
+        "switches",
+    ]
+    flags = effective_flags(edition.flags)
+    scenes = flags.pop("scenes")
+    lines += [f"   {name:<22}{_shown(value)}" for name, value in flags.items()]
+    lines += [
+        f"   scenes.{name:<15}{_shown(bool(value.get('enabled', True)))}"
+        for name, value in sorted(scenes.items())
+    ]
+    return lines
+
+
+def _shown(value: object) -> str:
+    if isinstance(value, bool):
+        return "on" if value else "off"
+    return str(value)
+
+
+MENTOR_COLUMNS = (
+    "mentor_id",
+    "first_name",
+    "handle",
+    "excluded",
+    "hidden_scenes",
+    "scenes",
+    "has_content",
+    "time_zone",
+    "sessions",
+    "minutes",
+    "mentees",
+    "returning",
+    "active_months",
+    "busiest_month",
+    "favourite_day",
+    "share_pct",
+    "top_pct",
+    "topics",
+    "rating",
+    "reviews",
+    "all_time_sessions",
+    "all_time_mentees",
+    "months_on_platform",
+)
+QUOTE_COLUMNS = ("mentor_id", "first_name", "review_id", "recommend_score", "written", "text")
+
+
+async def report(engine: AsyncEngine, key: str, *, quotes: bool, now: dt.datetime) -> int:
+    """Print the edition's letter mentors, or their quote candidates, as CSV."""
+    factory = create_session_factory(engine)
+    async with factory() as session:
+        edition = await edition_by_key(session, key)
+        if edition is None or edition.kind != WrapKind.MENTOR_LETTER:
+            print(f"refused: no mentor letter edition {key!r}")
+            return EXIT_REFUSED
+        window = Window(edition.window_start, edition.window_end)
+        wraps = await audience_figures(session, window, now=now)
+        taken = await overrides(session, edition.id)
+        flags = effective_flags(edition.flags)
+        writer = csv.writer(sys.stdout, lineterminator="\n")
+
+        def row(cells: Sequence[object]) -> None:
+            writer.writerow([safe_cell(cell) for cell in cells])
+
+        row(QUOTE_COLUMNS if quotes else MENTOR_COLUMNS)
+        for wrap in wraps:
+            if quotes:
+                for quote in await quote_candidates(session, wrap.mentor_id, window):
+                    row(
+                        (
+                            wrap.mentor_id,
+                            wrap.first_name,
+                            quote.review_id,
+                            quote.recommend_score,
+                            quote.created_at.date(),
+                            quote.text,
+                        )
+                    )
+                continue
+            f, override = wrap.figures, taken.get(wrap.mentor_id)
+            row(
+                (
+                    wrap.mentor_id,
+                    wrap.first_name,
+                    wrap.handle,
+                    _shown(bool(override and override.excluded)),
+                    " ".join(override.hide_scenes) if override else "",
+                    " ".join(scenes(f, flags, override.hide_scenes if override else ())),
+                    _shown(await mentor_content(session, edition.id, wrap.mentor_id) is not None),
+                    f"{wrap.zone.key} (fallback)" if wrap.zone_fallback else wrap.zone.key,
+                    f.sessions,
+                    f.minutes,
+                    f.mentees,
+                    f.returning,
+                    f.active_months,
+                    f.busiest_month,
+                    f.favourite_day,
+                    "" if f.share_pct is None else f.share_pct,
+                    "" if f.top_pct is None else f.top_pct,
+                    " ".join(f"{t.slug}:{t.pct}" for t in f.topics),
+                    "" if f.rating is None else f.rating.value,
+                    0 if f.rating is None else f.rating.count,
+                    f.all_time.sessions,
+                    f.all_time.mentees,
+                    f.all_time.months,
+                )
+            )
+    return EXIT_OK
+
+
+async def load(
+    engine: AsyncEngine, key: str, path: Path, *, app_base_url: str | None, now: dt.datetime
+) -> int:
+    """Check the content file and load it, or print every reason it is refused."""
+    if not app_base_url:
+        print("refused: APP_BASE_URL is not set, so no profile link can be made")
+        return EXIT_REFUSED
+    factory = create_session_factory(engine)
+    async with factory() as session:
+        try:
+            raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+            parsed = parse_file(raw, edition=key)
+            loaded = await load_content(session, key, parsed, app_base_url=app_base_url, now=now)
+            await session.commit()
+        except (OSError, yaml.YAMLError) as unreadable:
+            print(f"refused: cannot read {path}: {unreadable}")
+            return EXIT_REFUSED
+        except ContentError as refused:
+            await session.rollback()
+            print(f"refused: {len(refused.problems)} problem(s), nothing loaded")
+            for problem in refused.problems:
+                print(f"  - {problem}")
+            return EXIT_REFUSED
+        except WrapRuleError as refused:
+            await session.rollback()
+            print(f"refused: {refused}")
+            return EXIT_REFUSED
+    print(f"loaded         {loaded.mentors} mentor(s), version {parsed.content_version}")
+    for mentor in loaded.without_entry:
+        print(f"no entry       {mentor} is in the audience but not the file: no letter")
+    return EXIT_OK
+
+
+async def run(
+    engine: AsyncEngine,
+    args: argparse.Namespace,
+    *,
+    now: dt.datetime,
+    app_base_url: str | None = None,
+) -> int:
+    if args.command == "report":
+        return await report(engine, args.edition, quotes=args.quotes, now=now)
+    if args.command == "load-content":
+        return await load(engine, args.edition, args.file, app_base_url=app_base_url, now=now)
+    factory = create_session_factory(engine)
+    async with factory() as session:
+        try:
+            if args.command == "create":
+                edition = await create_edition(
+                    session,
+                    NewEdition(
+                        key=args.key,
+                        kind=args.kind,
+                        year=args.year,
+                        window_start=args.window_start or _utc_day(f"{args.year}-01-01"),
+                        window_end=args.window_end or _utc_day(f"{args.year + 1}-01-01"),
+                        audience_rule=args.audience,
+                        design_version=args.design,
+                    ),
+                )
+            elif args.command == "status" and args.to is None:
+                found = await edition_by_key(session, args.edition)
+                if found is None:
+                    raise WrapRuleError(f"no edition {args.edition!r}")
+                edition = found
+            elif args.command == "status":
+                edition = await move_status(session, args.edition, args.to, now=now)
+            elif args.command == "set-flag":
+                edition = await set_flags(session, args.edition, args.switches)
+            else:
+                await set_override(
+                    session,
+                    args.edition,
+                    args.mentor,
+                    excluded=args.excluded,
+                    hide=args.hide,
+                    show=args.show,
+                    note=args.note,
+                )
+                found = await edition_by_key(session, args.edition)
+                assert found is not None  # noqa: S101 - locked and found just above
+                edition = found
+                print(f"override       {args.mentor} set")
+            await session.commit()
+        except WrapRuleError as refused:
+            await session.rollback()
+            print(f"refused: {refused}")
+            return EXIT_REFUSED
+    for line in describe(edition):
+        print(line)
+    return EXIT_OK
+
+
+def parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    create = commands.add_parser("create", help="Make a draft edition.")
+    create.add_argument("--key", type=_argument(edition_key), required=True)
+    create.add_argument("--kind", type=WrapKind, choices=list(WrapKind), required=True)
+    create.add_argument("--year", type=_argument(edition_year), required=True)
+    create.add_argument("--audience", type=WrapAudience, choices=list(WrapAudience), required=True)
+    create.add_argument(
+        "--design",
+        type=_argument(design_version),
+        required=True,
+        help="The design version, e.g. v2.",
+    )
+    create.add_argument("--window-start", type=_utc_day, help="YYYY-MM-DD; default 1 Jan.")
+    create.add_argument(
+        "--window-end", type=_utc_day, help="YYYY-MM-DD, excluded; default 1 Jan next."
+    )
+
+    status = commands.add_parser("status", help="Show the edition, or move it with --to.")
+    status.add_argument("--edition", type=_argument(edition_key), required=True)
+    status.add_argument("--to", type=WrapStatus, choices=list(WrapStatus))
+
+    flag = commands.add_parser("set-flag", help="Set switches: name=on|off, slide_seconds=N.")
+    flag.add_argument("--edition", type=_argument(edition_key), required=True)
+    flag.add_argument("switches", nargs="+", type=_argument(parse_flag), metavar="name=value")
+
+    override = commands.add_parser("override", help="Exclude a mentor or hide scenes for them.")
+    override.add_argument("--edition", type=_argument(edition_key), required=True)
+    override.add_argument("--mentor", type=uuid.UUID, required=True, help="The mentor's user id.")
+    excluded = override.add_mutually_exclusive_group()
+    excluded.add_argument("--exclude", dest="excluded", action="store_const", const=True)
+    excluded.add_argument("--include", dest="excluded", action="store_const", const=False)
+    override.add_argument(
+        "--hide", action="append", default=[], type=_argument(scene_key), metavar="SCENE"
+    )
+    override.add_argument(
+        "--show", action="append", default=[], type=_argument(scene_key), metavar="SCENE"
+    )
+    override.add_argument("--note", help="Why, for the team; never logged.")
+
+    content = commands.add_parser("load-content", help="Check the PM's YAML file and load it.")
+    content.add_argument("--edition", type=_argument(edition_key), required=True)
+    content.add_argument("--file", type=Path, required=True, help="content/wraps/<key>.yaml")
+
+    listing = commands.add_parser("report", help="Print the letter mentors as CSV; writes nothing.")
+    listing.add_argument("--edition", type=_argument(edition_key), required=True)
+    listing.add_argument("--quotes", action="store_true", help="Print quote candidates instead.")
+    return parser
+
+
+async def _main(args: argparse.Namespace) -> int:
+    engine = create_database_engine(get_settings())
+    try:
+        settings = get_settings()
+        return await run(
+            engine, args, now=dt.datetime.now(dt.UTC), app_base_url=settings.app_base_url
+        )
+    finally:
+        await engine.dispose()
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = parser().parse_args(argv)
+    configure_streams()
+    return asyncio.run(_main(args))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
