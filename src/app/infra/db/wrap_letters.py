@@ -121,9 +121,9 @@ async def letter_for(
     return None if flags is None else await _letter(session, edition, flags, mentor, now)
 
 
-async def quotes(session: AsyncSession, mentor: Any, ids: list[str]) -> list[dict[str, Any]]:
-    """The PM's picks still `published()` for ``mentor`` (a mentor's id, or
-    ``Review.reviewed_for`` for any mentor's), in the PM's order, each with
+async def quotes(session: AsyncSession, ids: list[str], *about: Any) -> list[dict[str, Any]]:
+    """The PM's picks that ``about`` (the review's own rule, such as
+    `published()` for one mentor) still admits, in the PM's order, each with
     its reviewer's first name; a review taken down since, or whose reviewer
     left, is dropped."""
     if not ids:
@@ -132,7 +132,7 @@ async def quotes(session: AsyncSession, mentor: Any, ids: list[str]) -> list[dic
         select(Review.id, Review.public_review, User.first_name, Review.nps_recommend_score)
         .join(User, User.id == Review.reviewed_by)
         .where(
-            published(mentor),
+            *about,
             Review.id.in_([UUID(review) for review in ids]),
             LIVE,
             User.first_name.is_not(None),
@@ -199,7 +199,7 @@ async def letter_payload(
     edition, wrap, flags = letter.edition, letter.wrap, letter.flags
     values = _values(letter, app_base_url)
     picked = [str(review) for review in letter.stored.get("quote_review_ids", [])]
-    voices = await quotes(session, wrap.mentor_id, picked) if flags["quotes"] else []
+    voices = await quotes(session, picked, published(wrap.mentor_id)) if flags["quotes"] else []
     shown = scenes(wrap.figures, flags, letter.hidden)
     joined = wrap.member_since.astimezone(wrap.zone).date()
     return {
@@ -242,7 +242,8 @@ async def current_editions(
     found = []
     for edition in editions.all():
         flags = seen(edition, in_preview=in_preview)
-        if flags is None:
+        if flags is None or (edition.kind is WrapKind.PLATFORM and not flags["platform_wrap"]):
+            # A platform edition switched off in the app is never a link to a 404.
             continue
         letter = None
         if edition.kind is WrapKind.MENTOR_LETTER and app_base_url is not None:

@@ -18,7 +18,6 @@ from __future__ import annotations
 import dataclasses
 import datetime as dt
 import logging
-import math
 import time
 from dataclasses import dataclass
 from typing import Annotated, NoReturn
@@ -47,6 +46,7 @@ from app.core.errors import (
     ValidationError,
     WrapLetterSealedError,
 )
+from app.domain.analytics import TabCache
 from app.domain.enums import WrapKind
 from app.domain.rate_limits import SlidingWindow
 from app.domain.wrap_content import FillError
@@ -73,6 +73,7 @@ from app.infra.db.wrap_platform import (
 )
 
 __all__ = [
+    "PUBLIC_WRAP_SECONDS",
     "CurrentWrapsDep",
     "OwnLetterDep",
     "PatchedStateDep",
@@ -260,6 +261,9 @@ SealedStateDep = Annotated[WrapStateRead, Depends(sealed)]
 # The Platform wrap
 # --------------------------------------------------------------------------
 
+#: How long the public page is kept, here and by any cache on the way.
+PUBLIC_WRAP_SECONDS = 300
+
 #: The answer when a platform page is not there for this caller.
 NO_PLATFORM_WRAP = "no platform wrap"
 
@@ -301,7 +305,7 @@ def _within_budget(request: Request) -> None:
         logger.warning("public platform wrap over budget; refusing until it frees")
     raise RateLimitedError(
         "too many requests; try again shortly",
-        retry_after_seconds=max(1, math.ceil(budget.wait(now))),
+        retry_after_seconds=budget.retry_after(now),
     )
 
 
@@ -312,12 +316,20 @@ async def public_platform_wrap(
     only mentors whose profile is public. Writes nothing."""
     if not _platform_on(request):
         raise NotFoundError(NO_SUCH_ENDPOINT)
-    _within_budget(request)
+    # The switches are read every time, so a closed link closes at once; only
+    # the page itself is kept, and only a page not kept spends the budget.
     found = await public_edition(session, year)
     if found is None:
         raise NotFoundError(NO_PLATFORM_WRAP)
-    payload = await platform_payload(session, *found, public=True)
-    return PlatformWrapRead.model_validate(payload)
+    cache: TabCache = request.app.state.platform_wrap_public_cache
+    key, now = ("platform_wrap", found[0].id), _now()
+    kept = cache.get(key, now)
+    if isinstance(kept, PlatformWrapRead):
+        return kept
+    _within_budget(request)
+    page = PlatformWrapRead.model_validate(await platform_payload(session, *found, public=True))
+    cache.put(key, page, now, keep_for=dt.timedelta(seconds=PUBLIC_WRAP_SECONDS))
+    return page
 
 
 PublicPlatformWrapDep = Annotated[PlatformWrapRead, Depends(public_platform_wrap)]

@@ -165,6 +165,11 @@ def test_an_entry_overrides_a_number_object_field_by_field() -> None:
         (lambda f: f["platform"].update(shipped=[{"icon": "x"}]), "{icon, name}"),
         (lambda f: f["platform"].update(shipped=[{"icon": "x", "name": "y"}] * 11), "at most 10"),
         (lambda f: f["platform"].update(quote_review_ids=QUOTES[:4]), "at most 3 quotes"),
+        (
+            lambda f: f["mentors"][0].update(quote_review_ids=[*QUOTES, "not-an-id"]),
+            "at most 4 quotes",
+        ),
+        (lambda f: f["platform"].update(quote_review_ids=[QUOTES[0], 7]), "not an id"),
         (lambda f: f["platform"].update(quote_review_ids=[QUOTES[0]] * 2), "named twice"),
         (lambda f: f["platform"].update(shipped_period=""), "platform.shipped_period"),
         (lambda f: f["platform"].update(journeys_line=7), "platform.journeys_line"),

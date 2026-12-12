@@ -85,3 +85,14 @@ def test_keyed_windows_forget_the_least_recently_used_past_the_bound() -> None:
 
     assert windows.window("a").allow(now=1.0) is False
     assert windows.window("b").allow(now=1.0) is True
+
+
+def test_retry_after_is_whole_seconds_rounded_up_and_at_least_one() -> None:
+    window = SlidingWindow(1, window_seconds=60.0)
+    assert window.allow(100.0)
+
+    assert window.retry_after(100.0) == 60
+    assert window.retry_after(159.2) == 1
+    assert window.retry_after(150.5) == 10
+    # Allowed again: still never zero, so a header is always a real wait.
+    assert window.retry_after(200.0) == 1

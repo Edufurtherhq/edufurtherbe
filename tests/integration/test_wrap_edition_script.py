@@ -388,6 +388,18 @@ async def test_report_quotes_lists_reviews_the_pm_may_quote_without_the_reviewer
     assert mentee_name not in out
 
 
+async def test_report_quotes_of_a_platform_edition_is_refused(
+    db_engine: AsyncEngine, fresh: Fresh, capsys: pytest.CaptureFixture[str]
+) -> None:
+    await created(db_engine, fresh)
+    capsys.readouterr()
+
+    code = await call(db_engine, "report", "--edition", fresh.key, "--quotes")
+
+    assert code == EXIT_REFUSED
+    assert "--quotes" in capsys.readouterr().out
+
+
 async def test_report_of_a_platform_edition_prints_held_beside_both_booked_counts(
     db_engine: AsyncEngine, fresh: Fresh, capsys: pytest.CaptureFixture[str]
 ) -> None:

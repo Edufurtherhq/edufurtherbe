@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import math
 import time
 from typing import Annotated
 from uuid import UUID
@@ -121,7 +120,7 @@ def _within_rate(request: Request, invite: OpenInvite) -> None:
     if not window.allow(now):
         raise RateLimitedError(
             "too many uploads started for this invite; try again later",
-            retry_after_seconds=max(1, math.ceil(window.wait(now))),
+            retry_after_seconds=window.retry_after(now),
         )
 
 

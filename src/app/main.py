@@ -75,6 +75,7 @@ from app.core.config import (
     production_gaps,
 )
 from app.core.errors import ConfigurationError
+from app.domain.analytics import TabCache
 from app.domain.rate_limits import KeyedSlidingWindows, SlidingWindow
 from app.domain.thank_you_videos import (
     UPLOAD_WINDOW_KEYS,
@@ -625,6 +626,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.state.platform_wrap_public_budget = SlidingWindow(
         resolved.platform_wrap_public_per_minute, window_seconds=60.0
     )
+    # Its pages, each kept five minutes, so the budget only meters misses.
+    application.state.platform_wrap_public_cache = TabCache()
     # Thank-you video upload URLs, per invite (decision 372).
     application.state.thank_you_upload_windows = KeyedSlidingWindows(
         UPLOADS_PER_INVITE, UPLOAD_WINDOW_SECONDS, max_keys=UPLOAD_WINDOW_KEYS

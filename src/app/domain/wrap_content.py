@@ -267,13 +267,24 @@ def _check_entry(entry: Mapping[str, Any], where: str, problems: _Problems) -> N
                 if key == "comparison" and value.get("unit_minutes") == 0:
                     problems.add(f"{at}.unit_minutes", "must be more than 0")
         elif key == "quote_review_ids":
-            if not isinstance(value, list):
-                problems.add(at, "must be a list of review ids")
-            else:
-                for review in value:
-                    _check_uuid(review, at, problems)
+            _check_quote_ids(value, MAX_QUOTES, at, problems)
         elif key in ("carousel_quote_review_id", "mentor_id"):
             _check_uuid(value, at, problems)
+
+
+def _check_quote_ids(values: Any, cap: int, where: str, problems: _Problems) -> None:
+    """A list of at most ``cap`` review ids, each well formed and none twice:
+    the one rule for a letter's quotes and the Platform wrap's."""
+    if not isinstance(values, list):
+        problems.add(where, "must be a list of review ids")
+        return
+    for review in values:
+        _check_uuid(review, where, problems)
+    if len(values) > cap:
+        problems.add(where, f"at most {cap} quotes")
+    named = _ids(values)
+    if len(set(named)) != len(named):
+        problems.add(where, "a quote is named twice")
 
 
 def _check_stamps(value: Any, where: str, problems: _Problems) -> None:
@@ -384,10 +395,6 @@ def parse_file(raw: Any, *, edition: str) -> ContentFile:
         if not isinstance(closing, Mapping) or "closing" not in closing:
             problems.add(where, "missing comparison.closing, and defaults do not give it")
         named = _ids(merged.get("quote_review_ids"))
-        if len(named) > MAX_QUOTES:
-            problems.add(where, f"at most {MAX_QUOTES} quotes")
-        if len(set(named)) != len(named):
-            problems.add(where, "a quote is named twice")
         carousel = _ids([merged.get("carousel_quote_review_id")])
         if merged.get("carousel_quote_review_id") is not None and not set(carousel) <= set(named):
             problems.add(where, "carousel_quote_review_id must be one of quote_review_ids")
@@ -401,15 +408,7 @@ def parse_file(raw: Any, *, edition: str) -> ContentFile:
         if key not in PLATFORM_KEYS:
             problems.add("platform", f"unknown key {key!r}")
     platform_quotes = platform.get("quote_review_ids") or []
-    if not isinstance(platform_quotes, list):
-        problems.add("platform.quote_review_ids", "must be a list of review ids")
-        platform_quotes = []
-    for review in platform_quotes:
-        _check_uuid(review, "platform.quote_review_ids", problems)
-    if len(platform_quotes) > MAX_PLATFORM_QUOTES:
-        problems.add("platform", f"at most {MAX_PLATFORM_QUOTES} quotes")
-    if len(set(_ids(platform_quotes))) != len(_ids(platform_quotes)):
-        problems.add("platform", "a quote is named twice")
+    _check_quote_ids(platform_quotes, MAX_PLATFORM_QUOTES, "platform.quote_review_ids", problems)
     if "wins" in platform:
         _check_number(platform["wins"], "platform.wins", problems, nullable=False)
     for key in PLATFORM_TEXT_KEYS:
