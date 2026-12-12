@@ -12,7 +12,12 @@ from tests.integration.factories import add_session, add_session_type, make_publ
 
 from app.domain.mentor_stats import Window
 from app.infra.db.demo_seed import DEMO_DOMAIN
-from app.infra.db.wrap_figures import MentorWrap, audience_figures, quote_candidates
+from app.infra.db.wrap_figures import (
+    MentorWrap,
+    audience_figures,
+    mentor_figures,
+    quote_candidates,
+)
 from conftest import add_user
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
@@ -156,6 +161,21 @@ async def test_share_and_top_compare_with_every_letter_mentor(db_engine: AsyncEn
     assert biggest.share_pct == 16.7  # 120 of 720
     assert biggest.top_pct == 10  # 1 of 11, rounded up
     assert smallest.share_pct is None and smallest.top_pct is None
+
+
+async def test_one_mentor_s_figures_are_their_audience_figures(db_engine: AsyncEngine) -> None:
+    mentors = [await a_mentor(db_engine) for _ in range(11)]
+    mentee = await a_mentee(db_engine)
+    for i, mentor in enumerate(mentors):
+        await add_session(
+            db_engine, mentor, mentee=mentee, minutes=10 + i * 10, starts_at=at("2022-04-04")
+        )
+    by_id = await figures(db_engine)
+
+    async with AsyncSession(db_engine) as session:
+        for mentor in (mentors[0], mentors[-1]):
+            assert await mentor_figures(session, WINDOW, mentor, now=NOW) == by_id[mentor]
+        assert await mentor_figures(session, WINDOW, mentee, now=NOW) is None
 
 
 async def test_the_rating_is_the_window_s_published_reviews(db_engine: AsyncEngine) -> None:

@@ -21,6 +21,7 @@ from __future__ import annotations
 import datetime as dt
 from collections import defaultdict
 from dataclasses import dataclass
+from typing import Any
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -55,6 +56,7 @@ __all__ = [
     "MentorWrap",
     "QuoteCandidate",
     "audience_figures",
+    "mentor_figures",
     "quote_candidates",
 ]
 
@@ -86,8 +88,30 @@ def _zone(name: str | None) -> tuple[ZoneInfo, bool]:
         return UTC, True
 
 
-async def _held_rows(session: AsyncSession, window: Window) -> dict[UUID, list[Held]]:
-    """Every held session in the window, by mentor, with its topics."""
+def _counted(window: Window) -> tuple[Any, ...]:
+    """The one filter for a letter mentor's sessions: held in the window,
+    between counted people, the mentor not deleted."""
+    return (held(Session.mentor_id, window), counted_session(), LIVE)
+
+
+async def _minutes(session: AsyncSession, window: Window) -> dict[UUID, int]:
+    """Every letter mentor's minutes in the window: what the share and the
+    top percent compare, summed in the database."""
+    rows = await session.execute(
+        select(Session.mentor_id, func.coalesce(func.sum(counted_minutes()), 0))
+        .join(User, User.id == Session.mentor_id)
+        .where(*_counted(window))
+        .group_by(Session.mentor_id)
+    )
+    return {mentor: int(total) for mentor, total in rows.all()}
+
+
+async def _held_rows(
+    session: AsyncSession, window: Window, only: UUID | None = None
+) -> dict[UUID, list[Held]]:
+    """Every held session in the window, by mentor, with its topics; with
+    ``only``, that mentor's alone."""
+    mine = () if only is None else (Session.mentor_id == only,)
     rows = (
         await session.execute(
             select(
@@ -99,7 +123,7 @@ async def _held_rows(session: AsyncSession, window: Window) -> dict[UUID, list[H
                 Session.topic,
             )
             .join(User, User.id == Session.mentor_id)
-            .where(held(Session.mentor_id, window), counted_session(), LIVE)
+            .where(*_counted(window), *mine)
         )
     ).all()
     types = {row.session_type_id for row in rows if row.session_type_id is not None}
@@ -140,8 +164,26 @@ async def audience_figures(
     """Every letter mentor (a held session in ``window``) and their figures,
     the most minutes first. ``now`` ends the months-on-platform count, at the
     window's end at most."""
-    by_mentor = await _held_rows(session, window)
-    if not by_mentor:
+    wraps = await _figures(session, window, now=now, only=None)
+    return sorted(wraps, key=lambda w: (-w.figures.minutes, str(w.mentor_id)))
+
+
+async def mentor_figures(
+    session: AsyncSession, window: Window, mentor: UUID, *, now: dt.datetime
+) -> MentorWrap | None:
+    """One mentor's figures, as `audience_figures` gives them; ``None`` when
+    they are not a letter mentor. Only their own counters are read beyond the
+    window's per-mentor totals, which the share and the top percent need whole."""
+    wraps = await _figures(session, window, now=now, only=mentor)
+    return wraps[0] if wraps else None
+
+
+async def _figures(
+    session: AsyncSession, window: Window, *, now: dt.datetime, only: UUID | None
+) -> list[MentorWrap]:
+    by_mentor = await _held_rows(session, window, only)
+    chosen = list(by_mentor)
+    if not chosen:
         return []
     names, order = await _offerings(session)
     people = {
@@ -149,16 +191,20 @@ async def audience_figures(
         for row in (
             await session.execute(
                 select(User.id, User.first_name, User.slug, User.timezone, User.created_at).where(
-                    User.id.in_(by_mentor)
+                    User.id.in_(chosen)
                 )
             )
         ).all()
     }
-    minutes = {mentor: sum(row.minutes for row in rows) for mentor, rows in by_mentor.items()}
+    if only is None:
+        minutes = {mentor: sum(row.minutes for row in rows) for mentor, rows in by_mentor.items()}
+    else:
+        minutes = await _minutes(session, window)
     everyone = sum(minutes.values())
     until = min(now, window.until)
     wraps = []
-    for mentor, rows in by_mentor.items():
+    for mentor in chosen:
+        rows = by_mentor[mentor]
         person = people[mentor]
         zone, fallback = _zone(person.timezone)
         counts = tally(rows, zone)
@@ -187,7 +233,7 @@ async def audience_figures(
                 figures=figures,
             )
         )
-    return sorted(wraps, key=lambda w: (-w.figures.minutes, str(w.mentor_id)))
+    return wraps
 
 
 @dataclass(frozen=True, slots=True)

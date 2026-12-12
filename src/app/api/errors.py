@@ -81,6 +81,7 @@ from app.core.errors import (
     VideoNotReviewableError,
     VideoUploadUnavailableError,
     WebsiteLimitReachedError,
+    WrapLetterSealedError,
     WritingAssistUnavailableError,
 )
 from app.core.errors import ValidationError as DomainValidationError
@@ -218,6 +219,7 @@ TYPE_BY_ERROR: dict[type[AppError], str] = {
     ReminderMenteeOnlyError: "/problems/reminder-mentee-only",
     RequestNotPendingError: "/problems/request-not-pending",
     ReminderAlreadySentError: "/problems/reminder-already-sent",
+    WrapLetterSealedError: "/problems/wrap-letter-sealed",
     RateLimitedError: "/problems/rate-limited",
     NotConnectedError: "/problems/not-connected",
     RecipientPausedError: "/problems/recipient-paused",

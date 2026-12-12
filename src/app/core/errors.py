@@ -109,6 +109,10 @@ class RequestNotPendingError(ConflictError):
     expired, or past its deadline. There is nothing to remind them about."""
 
 
+class WrapLetterSealedError(ConflictError):
+    """The mentor sealed their wrap letter, so its goals no longer change."""
+
+
 class ReminderAlreadySentError(ConflictError):
     """The mentee already reminded the mentor about this request; once each."""
 
