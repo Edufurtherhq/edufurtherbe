@@ -621,3 +621,42 @@ def test_a_clip_with_no_known_length_reads_empty_rather_than_holding_the_email()
 )
 def test_a_clip_length_reads_as_a_player_shows_it(seconds: int, shown: str) -> None:
     assert clip_length(seconds) == shown
+
+
+# --------------------------------------------------------------------------
+# The Platform wrap invitation (decision 379)
+# --------------------------------------------------------------------------
+
+INVITE = {
+    "wrap_path": "/wraps/platform_2026",
+    "wrap_sessions": "1240",
+    "wrap_mentees": "312",
+    "wrap_mentors": "17",
+}
+WRAP_NAMES = ["wrapUrl", "wrapSessions", "wrapMentees", "wrapMentors"]
+
+
+def test_the_invitation_links_into_the_app_and_reads_its_figures() -> None:
+    built = build_variables(
+        WRAP_NAMES,
+        context(extras=dict(INVITE), notification=Notification.WRAP_PLATFORM_INVITE),
+    )
+
+    assert built["wrapUrl"].startswith("https://app.edufurther.org/wraps/platform_2026?utm_")
+    assert "utm_campaign=wrap_platform_invite" in built["wrapUrl"]
+    assert (built["wrapSessions"], built["wrapMentees"], built["wrapMentors"]) == (
+        "1,240",
+        "312",
+        "17",
+    )
+
+
+@pytest.mark.parametrize("name", WRAP_NAMES)
+def test_an_email_without_the_invitation_s_values_refuses_them(name: str) -> None:
+    with pytest.raises(UnresolvedVariableError, match=name):
+        build_variables([name], context())
+
+
+def test_a_queued_path_off_the_app_is_refused_at_send_time() -> None:
+    with pytest.raises(UnresolvedVariableError, match="wrapUrl"):
+        build_variables(["wrapUrl"], context(extras={**INVITE, "wrap_path": "//evil.example"}))

@@ -279,6 +279,13 @@ class Notification(StrEnum):
     #: emailed again as unread.
     MESSAGE_IN_SESSION_WINDOW = "message_in_session_window"
 
+    #: **An approved mentor with no letter this year is invited to the Platform
+    #: wrap** (decision 379). Queued once per mentor and edition by
+    #: `scripts/wrap_edition.py invite`, carrying the link's path and three
+    #: platform figures; dropped at send time once the edition stops inviting
+    #: (`domain.wraps.check_invite`) or the mentor is no longer approved.
+    WRAP_PLATFORM_INVITE = "wrap_platform_invite"
+
 
 class Audience(StrEnum):
     """Who hears a session message.

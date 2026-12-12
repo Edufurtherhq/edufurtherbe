@@ -113,6 +113,8 @@ of that cost.
 | `adminMentorsUrl` | the admin app's Mentors page (`/admin/mentors` on the app's origin), where a new application is reviewed |
 | `reviewUrl` | the admin app's page for one thank-you clip (`/admin/thank-you-videos/{id}` on the app's origin) |
 | `clipLength` | a thank-you clip's length as a player shows it, `1:42`; empty when the host gave none |
+| `wrapUrl` | the Platform wrap invitation's link: the path `wrap_edition.py invite --path` queued, on the app's origin |
+| `wrapSessions`, `wrapMentees`, `wrapMentors` | the Platform wrap's sessions held, distinct mentees and letter mentors, as `1,240`, counted when the invitations were queued |
 
 **Resolved per recipient, not per message.** `sessionDate` differs between a
 mentor in Lagos and a mentee in Toronto. The outbox already stores one row per
@@ -341,6 +343,7 @@ longer mapped.
 | `message_unread_few` | Emailit: Messages | `emailit:tem_4MwMs7JPnNPPhmrjLBDlDMBjJ7A` | the person the messages were sent to | `buttonLabel`, `buttonUrl`, `emailHeading`, `emailSubject`, `message1FileName`, `message1Name`, `message1Text`, `message1Time`, `message2FileName`, `message2Name`, `message2Text`, `message2Time`, `otherSenders`, `sender1Count`, `sender1Name`, `sender2Count`, `sender2Name`, `sender3Count`, `sender3Name`, `sender4Count`, `sender4Name`, `sender5Count`, `sender5Name`, `sessionDate`, `sessionDuration`, `sessionName`, `sessionTime`, `sessionTimezone`, `settingsUrl` |
 | `message_unread_many` | Emailit: Messages | `emailit:tem_4MwMs7JPnNPPhmrjLBDlDMBjJ7A` | the person the messages were sent to | as `message_unread_few` |
 | `message_in_session_window` | Emailit: Messages | `emailit:tem_4MwMs7JPnNPPhmrjLBDlDMBjJ7A` | the person the message was sent to | as `message_unread_few` |
+| `wrap_platform_invite` | Emailit: Platform wrap invitation | NEEDED | an approved mentor with no letter this year | `recipientFirstName`, `wrapMentees`, `wrapMentors`, `wrapSessions`, `wrapUrl` |
 
 **`teamNote` (decision 350)** is the team's optional note on an admin decision,
 plain text (escaped on the way out, decision 355), empty when none was left. App: Mentor status may ask for it on all
