@@ -24,6 +24,7 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import Insert, insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.domain.analytics_behaviour import EDITION
 from app.domain.analytics_events import AnalyticsEvent
 from app.domain.enums import WrapKind, WrapStatus
 from app.domain.mentor_stats import Window
@@ -425,5 +426,5 @@ async def _outcome(
     session: AsyncSession, event: AnalyticsEvent, letter: Letter, now: dt.datetime
 ) -> None:
     await enqueue_analytics(
-        session, event, letter.wrap.mentor_id, {"edition": letter.edition.key}, at=now
+        session, event, letter.wrap.mentor_id, {EDITION: letter.edition.key}, at=now
     )

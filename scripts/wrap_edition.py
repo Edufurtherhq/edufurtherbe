@@ -33,7 +33,11 @@ platform edition) must also be on for anyone to see it.
 letter audience with their figures, the most minutes first, marked when
 excluded or counted in UTC for want of a time zone, and with ``cannot_fill``
 naming why stored words no longer fill the live figures (that mentor sees no
-letter until the file is fixed and loaded again); with ``--quotes``, the
+letter until the file is fixed and loaded again). It also shows how far each
+mentor got (``first_opened_at``, ``last_scene_key``, ``goals_set_at``,
+``sealed_at``, blank when not yet) and ``letter_email``, the "your letter is
+ready" email's outbox status (``pending``, ``sent``, ``failed``, ``skipped``;
+blank when never queued). With ``--quotes``, the
 reviews the PM may quote instead. A mentee is never named in either, and
 no cell can run as a formula when opened in a spreadsheet. For a platform
 edition it prints the headline figures instead: held, booked (every request)
@@ -94,7 +98,7 @@ from app.domain.wraps import (
     scene_key,
 )
 from app.infra.db.engine import create_database_engine, create_session_factory
-from app.infra.db.models.wraps import WrapEdition
+from app.infra.db.models.wraps import MentorWrapState, WrapEdition
 from app.infra.db.wrap_content import letter_rows, load_content
 from app.infra.db.wrap_editions import (
     NewEdition,
@@ -103,9 +107,10 @@ from app.infra.db.wrap_editions import (
     move_status,
     set_flags,
     set_override,
+    states,
 )
 from app.infra.db.wrap_email_state import check_entry_edition, check_template
-from app.infra.db.wrap_emails import queue_emails, recipients
+from app.infra.db.wrap_emails import entry_email_status, queue_emails, recipients
 from app.infra.db.wrap_figures import audience_figures, quote_candidates
 from app.infra.db.wrap_platform import booked_went_ahead, platform_year
 from app.infra.etl.cli import EXIT_OK, EXIT_REFUSED, configure_streams
@@ -159,6 +164,22 @@ def _shown(value: object) -> str:
     return str(value)
 
 
+def _when(at: dt.datetime | None) -> str:
+    return "" if at is None else at.isoformat()
+
+
+def _progress(state: MentorWrapState | None) -> tuple[str, str, str, str]:
+    """How far the mentor got with their letter, blank where they have not."""
+    if state is None:
+        return ("", "", "", "")
+    return (
+        _when(state.first_opened_at),
+        state.last_scene_key or "",
+        _when(state.goals_set_at),
+        _when(state.sealed_at),
+    )
+
+
 MENTOR_COLUMNS = (
     "mentor_id",
     "first_name",
@@ -188,6 +209,11 @@ MENTOR_COLUMNS = (
     "joining_badge",
     "activity_badge",
     "day_badge",
+    "first_opened_at",
+    "last_scene_key",
+    "goals_set_at",
+    "sealed_at",
+    "letter_email",
     "cannot_fill",
 )
 QUOTE_COLUMNS = ("mentor_id", "first_name", "review_id", "recommend_score", "written", "text")
@@ -253,9 +279,12 @@ async def report(
                     )
             return EXIT_OK
         row(MENTOR_COLUMNS)
+        progress = await states(session, edition.id)
+        emailed = await entry_email_status(session, edition)
         for found in await letter_rows(session, edition, now=now, app_base_url=app_base_url):
             wrap, override = found.wrap, found.override
             f, hidden = wrap.figures, override.hide_scenes if override else ()
+            state = progress.get(wrap.mentor_id)
             row(
                 (
                     wrap.mentor_id,
@@ -284,6 +313,8 @@ async def report(
                     wrap.doc.tier,
                     "" if wrap.doc.archetype is None else wrap.doc.archetype.key,
                     *(badge.key for badge in wrap.doc.stamps),
+                    *_progress(state),
+                    emailed.get(wrap.mentor_id, ""),
                     found.unfilled,
                 )
             )

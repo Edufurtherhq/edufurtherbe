@@ -43,7 +43,7 @@ from app.infra.db.wrap_content import letter_rows
 from app.infra.db.wrap_email_state import ENTRY_EMAILS, invitable_mentor
 from app.infra.db.wrap_platform import platform_year
 
-__all__ = ["EDITION_ENTITY", "Recipients", "queue_emails", "recipients"]
+__all__ = ["EDITION_ENTITY", "Recipients", "entry_email_status", "queue_emails", "recipients"]
 
 #: The outbox's name for what a wrap email is about.
 EDITION_ENTITY = "wrap_edition"
@@ -65,16 +65,22 @@ class Recipients:
         return [mentor for mentor in self.recipients if mentor not in self.already]
 
 
-async def _already(session: AsyncSession, edition: WrapEdition) -> set[UUID]:
+async def entry_email_status(session: AsyncSession, edition: WrapEdition) -> dict[UUID, str]:
+    """The outbox status of the edition's entry email for each mentor it was
+    queued for: ``pending``, ``sent``, ``failed`` or ``skipped``."""
     email = ENTRY_EMAILS[edition.kind]
-    queued = await session.scalars(
-        select(OutboxEvent.payload["recipient_id"].astext).where(
+    queued = await session.execute(
+        select(OutboxEvent.payload["recipient_id"].astext, OutboxEvent.status).where(
             OutboxEvent.entity_id == edition.id,
             OutboxEvent.event_type == email.notification,
             OutboxEvent.payload["kind"].astext == email.kind,
         )
     )
-    return {UUID(str(recipient)) for recipient in queued.all()}
+    return {UUID(str(recipient)): status for recipient, status in queued.all()}
+
+
+async def _already(session: AsyncSession, edition: WrapEdition) -> set[UUID]:
+    return set(await entry_email_status(session, edition))
 
 
 async def _invitations(session: AsyncSession, edition: WrapEdition, path: str) -> Recipients:

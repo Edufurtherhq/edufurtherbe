@@ -143,10 +143,21 @@ AVAILABILITY_SET, SESSION_TYPE_CREATED = "availability_set", "session_type_creat
 CALENDAR_CONNECTED, MESSAGE_SENT = "calendar_connected", "message_sent"
 #: `link_shared.kind` for an invite link.
 INVITE_LINK = "invite"
+#: The year-end wraps (decision 379): the client's events, then the server's
+#: two letter outcomes. Every one carries `edition`.
+WRAP_ENTRY_VIEWED, WRAP_LETTER_OPENED = "wrap_entry_viewed", "wrap_letter_opened"
+WRAP_SCENE_VIEWED, WRAP_QUIZ_ANSWERED = "wrap_scene_viewed", "wrap_quiz_answered"
+WRAP_LETTER_DOWNLOADED, WRAP_POST_COPIED = "wrap_letter_downloaded", "wrap_post_copied"
+WRAP_CAROUSEL_DOWNLOADED = "wrap_carousel_downloaded"
+WRAP_PLATFORM_VIEWED, WRAP_PLATFORM_SHARED = "wrap_platform_viewed", "wrap_platform_shared"
+WRAP_GOALS_SET = AnalyticsEvent.WRAP_GOALS_SET.value
+WRAP_LETTER_SEALED = AnalyticsEvent.WRAP_LETTER_SEALED.value
 
 # The property names the funnels and dashboards filter or break down by.
 ROLE, SIGNUP_SOURCE, SIGNUP_CHANNEL = "role", "signup_source", "signup_channel"
 ROUTE, KIND, OWN = "route", "kind", "own"
+EDITION, ENTRY, SCENE_KEY, CORRECT = "edition", "entry", "scene_key", "correct"
+SURFACE, METHOD = "surface", "method"
 
 #: The server's `booking_requested` carries the session; the client's does
 #: not. A funnel's request step is the server's, so an ad blocker cannot drop it.

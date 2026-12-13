@@ -19,7 +19,7 @@ from app.infra.posthog_dashboards.definitions import DASHBOARDS
 
 JOB = "sync-posthog-dashboards"
 INSIGHTS = sum(len(d.insights) for d in DASHBOARDS)
-ITEMS = 5 + INSIGHTS
+ITEMS = len(DASHBOARDS) + INSIGHTS
 API = {"analytics_api_host": HOST, "analytics_project_id": "42", "analytics_api_key": KEY}
 NOTHING = {"created": 0, "rewritten": 0, "deleted": 0, "unchanged": 0, "internal": 0}
 
@@ -148,7 +148,11 @@ async def test_a_new_internal_account_rewrites_the_insights(
     result = await runner.RuntimeJobs(settings(**API)).run(JOB)
 
     assert result.status == "completed"
-    assert result.counts == NOTHING | {"rewritten": INSIGHTS, "unchanged": 5, "internal": 4}
+    assert result.counts == NOTHING | {
+        "rewritten": INSIGHTS,
+        "unchanged": len(DASHBOARDS),
+        "internal": 4,
+    }
 
 
 @pytest.mark.asyncio

@@ -400,3 +400,39 @@ async def test_a_reader_who_deleted_their_account_is_skipped(
 
     config = settings(migrated_database)
     await skipped_after(db_engine, config, edition, tmp_path, monkeypatch, change)
+
+
+async def test_report_shows_how_far_each_mentor_got_and_their_email(
+    db_engine: AsyncEngine,
+    migrated_database: str,
+    edition: str,
+    tmp_path: Any,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    config = settings(migrated_database)
+    found = await people(db_engine, config, edition, tmp_path)
+    assert await call(db_engine, config, *send(edition, "--apply")) == EXIT_OK
+    opened, goals, sealed = (NOW + dt.timedelta(minutes=m) for m in (1, 5, 6))
+    async with db_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO mentor_wrap_state (edition_id, mentor_id, first_opened_at, "
+                "last_scene_key, goals, goals_set_at, sealed_at) SELECT id, :m, :o, 'goals', "
+                "'{\"mentees\": 3}', :g, :s FROM wrap_editions WHERE key = :k"
+            ),
+            {"m": found["reader"], "o": opened, "g": goals, "s": sealed, "k": edition},
+        )
+    capsys.readouterr()
+
+    assert await call(db_engine, config, "report", "--edition", edition) == EXIT_OK
+
+    lines = capsys.readouterr().out.splitlines()
+    header = lines[0].split(",")
+    tracked = ["first_opened_at", "last_scene_key", "goals_set_at", "sealed_at", "letter_email"]
+    assert header[-6:] == [*tracked, "cannot_fill"]
+    rows = {line.split(",")[0]: line.split(",") for line in lines[1:]}
+    assert rows[str(found["reader"])][-6:-1] == [
+        opened.isoformat(), "goals", goals.isoformat(), sealed.isoformat(), "pending",
+    ]  # fmt: skip
+    # Never opened and never emailed: blank, not a guess.
+    assert rows[str(found["wordless"])][-6:-1] == ["", "", "", "", ""]
