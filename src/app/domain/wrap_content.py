@@ -45,6 +45,7 @@ from app.domain.wrap_figures import (
     LECTURE_MINUTES,
     GoalValues,
     LetterFigures,
+    clear_favourite_day,
     comparison,
     goal_starts,
     minutes_quiz,
@@ -97,8 +98,6 @@ PLACEHOLDERS = frozenset(
     }
     | GOAL_PLACEHOLDERS
 )
-#: A figure the letter hides when null; text naming it cannot fill.
-NULLABLE = {"share_pct": "share_pct", "rating": "rating"}
 _BRACED = re.compile(r"\{([^{}]*)\}")
 _STRAY = re.compile(r"[{}]")
 
@@ -435,6 +434,9 @@ def _values(
 ) -> dict[str, str | None]:
     f = letter.figures
     year, month = letter.member_since
+    # One day must lead, as the rhythm scene needs: a tie or a short year
+    # names no favourite, so words naming one cannot fill.
+    named = clear_favourite_day(f.weekdays)
     values: dict[str, str | None] = {
         "first_name": letter.first_name,
         "minutes": _number(f.minutes),
@@ -443,8 +445,8 @@ def _values(
         "returning": _number(f.returning),
         "share_pct": None if f.share_pct is None else f"{f.share_pct:g}",
         "busiest_month": calendar.month_name[f.busiest_month],
-        "favourite_day": calendar.day_name[f.favourite_day - 1],
-        "favourite_day_pct": str(f.favourite_day_pct),
+        "favourite_day": calendar.day_name[f.favourite_day - 1] if named else None,
+        "favourite_day_pct": str(f.favourite_day_pct) if named else None,
         "active_months": str(f.active_months),
         "member_since_month_year": f"{calendar.month_name[month]} {year}",
         "comparison_count": _number(comparison_count),

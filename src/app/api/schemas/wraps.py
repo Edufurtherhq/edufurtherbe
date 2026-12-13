@@ -263,9 +263,11 @@ class WrapArchetypeRead(BaseModel):
 
 
 class WrapStampRead(BaseModel):
-    """A computed badge: slot 1 joining, 2 activity, 3 day. The day stamp is
-    left out when the week has no clear favourite (3 sessions or more, one day
-    ahead of every other), so a letter carries 2 or 3."""
+    """A computed badge: slot 1 joining, 2 activity, 3 day. The day stamp
+    names a part of the week, so it is earned when every day tied for the
+    most sessions earns the same one (9 Saturdays and 9 Sundays: Weekend
+    Hero), from 3 sessions in the year; otherwise it is left out, so a letter
+    carries 2 or 3."""
 
     slot: int = Field(ge=1, le=3)
     key: str = Field(
