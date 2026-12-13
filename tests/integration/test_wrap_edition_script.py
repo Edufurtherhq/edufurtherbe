@@ -314,11 +314,12 @@ async def letter_fixture(db_engine: AsyncEngine) -> AsyncIterator[str]:
 
 
 async def held_in_march(
-    engine: AsyncEngine, *, reviewed: str | None = None
+    engine: AsyncEngine, *, reviewed: str | None = None, wednesdays: int = 1
 ) -> tuple[uuid.UUID, str]:
     """A mentor with one session held in March 2019, its mentee named
     something the report must never print; with ``reviewed``, the mentee's
-    published review of them."""
+    published review of them. ``wednesdays``: that many sessions, a week
+    apart, so the week has a clear favourite day from 3."""
     mentee_name = f"Zeb{uuid.uuid4().hex[:6]}"
     async with engine.begin() as conn:
         mentor = await add_user(
@@ -331,10 +332,11 @@ async def held_in_march(
         mentee = await add_user(
             conn, f"wrap-report-{uuid.uuid4()}@example.test", first_name=mentee_name
         )
-    await add_session(
-        engine, mentor, mentee=mentee, minutes=60,
-        starts_at=dt.datetime(2019, 3, 6, 10, tzinfo=dt.UTC),
-    )  # fmt: skip
+    for week in range(wednesdays):
+        await add_session(
+            engine, mentor, mentee=mentee, minutes=60,
+            starts_at=dt.datetime(2019, 3, 6 + 7 * week, 10, tzinfo=dt.UTC),
+        )  # fmt: skip
     if reviewed is not None:
         async with engine.begin() as conn:
             await conn.execute(
@@ -602,11 +604,12 @@ async def test_report_shows_each_mentor_s_final_scenes(
     )
     # A light year: no share, no topic, no review, no archetype; words loaded.
     assert (
-        ",envelope member_since contents minutes reach consistency rhythm stamps recap "
+        ",envelope member_since contents minutes reach consistency stamps recap "
         "goals letter,on," in row
     )
-    # Tier, archetype, the joining, activity and day badges; the words fill.
-    assert row.endswith(",0,light,,founding_mentor,first_light,midweek_mvp" + UNTOUCHED + ",")
+    # Tier, archetype, the joining and activity badges (one session is no
+    # favourite day, so no rhythm scene and no day badge); the words fill.
+    assert row.endswith(",0,light,,founding_mentor,first_light," + UNTOUCHED + ",")
 
 
 async def test_report_names_stored_words_the_live_figures_no_longer_fill(
@@ -630,7 +633,7 @@ async def test_report_names_stored_words_the_live_figures_no_longer_fill(
     row = next(
         line for line in capsys.readouterr().out.splitlines() if line.startswith(str(mentor))
     )
-    assert row.endswith(",midweek_mvp" + UNTOUCHED + ",{top_pct} has no value for this mentor")
+    assert row.endswith("," + UNTOUCHED + ",{top_pct} has no value for this mentor")
 
 
 async def test_report_names_stored_words_it_cannot_read_and_still_lists_everyone(
@@ -654,7 +657,7 @@ async def test_report_names_stored_words_it_cannot_read_and_still_lists_everyone
 
     rows = {line.split(",")[0]: line for line in capsys.readouterr().out.splitlines()}
     assert rows[str(mentor)].endswith(
-        ",midweek_mvp" + UNTOUCHED + ",cannot read the stored words: 'banner_body'"
+        "," + UNTOUCHED + ",cannot read the stored words: 'banner_body'"
     )
     assert str(other) in rows
 
@@ -672,7 +675,7 @@ async def test_report_without_the_app_address_says_the_words_are_unchecked(
     row = next(
         line for line in capsys.readouterr().out.splitlines() if line.startswith(str(mentor))
     )
-    assert row.endswith(",midweek_mvp" + UNTOUCHED + ",unchecked: APP_BASE_URL is not set")
+    assert row.endswith("," + UNTOUCHED + ",unchecked: APP_BASE_URL is not set")
 
 
 async def test_a_platform_quote_must_be_a_published_review(

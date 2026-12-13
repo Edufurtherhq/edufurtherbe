@@ -23,6 +23,7 @@ from app.domain.wrap_badges import (
     joining_badge,
     light_archetype,
     rules,
+    stamps,
     standing,
     tier,
     travel,
@@ -38,7 +39,7 @@ def counts(**given: object) -> Tally:
         "mentees": 6,
         "returning": 2,
         "months": [1] * 12,
-        "weekdays": [2, 2, 2, 2, 2, 1, 1],
+        "weekdays": [3, 2, 2, 2, 1, 1, 1],
     }
     return Tally(**(base | given))
 
@@ -303,3 +304,19 @@ def test_the_four_month_calendar_and_six_mentee_cards_are_inclusive() -> None:
     four = rules(counts(months=months(jan=1, feb=1, mar=1, apr=1), mentees=6), ALL_TIME)
 
     assert (four.month_view, four.mentees_view) == ("calendar", "cards")
+
+
+@pytest.mark.parametrize(
+    "weekdays",
+    [[1, 0, 0, 0, 0, 1, 1], [0, 0, 0, 1, 0, 0, 0], [2, 2, 0, 0, 0, 0, 0]],
+)
+def test_no_clear_favourite_day_leaves_the_day_stamp_out(weekdays: list[int]) -> None:
+    year = counts(sessions=sum(weekdays), weekdays=weekdays)
+
+    assert [b.category for b in stamps(year, 2025, 2026)] == ["joining", "activity"]
+
+
+def test_a_clear_favourite_day_from_three_sessions_earns_the_day_stamp() -> None:
+    year = counts(sessions=3, weekdays=[2, 0, 0, 0, 0, 1, 0])
+
+    assert [b.key for b in stamps(year, 2025, 2026)][2] == "week_opener"

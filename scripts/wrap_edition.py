@@ -312,7 +312,12 @@ async def report(
                     f.no_show_sessions,
                     wrap.doc.tier,
                     "" if wrap.doc.archetype is None else wrap.doc.archetype.key,
-                    *(badge.key for badge in wrap.doc.stamps),
+                    # One column per category: a letter with no clear favourite
+                    # day has no day badge, and its column stays, empty.
+                    *(
+                        {b.category: b.key for b in wrap.doc.stamps}.get(category, "")
+                        for category in ("joining", "activity", "day")
+                    ),
                     *_progress(state),
                     emailed.get(wrap.mentor_id, ""),
                     found.unfilled,

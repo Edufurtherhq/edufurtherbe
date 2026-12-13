@@ -260,7 +260,9 @@ class WrapArchetypeRead(BaseModel):
 
 
 class WrapStampRead(BaseModel):
-    """A computed badge: slot 1 joining, 2 activity, 3 day."""
+    """A computed badge: slot 1 joining, 2 activity, 3 day. The day stamp is
+    left out when the week has no clear favourite (3 sessions or more, one day
+    ahead of every other), so a letter carries 2 or 3."""
 
     slot: int = Field(ge=1, le=3)
     key: str = Field(

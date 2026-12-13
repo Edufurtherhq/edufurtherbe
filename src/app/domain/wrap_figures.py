@@ -40,6 +40,7 @@ __all__ = [
     "TopTopic",
     "TopicShare",
     "WrittenReview",
+    "clear_favourite_day",
     "comparison",
     "goal_starts",
     "letter_figures",
@@ -57,6 +58,19 @@ __all__ = [
 SHARE_FLOOR_PCT = 5
 #: The topics scene shows at most this many.
 TOPICS_SHOWN = 5
+#: A favourite day needs at least this many sessions in the year.
+RHYTHM_FROM = 3
+
+
+def clear_favourite_day(weekdays: Sequence[int]) -> bool:
+    """The week has a favourite worth naming: ``RHYTHM_FROM`` sessions or
+    more, and one day ahead of every other. The rhythm scene and the day
+    stamp both need it, so neither claims a pattern one session or a tie
+    cannot show."""
+    if sum(weekdays) < RHYTHM_FROM:
+        return False
+    most = max(weekdays)
+    return sum(1 for n in weekdays if n == most) == 1
 
 
 def pct(part: int, total: int) -> int:
@@ -131,6 +145,11 @@ class Tally:
             if day.isoweekday() in tied:
                 return day.isoweekday()
         return min(tied)
+
+    @property
+    def clear_favourite_day(self) -> bool:
+        """`clear_favourite_day` over this year's weekdays."""
+        return clear_favourite_day(self.weekdays)
 
     @property
     def favourite_day_pct(self) -> int:
