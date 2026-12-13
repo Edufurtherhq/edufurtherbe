@@ -35,7 +35,7 @@ GOODNESS = LetterFigures(
     weekdays=[6, 5, 12, 5, 4, 2, 2],
     share_pct=33.6,
     topics=[TopicShare("document-preparation", "Document preparation", 42)],
-    rating=Rating(value=5.0, count=4),
+    rating=Rating(value=5.0, count=4, all_top=True),
     top_topic=TopTopic("document-preparation", "Document preparation", 15),
     reviews=[REVIEW],
 )

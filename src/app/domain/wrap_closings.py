@@ -117,9 +117,10 @@ def _short(text: str) -> bool:
 
 def _review_lines(figures: LetterFigures) -> list[Closing]:
     """The five-star sentence from the all-ratings aggregate, never from the
-    written reviews alone; else the newest short written review."""
+    written reviews alone, and only when every rating is the top one (not a
+    mean that rounds to 5.0); else the newest short written review."""
     rating, written = figures.rating, figures.reviews
-    if rating is not None and rating.value == 5.0:
+    if rating is not None and rating.all_top:
         if rating.count == 1:
             only = written[0] if len(written) == 1 and written[0].stars == 5.0 else None
             if only is not None and _short(only.text):

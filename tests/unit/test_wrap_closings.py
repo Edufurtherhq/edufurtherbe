@@ -1,6 +1,7 @@
 """The letter's closing sentences and its word limit (decision 379, owner 13 Dec)."""
 
 from dataclasses import replace
+from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -10,7 +11,7 @@ from tests.unit.test_wrap_scenes import ACTIVE, GOODNESS, LIGHT, MUHAMMAD, REVIE
 from app.domain.wrap_badges import WORDSMITH_ARCHETYPE, activity_badge, joining_badge
 from app.domain.wrap_closings import BODY_MAX_WORDS, Closing, earned, fitted
 from app.domain.wrap_content import letter_content, over_limit, parse_file
-from app.domain.wrap_figures import Rating
+from app.domain.wrap_figures import Rating, rating
 
 CLOSINGS = {
     "founding": "That makes {first_name} one of our founding mentors.",
@@ -67,10 +68,12 @@ def test_a_founding_mentor_and_momentum_come_from_their_stamps() -> None:
 @pytest.mark.parametrize(
     ("rating", "reviews", "expected"),
     [
-        (Rating(5.0, 1), [REVIEW], "five_star_quote"),
-        (Rating(5.0, 1), [replace(REVIEW, text="x" * 161)], "five_star_one"),
-        (Rating(5.0, 1), [], "five_star_one"),
-        (Rating(5.0, 3), [REVIEW], "five_star_all"),
+        (Rating(5.0, 1, all_top=True), [REVIEW], "five_star_quote"),
+        (Rating(5.0, 1, all_top=True), [replace(REVIEW, text="x" * 161)], "five_star_one"),
+        (Rating(5.0, 1, all_top=True), [], "five_star_one"),
+        (Rating(5.0, 3, all_top=True), [REVIEW], "five_star_all"),
+        # 19 fives and a 4 is 4.95, shown as 5.0: not every review gave five stars.
+        (Rating(5.0, 20, all_top=False), [REVIEW], "mentee_quote"),
         # Never from the written reviews alone: a 4.8 aggregate claims no five stars.
         (Rating(4.8, 3), [REVIEW], "mentee_quote"),
         (None, [REVIEW], "mentee_quote"),
@@ -174,3 +177,8 @@ def test_a_bad_closing_is_refused(change: Any, problem: str) -> None:
     change(raw)
 
     assert any(problem in found for found in refused(raw))
+
+
+def test_all_top_is_the_unrounded_mean_being_five() -> None:
+    assert rating(20, Decimal("4.95")) == Rating(5.0, 20, all_top=False)
+    assert rating(3, Decimal("5.0000")) == Rating(5.0, 3, all_top=True)

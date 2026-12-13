@@ -348,12 +348,19 @@ def months_between(since: dt.datetime, until: dt.datetime) -> int:
     return max(0, months - (1 if until.day < since.day else 0))
 
 
+#: The top of the review scale.
+TOP_RATING = 5
+
+
 @dataclass(frozen=True, slots=True)
 class Rating:
     """The mean of the window's published reviews, out of 5, one decimal."""
 
     value: float
     count: int
+    #: Every review gave the top value: the unrounded mean is exactly 5, which
+    #: a 4.95 that `value` shows as 5.0 is not.
+    all_top: bool = False
 
 
 def rating(count: int, mean: Decimal | float | None) -> Rating | None:
@@ -361,7 +368,9 @@ def rating(count: int, mean: Decimal | float | None) -> Rating | None:
     if not count or mean is None:
         return None
     value = rounded(mean)
-    return None if value is None else Rating(value=value, count=count)
+    if value is None:
+        return None
+    return Rating(value=value, count=count, all_top=Decimal(str(mean)) == TOP_RATING)
 
 
 @dataclass(frozen=True, slots=True)
