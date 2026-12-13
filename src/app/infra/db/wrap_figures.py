@@ -341,7 +341,6 @@ async def _figures(
         )
         doc = wrap_doc(
             mine,
-            all_time,
             ranked=ranked.get(mentor),
             approved_year=approved.astimezone(zone).year,
             edition_year=year,

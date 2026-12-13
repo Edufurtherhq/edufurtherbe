@@ -17,7 +17,7 @@ defaults:                       # every mentor gets these unless their entry say
   letter:                       # the name-only template; personal_line becomes paragraph 3
     - To whom it may concern,
     - It is my privilege to recommend {first_name}, who has mentored on EduFurther since {member_since_month_year}.
-    - "This year, {mentees} students preparing to study abroad came to {first_name}, and {first_name} gave them {minutes} minutes."
+    - "This year, {mentees} students working on their grad school applications came to {first_name}, and {first_name} gave them {minutes} minutes."
   ps: "P.S. In 2027, {first_name} plans to mentor {goals.mentees} students over {goals.sessions} sessions."
   carousel_post: |
     EduFurther wrote me a letter of recommendation for 2026. Swipe through it, one page at a time.

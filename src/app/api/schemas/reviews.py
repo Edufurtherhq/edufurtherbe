@@ -91,8 +91,8 @@ class ReviewWrite(Normalised):
         ge=VALUABLE_MIN,
         le=VALUABLE_MAX,
         description=(
-            "How valuable the session was in moving the mentee closer to their "
-            "study-abroad goals. `1` is *not valuable at all*, `5` is *extremely "
+            "How much the session moved the mentee's grad school applications "
+            "forward. `1` is *not valuable at all*, `5` is *extremely "
             "valuable*. Stands in for `overall_rating` on reviews written before "
             "it existed."
         ),

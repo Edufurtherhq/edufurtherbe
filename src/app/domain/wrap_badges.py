@@ -24,7 +24,7 @@ from typing import Any, Literal
 from uuid import UUID
 
 from app.domain.analytics import whole
-from app.domain.wrap_figures import AllTime, Tally, top_days
+from app.domain.wrap_figures import Tally, top_days
 from app.domain.wrap_topics import PATHFINDER, WORDSMITH
 
 __all__ = [
@@ -387,18 +387,19 @@ DAY_GUESS_TOP = 2
 CALENDAR_AT_MOST = 4
 #: Mentee cards instead of icons at this many mentees or fewer.
 CARDS_AT_MOST = 6
-#: All-time counts show from this many.
-ALL_TIME_FROM = 10
 
 
-def rules(counts: Tally, all_time: AllTime) -> Rules:
+def rules(counts: Tally) -> Rules:
+    """The owner's call (13 Dec): every letter, light tier included, gets the
+    minutes guess (`minutes_quiz()` scales the slider to the mentor's own
+    minutes) and the all-time counts; the app hides a zero months figure."""
     return Rules(
-        minutes_guess=tier(counts) == "active",
+        minutes_guess=True,
         day_guess=counts.sessions >= DAY_GUESS_SESSIONS and max(counts.weekdays) >= DAY_GUESS_TOP,
         month_view="calendar" if counts.active_months <= CALENDAR_AT_MOST else "bars",
         mentees_view="cards" if counts.mentees <= CARDS_AT_MOST else "icons",
-        show_all_time_mentees=all_time.mentees >= ALL_TIME_FROM,
-        show_all_time_sessions=all_time.sessions >= ALL_TIME_FROM,
+        show_all_time_mentees=True,
+        show_all_time_sessions=True,
         travel=travel(counts.minutes),
     )
 
@@ -416,7 +417,6 @@ class WrapDoc:
 
 def wrap_doc(
     counts: Tally,
-    all_time: AllTime,
     *,
     ranked: Archetype | None,
     approved_year: int,
@@ -429,5 +429,5 @@ def wrap_doc(
         tier=level,
         archetype=ranked if level == "active" else light_archetype(counts),
         stamps=stamps(counts, approved_year, edition_year),
-        rules=rules(counts, all_time),
+        rules=rules(counts),
     )

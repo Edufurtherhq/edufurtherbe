@@ -226,7 +226,10 @@ class WrapTravelRead(_Attrs):
 class WrapRulesRead(_Attrs):
     """The slide rules the app follows; the scenes list already applies the rest."""
 
-    minutes_guess: bool = Field(description="False for a light-tier mentor: no minutes quiz.")
+    minutes_guess: bool = Field(
+        description="True on every letter; the slider in `content.quiz_minutes` is "
+        "scaled to the mentor's own minutes."
+    )
     day_guess: bool = Field(
         description="False under 3 sessions or under 2 on the top day: state the day."
     )
@@ -234,10 +237,8 @@ class WrapRulesRead(_Attrs):
         description="Calendar at 4 active months or fewer."
     )
     mentees_view: Literal["icons", "cards"] = Field(description="Cards at 6 mentees or fewer.")
-    show_all_time_mentees: bool = Field(description="False under 10.")
-    show_all_time_sessions: bool = Field(
-        description="False under 10; with both false, show `first_session_date`."
-    )
+    show_all_time_mentees: bool = Field(description="True on every letter.")
+    show_all_time_sessions: bool = Field(description="True on every letter.")
     travel: WrapTravelRead | None = Field(description="Null under 120 minutes.")
 
 

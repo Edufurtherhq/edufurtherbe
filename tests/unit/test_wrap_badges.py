@@ -29,7 +29,7 @@ from app.domain.wrap_badges import (
     travel,
     wrap_doc,
 )
-from app.domain.wrap_figures import AllTime, Tally
+from app.domain.wrap_figures import Tally
 
 
 def counts(**given: object) -> Tally:
@@ -42,9 +42,6 @@ def counts(**given: object) -> Tally:
         "weekdays": [3, 2, 2, 2, 1, 1, 1],
     }
     return Tally(**(base | given))
-
-
-ALL_TIME = AllTime(months=24, mentees=30, sessions=40)
 
 
 # --------------------------------------------------------------------------
@@ -160,12 +157,9 @@ def test_a_light_mentor_with_no_mapped_topic_has_no_archetype() -> None:
 
 def test_the_doc_takes_the_ranked_archetype_only_when_active() -> None:
     family = {"family_counts": {"wordsmith": 1}}
-    active = wrap_doc(
-        counts(**family), ALL_TIME, ranked=TRUSTED_GUIDE, approved_year=2025, edition_year=2026
-    )
+    active = wrap_doc(counts(**family), ranked=TRUSTED_GUIDE, approved_year=2025, edition_year=2026)
     light = wrap_doc(
         counts(sessions=10, **family),
-        ALL_TIME,
         ranked=ALL_ROUNDER,
         approved_year=2025,
         edition_year=2026,
@@ -288,31 +282,27 @@ def test_travel_picks_a_route_by_hours_and_rounds_trips(
     assert travel(minutes) == expected
 
 
-def test_slide_rules_turn_at_the_doc_s_thresholds() -> None:
+def test_every_letter_gets_the_guess_and_all_time_and_views_turn_at_thresholds() -> None:
     light = rules(
-        counts(sessions=2, mentees=6, months=months(jan=1, feb=1), weekdays=[2, 0, 0, 0, 0, 0, 0]),
-        AllTime(months=3, mentees=9, sessions=10),
+        counts(sessions=2, mentees=6, months=months(jan=1, feb=1), weekdays=[2, 0, 0, 0, 0, 0, 0])
     )
-    busy = rules(
-        counts(mentees=7, months=months(jan=1, feb=1, mar=1, apr=1, may=1)),
-        AllTime(months=3, mentees=10, sessions=9),
-    )
+    busy = rules(counts(mentees=7, months=months(jan=1, feb=1, mar=1, apr=1, may=1)))
 
-    assert (light.minutes_guess, light.day_guess) == (False, False)
+    assert (light.minutes_guess, light.day_guess) == (True, False)
     assert (light.month_view, light.mentees_view) == ("calendar", "cards")
-    assert (light.show_all_time_mentees, light.show_all_time_sessions) == (False, True)
+    assert (light.show_all_time_mentees, light.show_all_time_sessions) == (True, True)
     assert (busy.minutes_guess, busy.day_guess) == (True, True)
     assert (busy.month_view, busy.mentees_view) == ("bars", "icons")
-    assert (busy.show_all_time_mentees, busy.show_all_time_sessions) == (True, False)
+    assert (busy.show_all_time_mentees, busy.show_all_time_sessions) == (True, True)
 
 
 def test_the_day_quiz_needs_three_sessions_and_two_on_the_top_day() -> None:
-    assert rules(counts(sessions=3, weekdays=[2, 1, 0, 0, 0, 0, 0]), ALL_TIME).day_guess
-    assert not rules(counts(sessions=3, weekdays=[1, 1, 1, 0, 0, 0, 0]), ALL_TIME).day_guess
+    assert rules(counts(sessions=3, weekdays=[2, 1, 0, 0, 0, 0, 0])).day_guess
+    assert not rules(counts(sessions=3, weekdays=[1, 1, 1, 0, 0, 0, 0])).day_guess
 
 
 def test_the_four_month_calendar_and_six_mentee_cards_are_inclusive() -> None:
-    four = rules(counts(months=months(jan=1, feb=1, mar=1, apr=1), mentees=6), ALL_TIME)
+    four = rules(counts(months=months(jan=1, feb=1, mar=1, apr=1), mentees=6))
 
     assert (four.month_view, four.mentees_view) == ("calendar", "cards")
 
