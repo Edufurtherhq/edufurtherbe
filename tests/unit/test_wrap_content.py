@@ -311,7 +311,7 @@ def test_the_example_file_for_the_pm_parses() -> None:
 
     entry = parsed.mentors[UUID(int=0)]
     letter = letter_content(entry, LETTER, [])
-    assert letter["letter"][2].startswith("Your notes on statements of purpose")
+    assert letter["letter"][2].startswith("Goodness's notes on statements of purpose")
 
 
 def test_the_platform_words_keep_the_period_and_journeys_line() -> None:
