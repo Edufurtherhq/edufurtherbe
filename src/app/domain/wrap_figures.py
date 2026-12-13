@@ -50,6 +50,7 @@ __all__ = [
     "rating",
     "share_pct",
     "tally",
+    "top_days",
     "top_topic",
     "topic_shares",
 ]
@@ -62,15 +63,19 @@ TOPICS_SHOWN = 5
 RHYTHM_FROM = 3
 
 
-def clear_favourite_day(weekdays: Sequence[int]) -> bool:
-    """The week has a favourite worth naming: ``RHYTHM_FROM`` sessions or
-    more, and one day ahead of every other. The rhythm scene and the day
-    stamp both need it, so neither claims a pattern one session or a tie
-    cannot show."""
+def top_days(weekdays: Sequence[int]) -> frozenset[int]:
+    """The ISO weekdays tied for the most sessions, or none below
+    ``RHYTHM_FROM`` sessions: too few to show a pattern. The rhythm scene and
+    the day stamp both read it, so neither claims what the week cannot show."""
     if sum(weekdays) < RHYTHM_FROM:
-        return False
+        return frozenset()
     most = max(weekdays)
-    return sum(1 for n in weekdays if n == most) == 1
+    return frozenset(day for day, n in enumerate(weekdays, start=1) if n == most)
+
+
+def clear_favourite_day(weekdays: Sequence[int]) -> bool:
+    """The week has one favourite day worth naming (`top_days` holds one)."""
+    return len(top_days(weekdays)) == 1
 
 
 def pct(part: int, total: int) -> int:
@@ -145,11 +150,6 @@ class Tally:
             if day.isoweekday() in tied:
                 return day.isoweekday()
         return min(tied)
-
-    @property
-    def clear_favourite_day(self) -> bool:
-        """`clear_favourite_day` over this year's weekdays."""
-        return clear_favourite_day(self.weekdays)
 
     @property
     def favourite_day_pct(self) -> int:

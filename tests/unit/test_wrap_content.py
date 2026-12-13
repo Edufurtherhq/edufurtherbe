@@ -344,3 +344,20 @@ def test_a_quiz_that_leaves_out_the_real_minutes_is_refused() -> None:
 
     with pytest.raises(FillError, match="real 2160 minutes"):
         content(raw)
+
+
+@pytest.mark.parametrize("name", ["favourite_day", "favourite_day_pct"])
+def test_words_naming_a_favourite_day_need_a_clear_one(name: str) -> None:
+    raw = a_file()
+    raw["mentors"][0]["personal_line"] = f"Your favourite day: {{{name}}}."
+    tied = replace(GOODNESS, sessions=4, weekdays=[0, 0, 0, 0, 0, 2, 2])
+
+    with pytest.raises(FillError, match=name):
+        content(raw, replace(LETTER, figures=tied))
+
+
+def test_a_clear_favourite_day_fills_its_name() -> None:
+    raw = a_file()
+    raw["mentors"][0]["personal_line"] = "{favourite_day}, {favourite_day_pct}% of sessions."
+
+    assert content(raw)["letter"][2] == "Wednesday, 33% of sessions."

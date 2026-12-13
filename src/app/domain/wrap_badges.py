@@ -16,7 +16,7 @@ returning mentees, minutes and topics are completed sessions only (owner,
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from fractions import Fraction
@@ -24,7 +24,7 @@ from typing import Any, Literal
 from uuid import UUID
 
 from app.domain.analytics import whole
-from app.domain.wrap_figures import AllTime, Tally
+from app.domain.wrap_figures import AllTime, Tally, top_days
 from app.domain.wrap_topics import PATHFINDER, WORDSMITH
 
 __all__ = [
@@ -314,18 +314,22 @@ _WEEKEND = Badge(
 _DAYS = (_WEEK_OPENER, _MIDWEEK, _MIDWEEK, _MIDWEEK, _FRIDAY, _WEEKEND, _WEEKEND)
 
 
-def day_badge(favourite_day: int) -> Badge:
-    """By the favourite day (`Tally.favourite_day`, whose tie takes the latest
-    tied session's day)."""
-    return _DAYS[favourite_day - 1]
+def day_badge(weekdays: Sequence[int]) -> Badge | None:
+    """The day stamp names a part of the week, not one day: it is earned when
+    every day tied for the most sessions (`top_days`) earns the same stamp, so
+    nine Saturdays and nine Sundays are a Weekend Hero. ``None`` when the tie
+    spans two stamps or the year is too short to show a pattern."""
+    earned = {_DAYS[day - 1] for day in top_days(weekdays)}
+    return earned.pop() if len(earned) == 1 else None
 
 
 def stamps(counts: Tally, approved_year: int, edition_year: int) -> list[Badge]:
-    """Slot 1 joining, 2 activity, 3 day when the week has a clear favourite
-    (`Tally.clear_favourite_day`); else only the first two."""
+    """Slot 1 joining, 2 activity, 3 day when the week earns one
+    (`day_badge`); else only the first two."""
     badges = [joining_badge(approved_year, edition_year), activity_badge(counts.months)]
-    if counts.clear_favourite_day:
-        badges.append(day_badge(counts.favourite_day))
+    day = day_badge(counts.weekdays)
+    if day is not None:
+        badges.append(day)
     return badges
 
 

@@ -201,14 +201,21 @@ def test_the_joining_badge_is_by_approval_year(approved: int, key: str, name: st
     )
 
 
+def on(day: int) -> list[int]:
+    """A week of three sessions, all on ISO weekday ``day``."""
+    return [3 if n == day else 0 for n in range(1, 8)]
+
+
 def test_the_badges_carry_the_doc_s_words() -> None:
     assert (
         joining_badge(2026, 2026).line == "You joined this year and made it count from the start."
     )
-    assert day_badge(3).line == (
+    midweek = day_badge(on(3))
+    assert midweek is not None
+    assert midweek.line == (
         "Right in the middle of a busy week, you made time for someone else's future."
     )
-    assert day_badge(3).name == "Midweek MVP"
+    assert midweek.name == "Midweek MVP"
 
 
 @pytest.mark.parametrize(
@@ -224,7 +231,9 @@ def test_the_badges_carry_the_doc_s_words() -> None:
     ],
 )
 def test_the_day_badge_is_by_favourite_day(day: int, key: str) -> None:
-    assert day_badge(day).key == key
+    badge = day_badge(on(day))
+    assert badge is not None
+    assert badge.key == key
 
 
 def months(**by_month: int) -> list[int]:
@@ -249,7 +258,9 @@ def test_the_activity_badge_is_the_busiest_period(year: list[int], key: str) -> 
 
 def test_period_labels_use_an_en_dash() -> None:
     assert activity_badge(months(dec=1)).sub == "Aug\u2013Dec"
-    assert day_badge(2).sub == "Tue\u2013Thu"
+    midweek = day_badge(on(2))
+    assert midweek is not None
+    assert midweek.sub == "Tue\u2013Thu"
 
 
 # --------------------------------------------------------------------------
@@ -320,3 +331,29 @@ def test_a_clear_favourite_day_from_three_sessions_earns_the_day_stamp() -> None
     year = counts(sessions=3, weekdays=[2, 0, 0, 0, 0, 1, 0])
 
     assert [b.key for b in stamps(year, 2025, 2026)][2] == "week_opener"
+
+
+@pytest.mark.parametrize(
+    ("weekdays", "key"),
+    [
+        ([0, 0, 0, 0, 0, 9, 9], "weekend_hero"),  # Saturday and Sunday tied: both weekend
+        ([0, 2, 2, 0, 0, 0, 0], "midweek_mvp"),  # Tuesday and Wednesday tied: both midweek
+    ],
+)
+def test_a_tie_whose_days_earn_one_stamp_earns_it(weekdays: list[int], key: str) -> None:
+    year = counts(sessions=sum(weekdays), weekdays=weekdays)
+
+    assert [b.key for b in stamps(year, 2025, 2026)][2:] == [key]
+
+
+@pytest.mark.parametrize(
+    "weekdays",
+    [
+        [2, 0, 0, 0, 0, 2, 0],  # Monday and Saturday tied: two different stamps
+        [0, 0, 0, 0, 0, 1, 1],  # both weekend, but two sessions are not a pattern
+    ],
+)
+def test_a_tie_across_stamps_or_too_few_sessions_earns_no_day_stamp(weekdays: list[int]) -> None:
+    year = counts(sessions=sum(weekdays), weekdays=weekdays)
+
+    assert [b.category for b in stamps(year, 2025, 2026)] == ["joining", "activity"]
