@@ -162,6 +162,7 @@ async def test_the_letter_is_the_mentor_s_own_year_in_the_team_s_words(
     ]
     assert body["content"]["quotes"][0]["first_name"].startswith("Zeb")
     assert body["content"]["carousel_quote_review_id"] == review
+    assert body["content"]["body_max_words"] == 160
     # Computed by the server (contract v2, 12 Dec).
     assert body["tier"] == "light"
     assert body["content"]["archetype"] is None
@@ -796,3 +797,25 @@ async def test_a_seal_made_since_the_letter_was_read_is_answered_sealed(
 
         assert sealed_at is not None
         assert again.sealed_at == sealed_at
+
+
+async def test_the_letter_ends_with_the_closings_the_mentor_earns(
+    db_engine: AsyncEngine, client: httpx.AsyncClient, letter: str, tmp_path: Any
+) -> None:
+    mentor, auth = await a_letter(db_engine, tmp_path, letter)
+    raw = content_file(letter, mentor)
+    raw["defaults"]["closings"] = {
+        "recommend_named": "We call {first_name} {archetype_name}.",
+        "recommend": "We recommend {first_name} without reservation.",
+    }
+    assert await load(db_engine, tmp_path, letter, raw) == EXIT_OK
+
+    body = (await client.get(f"{BASE}/{letter}/me", headers=auth)).json()
+
+    archetype = body["content"]["archetype"]
+    expected = (
+        "We recommend Goodness without reservation."
+        if archetype is None
+        else f"We call Goodness {archetype['name'][0].lower()}{archetype['name'][1:]}."
+    )
+    assert body["content"]["letter"][-1] == expected

@@ -30,6 +30,14 @@ defaults:                       # every mentor gets these unless their entry say
   # quiz_minutes, goals_start and goals_step: leave out to have them worked out
   # (quiz max = minutes x 1.5; goals start at 2026 + 20%).
   goals_step: {mentees: 1, hours: 5, sessions: 1}
+  # closings: the design's closing sentences, by key; the server adds the ones
+  # each mentor earns and keeps the body within 160 words (P.S. not counted).
+  # Keys: founding, put_into_words, momentum, five_star_quote, five_star_all,
+  # five_star_one, mentee_quote, share, anchor, recommend_named, recommend.
+  # Only closings may use {review_text}, {one_in} and {archetype_name}.
+  # closings:
+  #   recommend_named: "We call {first_name} {archetype_name}, and we recommend {first_name} without reservation."
+  #   recommend: "We recommend {first_name} without reservation."
 
 mentors:
   - mentor_id: 00000000-0000-0000-0000-000000000000   # users.id, from the report
