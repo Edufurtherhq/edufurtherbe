@@ -181,12 +181,12 @@ async def test_the_letter_is_the_mentor_s_own_year_in_the_team_s_words(
         "icon": "star",
     }
     assert body["rules"] == {
-        "minutes_guess": False,
+        "minutes_guess": True,
         "day_guess": True,
         "month_view": "calendar",
         "mentees_view": "cards",
-        "show_all_time_mentees": False,
-        "show_all_time_sessions": False,
+        "show_all_time_mentees": True,
+        "show_all_time_sessions": True,
         "travel": {"route": "lagos_london", "count": 1, "almost": True},
     }
     reviewer = body["content"]["quotes"][0]["first_name"]
