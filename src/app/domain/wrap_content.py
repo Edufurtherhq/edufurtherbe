@@ -24,6 +24,12 @@ quotes; an unknown placeholder, or a ``{goals.*}`` one outside ``ps``; a quiz th
 ``min <= start <= max``. The audience and review checks need the database and
 are `infra.db.wrap_content`'s.
 
+**Closings** (owner, 13 Dec): ``closings`` names the words of the design's
+closing sentences, key by key (`wrap_closings.CLOSING_KEYS`); the server
+decides which this mentor earns and keeps the body within
+`wrap_closings.BODY_MAX_WORDS`. Their own placeholders (``{review_text}``,
+``{one_in}``, ``{archetype_name}``) are refused anywhere else.
+
 **Placeholders are matched, never evaluated.** A brace pair must hold exactly
 one known name; text is never passed to ``str.format``, so a file cannot reach
 an attribute. Everything is filled on the server: the frontend never fills one.
@@ -38,6 +44,16 @@ from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
+from app.domain.wrap_badges import WrapDoc
+from app.domain.wrap_closings import (
+    BODY_MAX_WORDS,
+    CLOSING_KEYS,
+    CLOSING_PLACEHOLDERS,
+    earned,
+    fitted,
+    given,
+    words,
+)
 from app.domain.wrap_figures import (
     CLASS_PERIOD_MINUTES,
     GOAL_LIMITS,
@@ -63,6 +79,7 @@ __all__ = [
     "check_quiz",
     "fill",
     "letter_content",
+    "over_limit",
     "parse_file",
     "placeholders_in",
     "ps_line",
@@ -111,7 +128,7 @@ MAX_SHIPPED = 10
 UNIT_LABELS = {LECTURE_MINUTES: "university lectures", CLASS_PERIOD_MINUTES: "class periods"}
 
 _TEXT_KEYS = ("personal_line", "carousel_post", "banner_body", "ps")
-_OBJECT_KEYS = ("comparison", "quiz_minutes", "goals_start", "goals_step")
+_OBJECT_KEYS = ("comparison", "quiz_minutes", "goals_start", "goals_step", "closings")
 #: What ``defaults`` may hold.
 DEFAULT_KEYS = frozenset({"letter", "carousel_post", "banner_body", "ps", *_OBJECT_KEYS})
 #: What a mentor entry may hold.
@@ -133,6 +150,7 @@ _FIELDS = {
     "quiz_minutes": ((), ("min", "max", "step", "start", "tolerance")),
     "goals_start": ((), ("mentees", "hours", "sessions")),
     "goals_step": ((), ("mentees", "hours", "sessions")),
+    "closings": ((), CLOSING_KEYS),
 }
 
 
@@ -168,12 +186,16 @@ def placeholders_in(text: str) -> list[str]:
     return _BRACED.findall(text)
 
 
-def _check_text(value: Any, where: str, problems: _Problems, *, goals: bool = False) -> None:
+def _check_text(
+    value: Any, where: str, problems: _Problems, *, goals: bool = False, closing: bool = False
+) -> None:
     if not isinstance(value, str) or not value.strip():
         problems.add(where, "must be non-empty text")
         return
     for name in placeholders_in(value):
-        if name not in PLACEHOLDERS:
+        if name in CLOSING_PLACEHOLDERS and not closing:
+            problems.add(where, f"{{{name}}} is only for closings")
+        elif name not in PLACEHOLDERS and name not in CLOSING_PLACEHOLDERS:
             problems.add(where, f"unknown placeholder {{{name}}}")
         elif name in GOAL_PLACEHOLDERS and not goals:
             problems.add(where, f"{{{name}}} is only for ps, once goals are set")
@@ -231,6 +253,12 @@ def _check_entry(entry: Mapping[str, Any], where: str, problems: _Problems) -> N
                     _check_text(paragraph, f"{at}[{i}]", problems)
         elif key in _TEXT_KEYS:
             _check_text(value, at, problems, goals=key == "ps")
+        elif key == "closings":
+            _check_fields(value, key, at, problems, require=False)
+            if isinstance(value, Mapping):
+                for name, sentence in value.items():
+                    if name in CLOSING_KEYS:
+                        _check_text(sentence, f"{at}.{name}", problems, closing=True)
         elif key in ("comparison", "quiz_minutes", "goals_start", "goals_step"):
             _check_fields(value, key, at, problems, require=False)
             if isinstance(value, Mapping):
@@ -423,6 +451,9 @@ class LetterValues:
     #: time zone.
     member_since: tuple[int, int]
     profile_link: str
+    #: What the server computed for the letter: the closings read its
+    #: archetype and stamps.
+    doc: WrapDoc
 
 
 def _number(value: int) -> str:
@@ -522,13 +553,17 @@ def letter_content(
     f = letter.figures
     compared = _comparison(stored.get("comparison", {}), f.minutes)
     values = _values(letter, compared["count"], None)
-    paragraphs = [fill(p, values) for p in stored["letter"]]
-    if "personal_line" in stored:
-        paragraphs.insert(2, fill(stored["personal_line"], values))
+    closings = stored.get("closings", {})
+    sentences = [
+        (closing, fill(closings[closing.key], {**values, **closing.values}))
+        for closing in given(closings, earned(f, letter.doc))
+    ]
+    paragraphs = fitted(_paragraphs(stored, values), sentences, BODY_MAX_WORDS)
     quiz = {**_quiz_defaults(f.minutes), **stored.get("quiz_minutes", {})}
     check_quiz(quiz, f.minutes)
     return {
         "letter": paragraphs,
+        "body_max_words": BODY_MAX_WORDS,
         "comparison": {**compared, "closing": fill(stored["comparison"]["closing"], values)},
         "quiz_minutes": quiz,
         "goals": _goals(stored, f),
@@ -537,6 +572,23 @@ def letter_content(
         "quotes": list(quotes),
         "carousel_quote_review_id": _served(stored.get("carousel_quote_review_id"), quotes),
     }
+
+
+def _paragraphs(stored: Mapping[str, Any], values: Mapping[str, str | None]) -> list[str]:
+    """The PM's paragraphs, filled, the personal line the third."""
+    paragraphs = [fill(p, values) for p in stored["letter"]]
+    if "personal_line" in stored:
+        paragraphs.insert(2, fill(stored["personal_line"], values))
+    return paragraphs
+
+
+def over_limit(stored: Mapping[str, Any], letter: LetterValues) -> int | None:
+    """The word count of the PM's own paragraphs when they run over
+    `BODY_MAX_WORDS` by themselves, which no dropped closing can fix; else
+    ``None``. `FillError` as `letter_content`."""
+    compared = _comparison(stored.get("comparison", {}), letter.figures.minutes)
+    count = sum(words(p) for p in _paragraphs(stored, _values(letter, compared["count"], None)))
+    return count if count > BODY_MAX_WORDS else None
 
 
 def _quiz_defaults(minutes: int) -> dict[str, int]:

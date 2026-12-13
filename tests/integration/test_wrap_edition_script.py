@@ -703,3 +703,17 @@ async def test_a_ps_naming_a_hidden_figure_is_refused_at_load(
     assert await load(db_engine, tmp_path, letter, raw) == EXIT_REFUSED
 
     assert "{rating} has no value for this mentor" in capsys.readouterr().out
+
+
+async def test_a_letter_body_over_the_word_limit_is_refused_at_load(
+    db_engine: AsyncEngine, letter: str, tmp_path: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    mentor, _ = await held_in_march(db_engine)
+    raw = content_file(letter, mentor, personal_line=" ".join(["word"] * 156))
+    capsys.readouterr()
+
+    assert await load(db_engine, tmp_path, letter, raw) == EXIT_REFUSED
+
+    # 156 and the three paragraphs' 9 words; the P.S. is not counted.
+    assert "the letter body is 165 words; at most 160" in capsys.readouterr().out
+    assert await stored(db_engine, letter) == {}

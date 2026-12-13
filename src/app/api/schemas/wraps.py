@@ -333,7 +333,11 @@ class WrapContentRead(BaseModel):
         description="Null for a light-tier mentor with no mapped topic: skip the reveal."
     )
     stamps: list[WrapStampRead]
-    letter: list[str] = Field(description="Paragraphs; the personal line is the third.")
+    letter: list[str] = Field(
+        description="Paragraphs; the personal line is the third, then any closing "
+        "sentences the mentor earns. Within `body_max_words` words."
+    )
+    body_max_words: int = Field(description="The letter body's word limit, P.S. excluded.")
     comparison: WrapComparisonRead
     quiz_minutes: WrapQuizRead
     goals: WrapGoalsSetupRead

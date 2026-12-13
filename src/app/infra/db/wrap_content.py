@@ -24,12 +24,14 @@ from app.domain.enums import WrapKind
 from app.domain.mentor_stats import Window
 from app.domain.messages import app_url, tracked
 from app.domain.slugs import profile_path
+from app.domain.wrap_closings import BODY_MAX_WORDS
 from app.domain.wrap_content import (
     ContentError,
     ContentFile,
     FillError,
     LetterValues,
     letter_content,
+    over_limit,
     ps_line,
 )
 from app.domain.wrap_figures import GOAL_STEPS
@@ -76,6 +78,7 @@ def letter_values(wrap: MentorWrap, year: int, app_base_url: str) -> LetterValue
         figures=wrap.figures,
         member_since=(joined.year, joined.month),
         profile_link=link,
+        doc=wrap.doc,
     )
 
 
@@ -91,8 +94,11 @@ def fill_problem(
         letter_content(entry, values, [])
         # The P.S. fills once goals are set; any goals show whether it can.
         ps_line(entry, values, GOAL_STEPS)
+        count = over_limit(entry, values)
     except FillError as unfillable:
         return str(unfillable)
+    if count is not None:
+        return f"the letter body is {count} words; at most {BODY_MAX_WORDS}, P.S. not counted"
     return None
 
 

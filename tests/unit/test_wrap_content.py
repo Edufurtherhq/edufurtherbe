@@ -8,7 +8,7 @@ from uuid import UUID, uuid4
 
 import pytest
 import yaml
-from tests.unit.test_wrap_scenes import GOODNESS, MUHAMMAD
+from tests.unit.test_wrap_scenes import ACTIVE, GOODNESS, MUHAMMAD
 
 from app.domain.wrap_content import (
     ContentError,
@@ -68,6 +68,7 @@ LETTER = LetterValues(
     figures=GOODNESS,
     member_since=(2024, 9),
     profile_link="https://app.example.test/mentors/goodness",
+    doc=ACTIVE,
 )
 
 
