@@ -140,3 +140,31 @@ def test_a_retired_key_switched_off_or_hidden_still_hides_its_successor(old: str
     assert new not in scenes(GOODNESS, ACTIVE, switched)
     assert new not in scenes(GOODNESS, ACTIVE, FLAGS, hidden=[old])
     assert new in scenes(GOODNESS, ACTIVE, FLAGS)
+
+
+def _week(*weekdays: int) -> LetterFigures:
+    return replace(GOODNESS, sessions=sum(weekdays), weekdays=list(weekdays))
+
+
+@pytest.mark.parametrize(
+    "weekdays",
+    [
+        (1, 0, 0, 0, 0, 1, 1),  # three sessions, three days: no favourite
+        (0, 0, 0, 1, 0, 0, 0),  # one session is not a pattern
+        (2, 2, 0, 0, 0, 0, 0),  # four sessions, two days tied
+    ],
+)
+def test_the_rhythm_scene_needs_a_clear_favourite_day(weekdays: tuple[int, ...]) -> None:
+    figures = _week(*weekdays)
+
+    shown = scenes(figures, ACTIVE, FLAGS)
+
+    assert "rhythm" not in shown
+    assert "rhythm" not in carousel_pages(shown, figures)
+
+
+def test_three_sessions_with_one_day_ahead_play_the_rhythm_scene() -> None:
+    figures = _week(2, 0, 0, 0, 0, 1, 0)
+
+    assert "rhythm" in scenes(figures, ACTIVE, FLAGS)
+    assert "rhythm" in carousel_pages(scenes(figures, ACTIVE, FLAGS), figures)

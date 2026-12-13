@@ -440,6 +440,26 @@ async def test_the_joining_badge_is_by_first_approval_else_joining_the_platform(
     assert by_id[unrecorded].doc.stamps[0].key == "class_of"
 
 
+async def test_member_since_is_the_first_approval_like_the_joining_stamp(
+    db_engine: AsyncEngine,
+) -> None:
+    # Signed up one year, approved the next: mentoring starts at approval, so
+    # the member-since page, its months and the stamp all say the same date.
+    mentor = await make_public_mentor(db_engine, f"wrap-since-{uuid4()}")
+    await add_session(db_engine, mentor, starts_at=at("2022-04-04"))
+    await sql(
+        db_engine, "UPDATE users SET created_at = :at WHERE id = :u", at=at("2020-07-25"), u=mentor
+    )
+    await status_event(db_engine, mentor, "approved", by=None, at=at("2021-01-04"))
+
+    wrap = (await figures(db_engine))[mentor]
+
+    assert wrap.member_since == at("2021-01-04")
+    # 4 Jan 2021 to 18 Dec 2022 (NOW): 23 whole months, not 28 from sign-up.
+    assert wrap.figures.all_time.months == 23
+    assert (wrap.doc.stamps[0].key, wrap.doc.stamps[0].sub) == ("early_believer", "Joined 2021")
+
+
 async def test_archetypes_rank_every_active_mentor_and_light_ones_by_family(
     db_engine: AsyncEngine,
 ) -> None:

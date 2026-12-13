@@ -420,7 +420,8 @@ class LetterValues:
 
     first_name: str
     figures: LetterFigures
-    #: ``YYYY-MM`` of when they joined, in their own time zone.
+    #: ``YYYY-MM`` of when they began mentoring (first approval), in their own
+    #: time zone.
     member_since: tuple[int, int]
     profile_link: str
 

@@ -112,6 +112,8 @@ class MentorWrap:
     mentor_id: UUID
     first_name: str | None
     handle: str | None
+    #: The first approval, else the account's creation: when they began
+    #: mentoring, as the letter's "has mentored on EduFurther since" says.
     member_since: dt.datetime
     #: The time zone months and weekdays were counted in.
     zone: ZoneInfo
@@ -310,9 +312,12 @@ async def _figures(
             await session.execute(select(*window_summary(mentor, reviews_window(window))))
         ).one()
         sessions, mentees, first = await _all_time(session, mentor)
+        # The one "joined" date: mentoring starts at the first approval (the
+        # account's creation when none is on record). Member since, its months
+        # and the joining stamp all read it, so they cannot disagree.
         approved = await _approved_at(session, mentor) or person.created_at
         all_time = AllTime(
-            months=months_between(person.created_at, until),
+            months=months_between(approved, until),
             mentees=mentees,
             sessions=sessions,
         )
@@ -339,7 +344,7 @@ async def _figures(
                 mentor_id=mentor,
                 first_name=person.first_name,
                 handle=person.slug,
-                member_since=person.created_at,
+                member_since=approved,
                 zone=zone,
                 zone_fallback=fallback,
                 figures=figures,

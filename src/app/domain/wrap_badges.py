@@ -321,12 +321,12 @@ def day_badge(favourite_day: int) -> Badge:
 
 
 def stamps(counts: Tally, approved_year: int, edition_year: int) -> list[Badge]:
-    """Slot 1 joining, 2 activity, 3 day."""
-    return [
-        joining_badge(approved_year, edition_year),
-        activity_badge(counts.months),
-        day_badge(counts.favourite_day),
-    ]
+    """Slot 1 joining, 2 activity, 3 day when the week has a clear favourite
+    (`Tally.clear_favourite_day`); else only the first two."""
+    badges = [joining_badge(approved_year, edition_year), activity_badge(counts.months)]
+    if counts.clear_favourite_day:
+        badges.append(day_badge(counts.favourite_day))
+    return badges
 
 
 @dataclass(frozen=True, slots=True)

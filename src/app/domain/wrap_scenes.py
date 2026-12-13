@@ -18,7 +18,7 @@ from collections.abc import Collection, Mapping
 from typing import Any
 
 from app.domain.wrap_badges import WrapDoc
-from app.domain.wrap_figures import LetterFigures
+from app.domain.wrap_figures import LetterFigures, clear_favourite_day
 from app.domain.wraps import SCENES
 
 __all__ = [
@@ -74,6 +74,8 @@ RETURNING_FROM = 3
 
 def _shows(scene: str, figures: LetterFigures, doc: WrapDoc, flags: Mapping[str, Any]) -> bool:
     """The scene's own show rule, before any switch or override."""
+    if scene == "rhythm":
+        return clear_favourite_day(figures.weekdays)
     if scene == "returning":
         return figures.returning >= RETURNING_FROM
     if scene == "share":

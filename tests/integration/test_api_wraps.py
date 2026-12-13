@@ -69,8 +69,11 @@ async def switch(engine: AsyncEngine, key: str, *switches: str) -> None:
 async def a_letter(
     engine: AsyncEngine, tmp_path: Any, key: str, *, live: bool = True, **entry: Any
 ) -> tuple[uuid.UUID, dict[str, str]]:
-    """A letter mentor with words loaded; ``live``: the edition goes live."""
-    mentor, _ = await held_in_march(engine, reviewed=entry.pop("reviewed", None))
+    """A letter mentor with words loaded; ``live``: the edition goes live;
+    ``wednesdays=3`` gives the week a clear favourite, so the rhythm scene plays."""
+    mentor, _ = await held_in_march(
+        engine, reviewed=entry.pop("reviewed", None), wednesdays=entry.pop("wednesdays", 1)
+    )
     words = entry.pop("words", None)
     raw = content_file(key, mentor, **entry)
     if words is not None:
@@ -124,7 +127,9 @@ def assert_no_letter(response: httpx.Response) -> None:
 async def test_the_letter_is_the_mentor_s_own_year_in_the_team_s_words(
     db_engine: AsyncEngine, client: httpx.AsyncClient, letter: str, tmp_path: Any
 ) -> None:
-    mentor, auth = await a_letter(db_engine, tmp_path, letter, reviewed=QUOTE)
+    # Three Wednesdays: a week with a clear favourite, so the day stamp and
+    # the rhythm scene are in (`test_one_session_has_no_favourite_day` below).
+    mentor, auth = await a_letter(db_engine, tmp_path, letter, reviewed=QUOTE, wednesdays=3)
     review = await review_of(db_engine, mentor)
     raw = content_file(letter, mentor, quote_review_ids=[review], carousel_quote_review_id=review)
     assert await load(db_engine, tmp_path, letter, raw) == EXIT_OK
@@ -139,11 +144,12 @@ async def test_the_letter_is_the_mentor_s_own_year_in_the_team_s_words(
     assert body["mentor"]["first_name"] == "Goodness"
     assert body["mentor"]["profile_url"].startswith(f"{APP}/mentors/")
     assert "utm_content=carousel" in body["mentor"]["profile_url"]
-    assert body["figures"]["minutes"] == 60
-    assert body["figures"]["sessions"] == 1
+    assert body["figures"]["minutes"] == 180
+    assert body["figures"]["sessions"] == 3
     assert body["scenes"][0] == "envelope"
     assert "reviews" in body["scenes"] and "rating" not in body["scenes"]
     assert "archetype" not in body["scenes"] and "stamps" in body["scenes"]
+    assert "rhythm" in body["scenes"] and "rhythm" in body["carousel_pages"]
     assert body["carousel_pages"][0] == "letter"
     assert body["content"]["letter"][1] == "I recommend Goodness."
     assert body["content"]["quotes"] == [
@@ -176,12 +182,12 @@ async def test_the_letter_is_the_mentor_s_own_year_in_the_team_s_words(
     }
     assert body["rules"] == {
         "minutes_guess": False,
-        "day_guess": False,
+        "day_guess": True,
         "month_view": "calendar",
         "mentees_view": "cards",
         "show_all_time_mentees": False,
         "show_all_time_sessions": False,
-        "travel": None,
+        "travel": {"route": "lagos_london", "count": 1, "almost": True},
     }
     assert body["reviews"] == [
         {"id": review, "text": QUOTE, "stars": 5.0, "written_on": "2019-03-20"}
@@ -189,7 +195,7 @@ async def test_the_letter_is_the_mentor_s_own_year_in_the_team_s_words(
     figures = body["figures"]
     assert figures["top_pct"] is None and figures["share_pct"] is None
     assert figures["no_show_sessions"] == 0
-    assert figures["session_dates"] == ["2019-03-06"]
+    assert figures["session_dates"] == ["2019-03-06", "2019-03-13", "2019-03-20"]
     assert figures["first_session_date"] == "2019-03-06"
     assert figures["top_topic"] is None
     assert [t["key"] for t in figures["topic_options"]] == [
@@ -209,6 +215,18 @@ async def test_the_letter_is_the_mentor_s_own_year_in_the_team_s_words(
         "ps": None,
         "sealed_at": None,
     }
+
+
+async def test_one_session_has_no_favourite_day(
+    db_engine: AsyncEngine, client: httpx.AsyncClient, letter: str, tmp_path: Any
+) -> None:
+    _, auth = await a_letter(db_engine, tmp_path, letter)
+
+    body = (await client.get(f"{BASE}/{letter}/me", headers=auth)).json()
+
+    assert body["figures"]["sessions"] == 1
+    assert "rhythm" not in body["scenes"] and "rhythm" not in body["carousel_pages"]
+    assert [s["category"] for s in body["content"]["stamps"]] == ["joining", "activity"]
 
 
 async def test_reading_writes_nothing(
@@ -513,7 +531,7 @@ async def test_dismissing_the_banner_does_not_open_the_letter(
 async def test_quiz_answers_are_kept_for_metrics(
     db_engine: AsyncEngine, client: httpx.AsyncClient, letter: str, tmp_path: Any
 ) -> None:
-    mentor, auth = await a_letter(db_engine, tmp_path, letter)
+    mentor, auth = await a_letter(db_engine, tmp_path, letter, wednesdays=3)
     route = f"{BASE}/{letter}/me/state"
 
     # This mentor has no topics, so no topics scene: its answer is refused below.
@@ -552,7 +570,7 @@ async def test_a_state_the_letter_cannot_take_is_422_and_writes_nothing(
     tmp_path: Any,
     body: dict[str, Any],
 ) -> None:
-    mentor, auth = await a_letter(db_engine, tmp_path, letter)
+    mentor, auth = await a_letter(db_engine, tmp_path, letter, wednesdays=3)
 
     response = await client.patch(f"{BASE}/{letter}/me/state", headers=auth, json=body)
 
@@ -563,7 +581,7 @@ async def test_a_state_the_letter_cannot_take_is_422_and_writes_nothing(
 async def test_a_quiz_answer_while_quizzes_are_off_is_422(
     db_engine: AsyncEngine, client: httpx.AsyncClient, letter: str, tmp_path: Any
 ) -> None:
-    mentor, auth = await a_letter(db_engine, tmp_path, letter)
+    mentor, auth = await a_letter(db_engine, tmp_path, letter, wednesdays=3)
     await switch(db_engine, letter, "quizzes=off")
 
     response = await client.patch(
