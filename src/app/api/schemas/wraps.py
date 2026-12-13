@@ -242,12 +242,16 @@ class WrapRulesRead(_Attrs):
 
 
 class WrapReviewRead(_Attrs):
-    """A published review with words; never who wrote it."""
+    """A published review with words, and its reviewer's first name."""
 
     id: str = Field(description="The review's id, as `content.quotes` name reviews.")
     text: str
     stars: float | None = Field(description="Its rating out of 5.")
     written_on: dt.date
+    mentee_first_name: str | None = Field(
+        description="The reviewer's first name, as on the public profile; null once "
+        "they left or have none. For the private letter only."
+    )
 
 
 class WrapArchetypeRead(BaseModel):

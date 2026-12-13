@@ -366,8 +366,8 @@ def rating(count: int, mean: Decimal | float | None) -> Rating | None:
 
 @dataclass(frozen=True, slots=True)
 class WrittenReview:
-    """A published review with words, as the reviews scene shows it: never
-    who wrote it."""
+    """A published review with words, as the reviews scene shows it, with
+    its reviewer's first name and nothing more of who wrote it."""
 
     #: The review's id, as `content.quotes` name reviews.
     id: str
@@ -376,6 +376,8 @@ class WrittenReview:
     stars: float | None
     #: When it was written, in the mentor's time zone.
     written_on: dt.date
+    #: The reviewer's first name; ``None`` once they left or have none.
+    mentee_first_name: str | None
 
 
 #: The reviews scene shows at most this many, the newest first.

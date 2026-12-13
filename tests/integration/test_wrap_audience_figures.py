@@ -372,7 +372,7 @@ async def review(
     )
 
 
-async def test_the_reviews_are_the_three_newest_with_words_and_no_reviewer(
+async def test_the_reviews_are_the_three_newest_with_words_and_the_reviewer_first_name(
     db_engine: AsyncEngine,
 ) -> None:
     mentor = await a_mentor(db_engine)
@@ -390,10 +390,10 @@ async def test_the_reviews_are_the_three_newest_with_words_and_no_reviewer(
 
     # Each names its review, as a quote does; the API test matches one to its row.
     assert len({UUID(r.id) for r in reviews}) == 3
-    assert [(r.text, r.stars, r.written_on) for r in reviews] == [
-        ("Fourth.", 5.0, dt.date(2022, 6, 1)),
-        ("Third.", 5.0, dt.date(2022, 5, 1)),
-        ("Second.", 4.0, dt.date(2022, 3, 1)),
+    assert [(r.text, r.stars, r.written_on, r.mentee_first_name) for r in reviews] == [
+        ("Fourth.", 5.0, dt.date(2022, 6, 1), "Ada"),
+        ("Third.", 5.0, dt.date(2022, 5, 1), "Ada"),
+        ("Second.", 4.0, dt.date(2022, 3, 1), "Ada"),
     ]
 
 
