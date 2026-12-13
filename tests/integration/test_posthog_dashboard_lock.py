@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.posthog_fakes import FakePostHog
 
 from app.infra.db.engine import create_session_factory
+from app.infra.posthog_dashboards.definitions import DASHBOARDS
 from app.infra.posthog_dashboards.run import SYNC_LOCK, sync_dashboards
 from conftest import add_user
 
@@ -35,6 +36,6 @@ async def test_a_run_beside_a_running_one_writes_nothing_and_the_next_one_runs(
 
     assert plan is not None
     assert plan.internal == 1
-    assert len(posthog.rows["insights"]) == plan.counts()["created"] - 5
+    assert len(posthog.rows["insights"]) == plan.counts()["created"] - len(DASHBOARDS)
     exclusion = posthog.rows["insights"][0]["query"]["source"]["properties"][0]["key"]
     assert str(demo) in exclusion
