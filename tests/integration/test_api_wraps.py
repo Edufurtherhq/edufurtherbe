@@ -189,8 +189,16 @@ async def test_the_letter_is_the_mentor_s_own_year_in_the_team_s_words(
         "show_all_time_sessions": False,
         "travel": {"route": "lagos_london", "count": 1, "almost": True},
     }
+    reviewer = body["content"]["quotes"][0]["first_name"]
+    assert reviewer.startswith("Zeb")
     assert body["reviews"] == [
-        {"id": review, "text": QUOTE, "stars": 5.0, "written_on": "2019-03-20"}
+        {
+            "id": review,
+            "text": QUOTE,
+            "stars": 5.0,
+            "written_on": "2019-03-20",
+            "mentee_first_name": reviewer,
+        }
     ]
     figures = body["figures"]
     assert figures["top_pct"] is None and figures["share_pct"] is None
@@ -205,7 +213,7 @@ async def test_the_letter_is_the_mentor_s_own_year_in_the_team_s_words(
         "school-program-selection",
         "scholarships-financial-aid",
     ]
-    assert QUOTE not in str(figures) and "Zeb" not in str(body["reviews"])
+    assert QUOTE not in str(figures)
     assert body["state"] == {
         "first_opened_at": None,
         "last_scene_key": None,
@@ -726,6 +734,22 @@ async def test_a_quote_whose_reviewer_left_or_has_no_name_is_dropped(
     content = (await client.get(f"{BASE}/{letter}/me", headers=auth)).json()["content"]
 
     assert content["quotes"] == []
+
+
+@pytest.mark.parametrize("gone", sorted(GONE))
+async def test_a_review_whose_reviewer_left_or_has_no_name_stays_without_a_name(
+    db_engine: AsyncEngine, client: httpx.AsyncClient, letter: str, tmp_path: Any, gone: str
+) -> None:
+    mentor, auth = await a_letter(db_engine, tmp_path, letter, reviewed=QUOTE)
+    review = await review_of(db_engine, mentor)
+    async with db_engine.begin() as conn:
+        await conn.execute(text(GONE[gone]), {"r": review})
+
+    reviews = (await client.get(f"{BASE}/{letter}/me", headers=auth)).json()["reviews"]
+
+    assert [(r["id"], r["text"], r["mentee_first_name"]) for r in reviews] == [
+        (review, QUOTE, None)
+    ]
 
 
 async def test_a_scene_hidden_for_the_mentor_is_not_recorded(

@@ -18,7 +18,9 @@ from app.domain.wrap_figures import (
 from app.domain.wrap_scenes import carousel_pages, scenes
 from app.domain.wraps import effective_flags
 
-REVIEW = WrittenReview(id="r1", text="Thank you.", stars=5.0, written_on=dt.date(2026, 3, 2))
+REVIEW = WrittenReview(
+    id="r1", text="Thank you.", stars=5.0, written_on=dt.date(2026, 3, 2), mentee_first_name="Ada"
+)
 GOODNESS = LetterFigures(
     sessions=36,
     minutes=2160,

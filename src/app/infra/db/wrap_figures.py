@@ -68,6 +68,7 @@ from app.infra.db.models.sessions import Session
 from app.infra.db.models.user import User
 from app.infra.db.offerings import live_offering
 from app.infra.db.predicates import LIVE, during
+from app.infra.db.review_authors import with_author
 from app.infra.db.review_stats import published, review_value, window_summary
 from app.infra.db.session_stats import (
     completed,
@@ -254,9 +255,14 @@ async def written_reviews(
 ) -> list[WrittenReview]:
     """The mentor's newest `published()` reviews with words, written before
     ``window`` ends (`reviews_window()`): the text, its `review_value()` and
-    the day it was written. Never who wrote it."""
+    the day it was written, and the reviewer's first name: `with_author()`,
+    so it is null for a reviewer who left, as on the public list."""
     rows = await session.execute(
-        select(Review.id, Review.public_review, review_value(), Review.created_at)
+        with_author(
+            select(
+                Review.id, Review.public_review, review_value(), Review.created_at, User.first_name
+            )
+        )
         .where(
             published(mentor),
             during(Review.created_at, reviews_window(window)),
@@ -271,8 +277,9 @@ async def written_reviews(
             text=text.strip(),
             stars=None if stars is None else float(stars),
             written_on=written.astimezone(zone).date(),
+            mentee_first_name=name,
         )
-        for review, text, stars, written in rows.all()
+        for review, text, stars, written, name in rows.all()
     ]
 
 
