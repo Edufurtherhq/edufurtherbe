@@ -101,6 +101,26 @@ async def test_internal_accounts_are_neither_in_the_audience_nor_in_a_share(
     assert by_id[real].figures.share_pct == 100.0
 
 
+async def test_all_time_figures_leave_out_sessions_with_internal_accounts(
+    db_engine: AsyncEngine,
+) -> None:
+    mentor = await a_mentor(db_engine)
+    ada, demo = await a_mentee(db_engine), await a_mentee(db_engine, domain=DEMO_DOMAIN)
+    await add_session(db_engine, mentor, mentee=ada, starts_at=at("2022-03-02"))
+    await add_session(db_engine, mentor, mentee=ada, starts_at=at("2021-06-01"))
+    # With a demo mentee, held and waited for, all before the real first one.
+    await add_session(db_engine, mentor, mentee=demo, starts_at=at("2021-04-01"))
+    await add_session(
+        db_engine, mentor, mentee=demo, status="no_show", mentee_attendance="no_show",
+        starts_at=at("2021-03-15"),
+    )  # fmt: skip
+
+    f = (await figures(db_engine))[mentor].figures
+
+    assert (f.all_time.sessions, f.all_time.mentees) == (2, 1)
+    assert f.first_session_date == dt.date(2021, 6, 1)
+
+
 async def test_a_mentor_s_counts_minutes_and_calendar(db_engine: AsyncEngine) -> None:
     mentor = await a_mentor(db_engine)
     ada, bo = await a_mentee(db_engine), await a_mentee(db_engine)

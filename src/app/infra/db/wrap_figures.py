@@ -4,11 +4,13 @@
 audience and each mentor's sessions are `held()` in the edition's window
 between two counted people (`counted_session()`, so internal and demo
 accounts are neither in the audience nor in anyone's share), the
-minutes are `counted_minutes()`, the all-time counters are `mentor_stats()`
-(the profile's figures), the rating is `window_summary()` and quote candidates
-are `published()` reviews, **every one written before the window ends, any
-year** (`reviews_window()`; owner, 12 Dec: a review is of the mentor's work),
-where every other figure is the window's. A session's topics are its session type's live
+minutes are `counted_minutes()`, the all-time counters are `held()`
+between counted people too (the profile's figures count every account, so
+they differ for a mentor an internal account booked), the rating is
+`window_summary()` and quote candidates are `published()` reviews, **every
+one written before the window ends, any year** (`reviews_window()`; owner,
+12 Dec: a review is of the mentor's work), where every other figure is the
+window's. A session's topics are its session type's live
 service offerings, or, for a legacy session with none, its free-text topic
 mapped through `SERVICE_OFFERINGS`; a session with neither has no topic.
 
@@ -72,7 +74,6 @@ from app.infra.db.session_stats import (
     counted_minutes,
     held,
     mentee_absent,
-    mentor_stats,
 )
 
 __all__ = [
@@ -214,17 +215,25 @@ async def mentor_figures(
     return wraps[0] if wraps else None
 
 
-async def _all_time(session: AsyncSession, mentor: UUID) -> tuple[int, dt.datetime | None]:
-    """All time: the mentee no-shows the mentor attended, and the start of
-    their first session, completed or such a no-show."""
-    absent, first = (
+async def _all_time(session: AsyncSession, mentor: UUID) -> tuple[int, int, dt.datetime | None]:
+    """All time, between counted people as the window is: sessions (`held()`
+    plus the mentee no-shows the mentor attended), distinct mentees of the
+    held ones, and the start of the first of either."""
+    gave = held(mentor, None)
+    sessions, mentees, first = (
         await session.execute(
-            select(func.count().filter(mentee_absent()), func.min(Session.starts_at)).where(
-                Session.mentor_id == mentor, or_(completed(), mentee_absent())
+            select(
+                func.count(),
+                func.count(func.distinct(Session.mentee_id)).filter(gave),
+                func.min(Session.starts_at),
+            ).where(
+                Session.mentor_id == mentor,
+                or_(gave, mentee_absent()),
+                counted_session(),
             )
         )
     ).one()
-    return int(absent), first
+    return int(sessions), int(mentees), first
 
 
 async def _approved_at(session: AsyncSession, mentor: UUID) -> dt.datetime | None:
@@ -297,16 +306,15 @@ async def _figures(
     for mentor in chosen:
         person, mine = people[mentor], counts[mentor]
         zone, fallback = zones[mentor]
-        profile = await mentor_stats(session, mentor)
         count, mean = (
             await session.execute(select(*window_summary(mentor, reviews_window(window))))
         ).one()
-        absent, first = await _all_time(session, mentor)
+        sessions, mentees, first = await _all_time(session, mentor)
         approved = await _approved_at(session, mentor) or person.created_at
         all_time = AllTime(
             months=months_between(person.created_at, until),
-            mentees=int(profile["mentees_mentored"]),
-            sessions=int(profile["completed_sessions"]) + absent,
+            mentees=mentees,
+            sessions=sessions,
         )
         figures = letter_figures(
             mine,
