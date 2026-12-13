@@ -36,7 +36,7 @@ mentors:
     # No archetype or stamps: the backend computes both, in the designer's words.
     quote_review_ids: []          # up to 4 review ids from `report --quotes`, in the order you pick
     # carousel_quote_review_id:   # carousel page 7: one of quote_review_ids
-    personal_line: Your notes on statements of purpose became the draft three mentees took to their deadlines.
+    personal_line: "{first_name}'s notes on statements of purpose became the draft three mentees took to their deadlines."  # third person, like the rest of the letter
 
 # platform:                       # the Platform wrap's words (Dec 28), shown as written
 #   wins: 8
