@@ -25,6 +25,9 @@ NOW = dt.datetime(2026, 12, 18, 9, 0, tzinfo=dt.UTC)
 
 
 APP = "https://app.example.test"
+#: A mentor who never opened their letter and was never emailed: the report's
+#: four progress columns and its email column, all blank.
+UNTOUCHED = "," * 5
 
 
 async def call(engine: AsyncEngine, *argv: str, now: dt.datetime = NOW) -> int:
@@ -603,7 +606,7 @@ async def test_report_shows_each_mentor_s_final_scenes(
         "goals letter,on," in row
     )
     # Tier, archetype, the joining, activity and day badges; the words fill.
-    assert row.endswith(",0,light,,founding_mentor,first_light,midweek_mvp,")
+    assert row.endswith(",0,light,,founding_mentor,first_light,midweek_mvp" + UNTOUCHED + ",")
 
 
 async def test_report_names_stored_words_the_live_figures_no_longer_fill(
@@ -627,7 +630,7 @@ async def test_report_names_stored_words_the_live_figures_no_longer_fill(
     row = next(
         line for line in capsys.readouterr().out.splitlines() if line.startswith(str(mentor))
     )
-    assert row.endswith(",midweek_mvp,{top_pct} has no value for this mentor")
+    assert row.endswith(",midweek_mvp" + UNTOUCHED + ",{top_pct} has no value for this mentor")
 
 
 async def test_report_names_stored_words_it_cannot_read_and_still_lists_everyone(
@@ -650,7 +653,9 @@ async def test_report_names_stored_words_it_cannot_read_and_still_lists_everyone
     assert await call(db_engine, "report", "--edition", letter) == EXIT_OK
 
     rows = {line.split(",")[0]: line for line in capsys.readouterr().out.splitlines()}
-    assert rows[str(mentor)].endswith(",midweek_mvp,cannot read the stored words: 'banner_body'")
+    assert rows[str(mentor)].endswith(
+        ",midweek_mvp" + UNTOUCHED + ",cannot read the stored words: 'banner_body'"
+    )
     assert str(other) in rows
 
 
@@ -667,7 +672,7 @@ async def test_report_without_the_app_address_says_the_words_are_unchecked(
     row = next(
         line for line in capsys.readouterr().out.splitlines() if line.startswith(str(mentor))
     )
-    assert row.endswith(",midweek_mvp,unchecked: APP_BASE_URL is not set")
+    assert row.endswith(",midweek_mvp" + UNTOUCHED + ",unchecked: APP_BASE_URL is not set")
 
 
 async def test_a_platform_quote_must_be_a_published_review(

@@ -22,7 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.domain.enums import WrapAudience, WrapKind, WrapStatus
 from app.domain.wraps import WrapRuleError, apply_flag, check_edition, check_move
 from app.infra.db.models.user import User
-from app.infra.db.models.wraps import MentorWrapOverride, WrapEdition
+from app.infra.db.models.wraps import MentorWrapOverride, MentorWrapState, WrapEdition
 
 __all__ = [
     "NewEdition",
@@ -33,6 +33,7 @@ __all__ = [
     "overrides",
     "set_flags",
     "set_override",
+    "states",
 ]
 
 
@@ -62,6 +63,14 @@ async def overrides(session: AsyncSession, edition: UUID) -> dict[UUID, MentorWr
     """Every per-mentor override of one edition, by mentor."""
     rows = await session.scalars(
         select(MentorWrapOverride).where(MentorWrapOverride.edition_id == edition)
+    )
+    return {row.mentor_id: row for row in rows}
+
+
+async def states(session: AsyncSession, edition: UUID) -> dict[UUID, MentorWrapState]:
+    """What each mentor has done with their letter in one edition, by mentor."""
+    rows = await session.scalars(
+        select(MentorWrapState).where(MentorWrapState.edition_id == edition)
     )
     return {row.mentor_id: row for row in rows}
 

@@ -42,6 +42,7 @@ from app.domain.analytics_behaviour import (
     SEARCH,
     WRITING_ASSIST,
     BehaviourFigures,
+    Breakdown,
     Counted,
     ExploreFigures,
     Funnel,
@@ -49,6 +50,7 @@ from app.domain.analytics_behaviour import (
     LoginCodes,
     Match,
     Searchers,
+    Step,
     path_end,
 )
 from app.domain.mentor_stats import Window
@@ -300,12 +302,26 @@ def property_filter(match: Match) -> dict[str, Any]:
     return {"type": match.on, "key": _name(match.key), "operator": operator, "value": [match.value]}
 
 
+#: A funnel narrowed by nothing.
+EVERYONE_COUNTED = Breakdown()
+
+
 def funnel_body(funnel: Funnel, by: str) -> dict[str, Any]:
     """The `FunnelsQuery` for ``funnel`` narrowed by ``by``, without a date
     range or an exclusion: what admin Analytics and the dashboards share."""
-    breakdown = funnel.by[by]
+    return steps_body(funnel.tracked, funnel.window_days, funnel.people, funnel.by[by])
+
+
+def steps_body(
+    steps: Sequence[Step],
+    window_days: int,
+    people: Sequence[Match] = (),
+    breakdown: Breakdown = EVERYONE_COUNTED,
+) -> dict[str, Any]:
+    """A `FunnelsQuery` over tracked ``steps``: `funnel_body`'s, and a
+    dashboard funnel admin Analytics does not show."""
     series = []
-    for i, step in enumerate(funnel.tracked):
+    for i, step in enumerate(steps):
         where = [property_filter(m) for m in step.where]
         if breakdown.step == i:
             where += [property_filter(m) for m in breakdown.matches]
@@ -316,17 +332,17 @@ def funnel_body(funnel: Funnel, by: str) -> dict[str, Any]:
             where.append({"type": "hogql", "key": f"event IN ({_events(step.events)})"})
         node["properties"] = where
         series.append(node)
-    people = [*funnel.people, *(breakdown.matches if breakdown.step is None else ())]
+    counted = [*people, *(breakdown.matches if breakdown.step is None else ())]
     return {
         "kind": "FunnelsQuery",
         "series": series,
         "funnelsFilter": {
-            "funnelWindowInterval": funnel.window_days,
+            "funnelWindowInterval": window_days,
             "funnelWindowIntervalUnit": "day",
             "funnelOrderType": "ordered",
             "funnelVizType": "steps",
         },
-        "properties": [property_filter(m) for m in people],
+        "properties": [property_filter(m) for m in counted],
     }
 
 
