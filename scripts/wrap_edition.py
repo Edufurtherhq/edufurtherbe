@@ -202,7 +202,7 @@ MENTOR_COLUMNS = (
     "reviews",
     "all_time_sessions",
     "all_time_mentees",
-    "months_on_platform",
+    "months_mentoring",
     "no_show_sessions",
     "tier",
     "archetype",

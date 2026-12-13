@@ -386,6 +386,7 @@ REVIEWS_SHOWN = 3
 class AllTime:
     """The member-since counters: no window."""
 
+    #: Whole months since the mentor began mentoring (`MentorWrap.member_since`).
     months: int
     mentees: int
     sessions: int

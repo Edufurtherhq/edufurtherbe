@@ -102,7 +102,10 @@ class WrapMentorRead(BaseModel):
     first_name: str
     handle: str
     profile_url: str = Field(description="Their public profile, with the carousel's UTM tags.")
-    member_since: dt.date
+    member_since: dt.date = Field(
+        description="When they began mentoring: their first approval, else when the account "
+        "was made. The joining stamp and `all_time.months` count from the same date."
+    )
 
 
 class WrapGoals(BaseModel):
@@ -132,7 +135,7 @@ class WrapStateRead(BaseModel):
 
 
 class WrapAllTimeRead(_Attrs):
-    months: int
+    months: int = Field(description="Whole months since `mentor.member_since`.")
     mentees: int
     sessions: int
 
