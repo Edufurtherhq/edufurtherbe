@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import datetime as dt
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 from uuid import UUID
 
@@ -34,7 +34,7 @@ from app.domain.wrap_content import (
     over_limit,
     ps_line,
 )
-from app.domain.wrap_figures import GOAL_STEPS
+from app.domain.wrap_figures import GOAL_STEPS, with_picks
 from app.domain.wraps import WrapRuleError
 from app.infra.db.models.reviews import Review
 from app.infra.db.models.wraps import MentorWrapContent, MentorWrapOverride, WrapEdition
@@ -51,6 +51,7 @@ __all__ = [
     "letter_values",
     "load_content",
     "mentor_content",
+    "picked",
     "unfilled",
 ]
 
@@ -82,6 +83,18 @@ def letter_values(wrap: MentorWrap, year: int, app_base_url: str) -> LetterValue
     )
 
 
+def _picks(entry: dict[str, Any] | None) -> list[str]:
+    return [str(review) for review in (entry or {}).get("quote_review_ids", [])]
+
+
+def picked(wrap: MentorWrap, entry: dict[str, Any] | None) -> MentorWrap:
+    """``wrap`` showing the reviews the team picked in ``entry``
+    (`quote_review_ids`, owner 13 Dec), else the newest worth showing. Every
+    path from stored words to a letter goes through here, so the reviews
+    page, the closings and the load check read one list."""
+    return replace(wrap, figures=with_picks(wrap.figures, _picks(entry)))
+
+
 def fill_problem(
     wrap: MentorWrap, entry: dict[str, Any], year: int, app_base_url: str
 ) -> str | None:
@@ -89,6 +102,11 @@ def fill_problem(
     when it does. The one check behind both the load and the report, which
     re-runs it on stored words: figures stay live all year, so words that
     filled at load can stop filling later."""
+    wrap = picked(wrap, entry)
+    written = {review.id for review in wrap.figures.written}
+    for review in _picks(entry):
+        if review not in written:
+            return f"quote {review} has no words, or was written after the window"
     try:
         values = letter_values(wrap, year, app_base_url)
         letter_content(entry, values, [])

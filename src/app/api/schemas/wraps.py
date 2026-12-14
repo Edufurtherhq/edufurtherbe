@@ -365,7 +365,10 @@ class WrapLetterRead(BaseModel):
     )
     rules: WrapRulesRead
     reviews: list[WrapReviewRead] = Field(
-        description="Up to 3 written reviews of this year, the newest first."
+        description=(
+            "Up to 3 written reviews: the team's picks in their order, else the newest "
+            "of 6 words or more. Empty drops the reviews scene."
+        )
     )
     state: WrapStateRead
 

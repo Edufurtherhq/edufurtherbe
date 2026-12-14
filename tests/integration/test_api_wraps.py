@@ -819,3 +819,23 @@ async def test_the_letter_ends_with_the_closings_the_mentor_earns(
         else f"We call Goodness {archetype['name'][0].lower()}{archetype['name'][1:]}."
     )
     assert body["content"]["letter"][-1] == expected
+
+
+async def test_a_one_word_review_is_not_shown_unless_the_team_picks_it(
+    db_engine: AsyncEngine, client: httpx.AsyncClient, letter: str, tmp_path: Any
+) -> None:
+    mentor, auth = await a_letter(db_engine, tmp_path, letter, reviewed="Everything")
+
+    body = (await client.get(f"{BASE}/{letter}/me", headers=auth)).json()
+
+    assert body["reviews"] == [] and "reviews" not in body["scenes"]
+
+    review = await review_of(db_engine, mentor)
+    raw = content_file(letter, mentor, quote_review_ids=[review])
+    assert await load(db_engine, tmp_path, letter, raw) == EXIT_OK
+
+    body = (await client.get(f"{BASE}/{letter}/me", headers=auth)).json()
+
+    assert [r["id"] for r in body["reviews"]] == [review]
+    assert body["reviews"][0]["text"] == "Everything"
+    assert "reviews" in body["scenes"]
