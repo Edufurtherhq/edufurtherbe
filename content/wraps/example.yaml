@@ -5,10 +5,10 @@
 # A refused file loads nothing and lists every problem; fix them and rerun.
 #
 # Placeholders the backend fills: {first_name} {minutes} {sessions} {mentees}
-# {returning} {share_pct} {top_pct} {busiest_month} {favourite_day}
+# {returning} {share_pct} {busiest_month} {favourite_day}
 # {favourite_day_pct} {active_months} {member_since_month_year}
 # {comparison_count} {rating} {profile_link}; and, in ps only, {goals.mentees}
-# {goals.hours} {goals.sessions}. {share_pct}, {top_pct} and {rating} are
+# {goals.hours} {goals.sessions}. {share_pct} and {rating} are
 # refused for a mentor who does not have that figure. Names only: no he/she/they.
 edition: mentor_2026
 content_version: 1
@@ -17,7 +17,7 @@ defaults:                       # every mentor gets these unless their entry say
   letter:                       # the name-only template; personal_line becomes paragraph 3
     - To whom it may concern,
     - It is my privilege to recommend {first_name}, who has mentored on EduFurther since {member_since_month_year}.
-    - "This year, {mentees} students preparing to study abroad came to {first_name}, and {first_name} gave them {minutes} minutes."
+    - "This year, {mentees} students working on their grad school applications came to {first_name}, and {first_name} gave them {minutes} minutes."
   ps: "P.S. In 2027, {first_name} plans to mentor {goals.mentees} students over {goals.sessions} sessions."
   carousel_post: |
     EduFurther wrote me a letter of recommendation for 2026. Swipe through it, one page at a time.
@@ -30,24 +30,21 @@ defaults:                       # every mentor gets these unless their entry say
   # quiz_minutes, goals_start and goals_step: leave out to have them worked out
   # (quiz max = minutes x 1.5; goals start at 2026 + 20%).
   goals_step: {mentees: 1, hours: 5, sessions: 1}
+  # closings: the design's closing sentences, by key; the server adds the ones
+  # each mentor earns and keeps the body within 160 words (P.S. not counted).
+  # Keys: founding, put_into_words, momentum, five_star_quote, five_star_all,
+  # five_star_one, mentee_quote, share, anchor, recommend_named, recommend.
+  # Only closings may use {review_text}, {one_in} and {archetype_name}.
+  # closings:
+  #   recommend_named: "We call {first_name} {archetype_name}, and we recommend {first_name} without reservation."
+  #   recommend: "We recommend {first_name} without reservation."
 
 mentors:
   - mentor_id: 00000000-0000-0000-0000-000000000000   # users.id, from the report
-    archetype:
-      name: The Anchor
-      line: You're the steady presence the whole community leans on.
-      icon: anchor                                   # a Material Symbols name
-    # Inside { } on one line a comma ends the value: put text with a comma in "quotes".
-    stamps:                                          # exactly 3, slots 1-3
-      - {slot: 1, name: Founding mentor, sub: Est. 2024,
-         caption_1: "You were here from the very first year of EduFurther.", caption_2: We say thank you.}
-      - {slot: 2, name: First Light, sub: Jan – Apr 2026,
-         caption_1: Your 2026 started bright.}
-      - {slot: 3, name: Midweek Ally, sub: "{favourite_day} · {favourite_day_pct}%",
-         caption_1: "Right in the middle of a busy week, you made time."}
-    quote_review_ids: []          # up to 4 review ids from `report --quotes`, Rating scene order
+    # No archetype or stamps: the backend computes both, in the designer's words.
+    quote_review_ids: []          # up to 4 review ids from `report --quotes`, in the order you pick
     # carousel_quote_review_id:   # carousel page 7: one of quote_review_ids
-    personal_line: Your notes on statements of purpose became the draft three mentees took to their deadlines.
+    personal_line: "{first_name}'s notes on statements of purpose became the draft three mentees took to their deadlines."  # third person, like the rest of the letter
 
 # platform:                       # the Platform wrap's words (Dec 28), shown as written
 #   wins: 8

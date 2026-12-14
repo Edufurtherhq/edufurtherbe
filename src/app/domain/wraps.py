@@ -20,7 +20,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from app.domain.enums import WrapStatus
+from app.domain.enums import WrapKind, WrapStatus
 
 
 class WrapRuleError(ValueError):
@@ -197,3 +197,55 @@ def check_move(current: WrapStatus, target: WrapStatus) -> None:
     if target not in STATUS_MOVES[current]:
         allowed = ", ".join(sorted(STATUS_MOVES[current])) or "nothing"
         raise WrapRuleError(f"{current} can move to {allowed}, not {target}")
+
+
+#: The one path shape a wrap email may link to: the app's own, never another
+#: origin (``//host``) or a scheme.
+_INVITE_PATH = re.compile(r"^/(?!/)[A-Za-z0-9_\-./?=&%]*$")
+
+
+def invite_path(value: str) -> str:
+    """``value`` as a wrap email's link into the app; refused unless it is a
+    path on the app's own origin."""
+    if not _INVITE_PATH.fullmatch(value):
+        raise WrapRuleError(f"{value!r} is not a path in the app, such as /wraps/platform_2026")
+    return value
+
+
+#: What each kind of edition's entry email needs on: the setting that shows
+#: that kind at all, then the edition's own switches. The Platform wrap's
+#: invitation and the letter's "your letter is ready" email (decision 379).
+_ENTRY_EMAIL: Mapping[WrapKind, tuple[str, tuple[str, ...]]] = {
+    WrapKind.PLATFORM: ("PLATFORM_WRAP_ENABLED", ("enabled", "platform_wrap", "entry_email")),
+    WrapKind.MENTOR_LETTER: ("MENTOR_WRAP_ENABLED", ("enabled", "entry_email")),
+}
+
+
+def check_entry_email(
+    kind: WrapKind,
+    status: WrapStatus,
+    flags: Mapping[str, Any],
+    *,
+    switched_on: bool,
+    allow_preview: bool,
+    production: bool,
+) -> None:
+    """Refuse an edition's entry email the rules do not allow, now or when a
+    queued one is sent: unless its kind's setting (``switched_on``) and its
+    switches in `_ENTRY_EMAIL` are on, and it is live, or in preview with
+    ``allow_preview`` outside production, where only the team's test inboxes
+    receive it."""
+    setting, switches = _ENTRY_EMAIL[kind]
+    if not switched_on:
+        raise WrapRuleError(f"{setting} is off")
+    off = [name for name in switches if not flags[name]]
+    if off:
+        raise WrapRuleError(f"the edition's {', '.join(off)} is off")
+    if status is WrapStatus.LIVE:
+        return
+    if status is WrapStatus.PREVIEW and allow_preview and not production:
+        return
+    raise WrapRuleError(
+        f"the edition is {status}: its email needs it live"
+        + ("" if production else ", or in preview with --allow-preview")
+    )

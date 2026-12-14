@@ -7,6 +7,7 @@ will, against a mentor with one session held in the edition's window
 
 from __future__ import annotations
 
+import datetime as dt
 import uuid
 from collections.abc import AsyncIterator
 from typing import Any
@@ -16,7 +17,7 @@ import pytest
 import pytest_asyncio
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
-from tests.integration.factories import token_for
+from tests.integration.factories import add_session, token_for
 from tests.integration.test_api_preview_sessions import an_admin, start
 from tests.integration.test_api_preview_swap import assert_read_only, previewing
 from tests.integration.test_wrap_edition_script import (  # noqa: F401 - letter_fixture is a fixture
@@ -68,8 +69,11 @@ async def switch(engine: AsyncEngine, key: str, *switches: str) -> None:
 async def a_letter(
     engine: AsyncEngine, tmp_path: Any, key: str, *, live: bool = True, **entry: Any
 ) -> tuple[uuid.UUID, dict[str, str]]:
-    """A letter mentor with words loaded; ``live``: the edition goes live."""
-    mentor, _ = await held_in_march(engine, reviewed=entry.pop("reviewed", None))
+    """A letter mentor with words loaded; ``live``: the edition goes live;
+    ``wednesdays=3`` gives the week a clear favourite, so the rhythm scene plays."""
+    mentor, _ = await held_in_march(
+        engine, reviewed=entry.pop("reviewed", None), wednesdays=entry.pop("wednesdays", 1)
+    )
     words = entry.pop("words", None)
     raw = content_file(key, mentor, **entry)
     if words is not None:
@@ -123,7 +127,9 @@ def assert_no_letter(response: httpx.Response) -> None:
 async def test_the_letter_is_the_mentor_s_own_year_in_the_team_s_words(
     db_engine: AsyncEngine, client: httpx.AsyncClient, letter: str, tmp_path: Any
 ) -> None:
-    mentor, auth = await a_letter(db_engine, tmp_path, letter, reviewed=QUOTE)
+    # Three Wednesdays: a week with a clear favourite, so the day stamp and
+    # the rhythm scene are in (`test_one_session_has_no_favourite_day` below).
+    mentor, auth = await a_letter(db_engine, tmp_path, letter, reviewed=QUOTE, wednesdays=3)
     review = await review_of(db_engine, mentor)
     raw = content_file(letter, mentor, quote_review_ids=[review], carousel_quote_review_id=review)
     assert await load(db_engine, tmp_path, letter, raw) == EXIT_OK
@@ -138,10 +144,12 @@ async def test_the_letter_is_the_mentor_s_own_year_in_the_team_s_words(
     assert body["mentor"]["first_name"] == "Goodness"
     assert body["mentor"]["profile_url"].startswith(f"{APP}/mentors/")
     assert "utm_content=carousel" in body["mentor"]["profile_url"]
-    assert body["figures"]["minutes"] == 60
-    assert body["figures"]["sessions"] == 1
+    assert body["figures"]["minutes"] == 180
+    assert body["figures"]["sessions"] == 3
     assert body["scenes"][0] == "envelope"
-    assert "rating" in body["scenes"]
+    assert "reviews" in body["scenes"] and "rating" not in body["scenes"]
+    assert "archetype" not in body["scenes"] and "stamps" in body["scenes"]
+    assert "rhythm" in body["scenes"] and "rhythm" in body["carousel_pages"]
     assert body["carousel_pages"][0] == "letter"
     assert body["content"]["letter"][1] == "I recommend Goodness."
     assert body["content"]["quotes"] == [
@@ -154,7 +162,59 @@ async def test_the_letter_is_the_mentor_s_own_year_in_the_team_s_words(
     ]
     assert body["content"]["quotes"][0]["first_name"].startswith("Zeb")
     assert body["content"]["carousel_quote_review_id"] == review
-    assert body["content"]["stamps"][0]["caption_2"] is None
+    assert body["content"]["body_max_words"] == 160
+    # Computed by the server (contract v2, 12 Dec).
+    assert body["tier"] == "light"
+    assert body["content"]["archetype"] is None
+    assert [(s["slot"], s["category"], s["key"]) for s in body["content"]["stamps"]] == [
+        (1, "joining", "founding_mentor"),
+        (2, "activity", "first_light"),
+        (3, "day", "midweek_mvp"),
+    ]
+    assert body["content"]["stamps"][2] == {
+        "slot": 3,
+        "key": "midweek_mvp",
+        "category": "day",
+        "name": "Midweek MVP",
+        "sub": "Tue\u2013Thu",
+        "caption_1": "Right in the middle of a busy week, you made time for someone else's future.",
+        "caption_2": None,
+        "icon": "star",
+    }
+    assert body["rules"] == {
+        "minutes_guess": True,
+        "day_guess": True,
+        "month_view": "calendar",
+        "mentees_view": "cards",
+        "show_all_time_mentees": True,
+        "show_all_time_sessions": True,
+        "travel": {"route": "lagos_london", "count": 1, "almost": True},
+    }
+    reviewer = body["content"]["quotes"][0]["first_name"]
+    assert reviewer.startswith("Zeb")
+    assert body["reviews"] == [
+        {
+            "id": review,
+            "text": QUOTE,
+            "stars": 5.0,
+            "written_on": "2019-03-20",
+            "mentee_first_name": reviewer,
+        }
+    ]
+    figures = body["figures"]
+    assert figures["top_pct"] is None and figures["share_pct"] is None
+    assert figures["no_show_sessions"] == 0
+    assert figures["session_dates"] == ["2019-03-06", "2019-03-13", "2019-03-20"]
+    assert figures["first_session_date"] == "2019-03-06"
+    assert figures["top_topic"] is None
+    assert [t["key"] for t in figures["topic_options"]] == [
+        "document-preparation",
+        "interview-preparation",
+        "test-preparation",
+        "school-program-selection",
+        "scholarships-financial-aid",
+    ]
+    assert QUOTE not in str(figures)
     assert body["state"] == {
         "first_opened_at": None,
         "last_scene_key": None,
@@ -164,6 +224,18 @@ async def test_the_letter_is_the_mentor_s_own_year_in_the_team_s_words(
         "ps": None,
         "sealed_at": None,
     }
+
+
+async def test_one_session_has_no_favourite_day(
+    db_engine: AsyncEngine, client: httpx.AsyncClient, letter: str, tmp_path: Any
+) -> None:
+    _, auth = await a_letter(db_engine, tmp_path, letter)
+
+    body = (await client.get(f"{BASE}/{letter}/me", headers=auth)).json()
+
+    assert body["figures"]["sessions"] == 1
+    assert "rhythm" not in body["scenes"] and "rhythm" not in body["carousel_pages"]
+    assert [s["category"] for s in body["content"]["stamps"]] == ["joining", "activity"]
 
 
 async def test_reading_writes_nothing(
@@ -359,9 +431,35 @@ async def test_current_lists_the_live_edition_with_the_caller_s_letter(
     )
     assert edition["banner"] == {
         "first_name": "Goodness",
-        "archetype_icon": "anchor",
+        # One session with no topic: a light year with no archetype to show.
+        "archetype_icon": None,
+        "archetype_key": None,
         "body": "EduFurther wrote you a letter.",
     }
+
+
+async def test_the_banner_names_the_letter_s_archetype(
+    db_engine: AsyncEngine, client: httpx.AsyncClient, letter: str, tmp_path: Any
+) -> None:
+    mentor, auth = await a_letter(db_engine, tmp_path, letter)
+    # Ten more sessions make eleven: an active year, which always has an archetype.
+    for day in range(7, 17):
+        await add_session(
+            db_engine, mentor, minutes=60, starts_at=dt.datetime(2019, 3, day, 10, tzinfo=dt.UTC)
+        )
+    await switch(db_engine, letter, "entry_banner=on")
+
+    archetype = (await client.get(f"{BASE}/{letter}/me", headers=auth)).json()["content"][
+        "archetype"
+    ]
+    current = (await client.get(f"{BASE}/current", headers=auth)).json()["editions"]
+
+    [banner] = [e["banner"] for e in current if e["key"] == letter]
+    assert archetype is not None
+    assert (banner["archetype_key"], banner["archetype_icon"]) == (
+        archetype["key"],
+        archetype["icon"],
+    )
 
 
 async def test_with_the_banner_off_current_sends_no_banner(
@@ -442,7 +540,7 @@ async def test_dismissing_the_banner_does_not_open_the_letter(
 async def test_quiz_answers_are_kept_for_metrics(
     db_engine: AsyncEngine, client: httpx.AsyncClient, letter: str, tmp_path: Any
 ) -> None:
-    mentor, auth = await a_letter(db_engine, tmp_path, letter)
+    mentor, auth = await a_letter(db_engine, tmp_path, letter, wednesdays=3)
     route = f"{BASE}/{letter}/me/state"
 
     # This mentor has no topics, so no topics scene: its answer is refused below.
@@ -464,8 +562,8 @@ async def test_quiz_answers_are_kept_for_metrics(
     [
         {},
         {"last_scene_key": "nowhere"},
-        # One active month: the letter plays momentum, not consistency.
-        {"last_scene_key": "consistency"},
+        # A retired scene is never one a letter plays now.
+        {"last_scene_key": "momentum"},
         {"banner_dismissed": False},
         {"quiz_answer": {"scene_key": "reach", "answer": 3}},
         {"quiz_answer": {"scene_key": "rhythm", "answer": 8}},
@@ -481,7 +579,7 @@ async def test_a_state_the_letter_cannot_take_is_422_and_writes_nothing(
     tmp_path: Any,
     body: dict[str, Any],
 ) -> None:
-    mentor, auth = await a_letter(db_engine, tmp_path, letter)
+    mentor, auth = await a_letter(db_engine, tmp_path, letter, wednesdays=3)
 
     response = await client.patch(f"{BASE}/{letter}/me/state", headers=auth, json=body)
 
@@ -492,7 +590,7 @@ async def test_a_state_the_letter_cannot_take_is_422_and_writes_nothing(
 async def test_a_quiz_answer_while_quizzes_are_off_is_422(
     db_engine: AsyncEngine, client: httpx.AsyncClient, letter: str, tmp_path: Any
 ) -> None:
-    mentor, auth = await a_letter(db_engine, tmp_path, letter)
+    mentor, auth = await a_letter(db_engine, tmp_path, letter, wednesdays=3)
     await switch(db_engine, letter, "quizzes=off")
 
     response = await client.patch(
@@ -639,6 +737,22 @@ async def test_a_quote_whose_reviewer_left_or_has_no_name_is_dropped(
     assert content["quotes"] == []
 
 
+@pytest.mark.parametrize("gone", sorted(GONE))
+async def test_a_review_whose_reviewer_left_or_has_no_name_stays_without_a_name(
+    db_engine: AsyncEngine, client: httpx.AsyncClient, letter: str, tmp_path: Any, gone: str
+) -> None:
+    mentor, auth = await a_letter(db_engine, tmp_path, letter, reviewed=QUOTE)
+    review = await review_of(db_engine, mentor)
+    async with db_engine.begin() as conn:
+        await conn.execute(text(GONE[gone]), {"r": review})
+
+    reviews = (await client.get(f"{BASE}/{letter}/me", headers=auth)).json()["reviews"]
+
+    assert [(r["id"], r["text"], r["mentee_first_name"]) for r in reviews] == [
+        (review, QUOTE, None)
+    ]
+
+
 async def test_a_scene_hidden_for_the_mentor_is_not_recorded(
     db_engine: AsyncEngine, client: httpx.AsyncClient, letter: str, tmp_path: Any
 ) -> None:
@@ -683,3 +797,25 @@ async def test_a_seal_made_since_the_letter_was_read_is_answered_sealed(
 
         assert sealed_at is not None
         assert again.sealed_at == sealed_at
+
+
+async def test_the_letter_ends_with_the_closings_the_mentor_earns(
+    db_engine: AsyncEngine, client: httpx.AsyncClient, letter: str, tmp_path: Any
+) -> None:
+    mentor, auth = await a_letter(db_engine, tmp_path, letter)
+    raw = content_file(letter, mentor)
+    raw["defaults"]["closings"] = {
+        "recommend_named": "We call {first_name} {archetype_name}.",
+        "recommend": "We recommend {first_name} without reservation.",
+    }
+    assert await load(db_engine, tmp_path, letter, raw) == EXIT_OK
+
+    body = (await client.get(f"{BASE}/{letter}/me", headers=auth)).json()
+
+    archetype = body["content"]["archetype"]
+    expected = (
+        "We recommend Goodness without reservation."
+        if archetype is None
+        else f"We call Goodness {archetype['name'][0].lower()}{archetype['name'][1:]}."
+    )
+    assert body["content"]["letter"][-1] == expected

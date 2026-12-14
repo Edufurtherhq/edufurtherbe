@@ -25,6 +25,9 @@ NOW = dt.datetime(2026, 12, 18, 9, 0, tzinfo=dt.UTC)
 
 
 APP = "https://app.example.test"
+#: A mentor who never opened their letter and was never emailed: the report's
+#: four progress columns and its email column, all blank.
+UNTOUCHED = "," * 5
 
 
 async def call(engine: AsyncEngine, *argv: str, now: dt.datetime = NOW) -> int:
@@ -311,24 +314,29 @@ async def letter_fixture(db_engine: AsyncEngine) -> AsyncIterator[str]:
 
 
 async def held_in_march(
-    engine: AsyncEngine, *, reviewed: str | None = None
+    engine: AsyncEngine, *, reviewed: str | None = None, wednesdays: int = 1
 ) -> tuple[uuid.UUID, str]:
     """A mentor with one session held in March 2019, its mentee named
     something the report must never print; with ``reviewed``, the mentee's
-    published review of them."""
+    published review of them. ``wednesdays``: that many sessions, a week
+    apart, so the week has a clear favourite day from 3."""
     mentee_name = f"Zeb{uuid.uuid4().hex[:6]}"
     async with engine.begin() as conn:
         mentor = await add_user(
             conn, f"wrap-report-{uuid.uuid4()}@example.test", first_name="Goodness",
             primary_role="mentor", timezone="Africa/Lagos",
+            # Joined (and, with no approval on record, approved) in 2019: a
+            # Founding Mentor in every edition year the fixture picks.
+            created_at=dt.datetime(2019, 1, 2, tzinfo=dt.UTC),
         )  # fmt: skip
         mentee = await add_user(
             conn, f"wrap-report-{uuid.uuid4()}@example.test", first_name=mentee_name
         )
-    await add_session(
-        engine, mentor, mentee=mentee, minutes=60,
-        starts_at=dt.datetime(2019, 3, 6, 10, tzinfo=dt.UTC),
-    )  # fmt: skip
+    for week in range(wednesdays):
+        await add_session(
+            engine, mentor, mentee=mentee, minutes=60,
+            starts_at=dt.datetime(2019, 3, 6 + 7 * week, 10, tzinfo=dt.UTC),
+        )  # fmt: skip
     if reviewed is not None:
         async with engine.begin() as conn:
             await conn.execute(
@@ -370,6 +378,8 @@ async def test_report_lists_each_letter_mentor_marking_an_exclusion(
     assert rows[str(kept)][3:5] == ["off", ""]
     assert rows[str(kept)][6:11] == ["off", "Africa/Lagos", "1", "60", "1"]
     assert rows[str(dropped)][3:5] == ["on", "rating"]
+    # No words loaded: nothing to fill, so nothing to name.
+    assert rows[str(kept)][-1] == ""
     assert kept_mentee not in "\n".join(lines)
 
 
@@ -467,11 +477,6 @@ def content_file(letter: str, mentor: uuid.UUID, **entry: Any) -> dict[str, Any]
         "mentors": [
             {
                 "mentor_id": str(mentor),
-                "archetype": {"name": "The Anchor", "line": "Steady.", "icon": "anchor"},
-                "stamps": [
-                    {"slot": n, "name": f"Stamp {n}", "sub": "2026", "caption_1": "Yes."}
-                    for n in (1, 2, 3)
-                ],
                 **entry,
             }
         ],
@@ -507,7 +512,7 @@ async def test_load_content_stores_each_mentor_s_words(
 
     rows = await stored(db_engine, letter)
     content, version = rows[str(mentor)]
-    assert version == "3" and content["archetype"]["name"] == "The Anchor"
+    assert version == "3" and "archetype" not in content
     assert content["letter"][1] == "I recommend {first_name}."
     assert mentee_name not in str(content)
     edition = await edition_row(db_engine, letter)
@@ -533,7 +538,7 @@ async def test_a_refused_file_writes_nothing_and_names_every_reason(
     mentor, _ = await held_in_march(db_engine)
     assert await load(db_engine, tmp_path, letter, content_file(letter, mentor)) == EXIT_OK
     outsider = uuid.uuid4()
-    raw = content_file(letter, mentor, personal_line="You were in the top {top_pct}%.")
+    raw = content_file(letter, mentor, personal_line="You gave {share_pct}% of it.")
     raw["mentors"].append({**raw["mentors"][0], "mentor_id": str(outsider)})
     raw["mentors"][1].pop("personal_line")
     capsys.readouterr()
@@ -543,7 +548,8 @@ async def test_a_refused_file_writes_nothing_and_names_every_reason(
     out = capsys.readouterr().out
     assert "2 problem(s), nothing loaded" in out
     assert f"mentor {outsider}: not in the letter audience" in out
-    assert "{top_pct} has no value for this mentor" in out
+    # One session is a light year, and a light mentor has no share.
+    assert "{share_pct} has no value for this mentor" in out
     assert set(await stored(db_engine, letter)) == {str(mentor)}
 
 
@@ -596,11 +602,80 @@ async def test_report_shows_each_mentor_s_final_scenes(
     row = next(
         line for line in capsys.readouterr().out.splitlines() if line.startswith(str(mentor))
     )
-    # One month active, the whole share, no topic and no review; words loaded.
+    # A light year: no share, no topic, no review, no archetype; words loaded.
     assert (
-        ",envelope member_since contents minutes reach momentum rhythm share archetype recap "
+        ",envelope member_since contents minutes reach consistency stamps recap "
         "goals letter,on," in row
     )
+    # Tier, archetype, the joining and activity badges (one session is no
+    # favourite day, so no rhythm scene and no day badge); the words fill.
+    assert row.endswith(",0,light,,founding_mentor,first_light," + UNTOUCHED + ",")
+
+
+async def test_report_names_stored_words_the_live_figures_no_longer_fill(
+    db_engine: AsyncEngine, letter: str, tmp_path: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    mentor, _ = await held_in_march(db_engine)
+    await load(db_engine, tmp_path, letter, content_file(letter, mentor))
+    # Words loaded before the top percent was retired still name it.
+    async with db_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "UPDATE mentor_wrap_content SET content = jsonb_set(content, '{letter,1}', "
+                "'\"Top {top_pct}%.\"') WHERE mentor_id = :m"
+            ),
+            {"m": mentor},
+        )
+    capsys.readouterr()
+
+    assert await call(db_engine, "report", "--edition", letter) == EXIT_OK
+
+    row = next(
+        line for line in capsys.readouterr().out.splitlines() if line.startswith(str(mentor))
+    )
+    assert row.endswith("," + UNTOUCHED + ",{top_pct} has no value for this mentor")
+
+
+async def test_report_names_stored_words_it_cannot_read_and_still_lists_everyone(
+    db_engine: AsyncEngine, letter: str, tmp_path: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    mentor, _ = await held_in_march(db_engine)
+    other, _ = await held_in_march(db_engine)
+    await load(db_engine, tmp_path, letter, content_file(letter, mentor))
+    # Words loaded before a key became required lack it.
+    async with db_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "UPDATE mentor_wrap_content SET content = content - 'banner_body' "
+                "WHERE mentor_id = :m"
+            ),
+            {"m": mentor},
+        )
+    capsys.readouterr()
+
+    assert await call(db_engine, "report", "--edition", letter) == EXIT_OK
+
+    rows = {line.split(",")[0]: line for line in capsys.readouterr().out.splitlines()}
+    assert rows[str(mentor)].endswith(
+        "," + UNTOUCHED + ",cannot read the stored words: 'banner_body'"
+    )
+    assert str(other) in rows
+
+
+async def test_report_without_the_app_address_says_the_words_are_unchecked(
+    db_engine: AsyncEngine, letter: str, tmp_path: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    mentor, _ = await held_in_march(db_engine)
+    await load(db_engine, tmp_path, letter, content_file(letter, mentor))
+    capsys.readouterr()
+    args = script.parser().parse_args(["report", "--edition", letter])
+
+    assert await script.run(db_engine, args, now=NOW, app_base_url=None) == EXIT_OK
+
+    row = next(
+        line for line in capsys.readouterr().out.splitlines() if line.startswith(str(mentor))
+    )
+    assert row.endswith("," + UNTOUCHED + ",unchecked: APP_BASE_URL is not set")
 
 
 async def test_a_platform_quote_must_be_a_published_review(
@@ -628,3 +703,17 @@ async def test_a_ps_naming_a_hidden_figure_is_refused_at_load(
     assert await load(db_engine, tmp_path, letter, raw) == EXIT_REFUSED
 
     assert "{rating} has no value for this mentor" in capsys.readouterr().out
+
+
+async def test_a_letter_body_over_the_word_limit_is_refused_at_load(
+    db_engine: AsyncEngine, letter: str, tmp_path: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    mentor, _ = await held_in_march(db_engine)
+    raw = content_file(letter, mentor, personal_line=" ".join(["word"] * 156))
+    capsys.readouterr()
+
+    assert await load(db_engine, tmp_path, letter, raw) == EXIT_REFUSED
+
+    # 156 and the three paragraphs' 9 words; the P.S. is not counted.
+    assert "the letter body is 165 words; at most 160" in capsys.readouterr().out
+    assert await stored(db_engine, letter) == {}

@@ -34,6 +34,7 @@ from app.infra.posthog_dashboards.definitions import (
 from app.infra.posthog_dashboards.sync import described, managed_key, sync
 
 INSIGHTS = sum(len(d.insights) for d in DASHBOARDS)
+BOARDS = len(DASHBOARDS)
 
 
 def _all_insights() -> list[Any]:
@@ -109,13 +110,22 @@ def test_each_dashboard_lists_its_insights() -> None:
             "Push permission granted",
             "App installs",
         ],
+        "Wraps 2026": [
+            "Letter funnel",
+            "Wrap entry points",
+            "Letter scenes viewed",
+            "Wrap quiz answers",
+            "Platform wrap views by surface",
+            "Platform wrap shares by method",
+            "Wrap share actions",
+        ],
     }
 
 
 def test_every_key_is_unique() -> None:
     keys = [i.key for i in _all_insights()]
-    assert len(set(keys)) == len(keys) == INSIGHTS == 19
-    assert len({d.key for d in DASHBOARDS}) == len(DASHBOARDS) == 5
+    assert len(set(keys)) == len(keys) == INSIGHTS == 26
+    assert len({d.key for d in DASHBOARDS}) == len(DASHBOARDS) == 6
 
 
 def test_every_insight_leaves_internal_accounts_out_as_admin_analytics_does() -> None:
@@ -128,7 +138,12 @@ def test_every_insight_leaves_internal_accounts_out_as_admin_analytics_does() ->
         assert source["properties"][0] == not_internal(internal), insight.name
         assert str(internal[0]) in source["properties"][0]["key"]
         assert source["dateRange"] == (
-            {"date_from": "-8w"} if insight is WEEKLY_RETENTION else {"date_from": "-30d"}
+            {"date_from": "-8w"}
+            if insight is WEEKLY_RETENTION
+            # The wraps from the week before launch, wherever today is.
+            else {"date_from": "2026-12-14"}
+            if insight.key.startswith("wrap_")
+            else {"date_from": "-30d"}
         )
 
 
@@ -176,6 +191,53 @@ def test_breakdowns_and_trend_filters_are_the_asked_ones() -> None:
     assert by_name["Server errors"]["series"][0]["event"] == "$exception"
 
 
+def _wraps() -> dict[str, dict[str, Any]]:
+    (wraps,) = [d for d in DASHBOARDS if d.key == "wraps_2026"]
+    return {i.key: i.source for i in wraps.insights}
+
+
+def test_the_letter_funnel_runs_from_entry_to_a_download_in_the_2026_edition() -> None:
+    funnel = _wraps()["wrap_letter_funnel"]
+    assert funnel["kind"] == "FunnelsQuery"
+    steps = funnel["series"]
+    assert [s["event"] for s in steps[:4]] == [
+        "wrap_entry_viewed",
+        "wrap_letter_opened",
+        "wrap_goals_set",
+        "wrap_letter_sealed",
+    ]
+    edition = {"type": "event", "key": "edition", "operator": "exact", "value": ["mentor_2026"]}
+    assert all(s["properties"][0] == edition for s in steps)
+    # Either download completes it.
+    assert steps[4]["event"] is None
+    assert steps[4]["properties"][1:] == [
+        {"type": "hogql", "key": "event IN ('wrap_carousel_downloaded', 'wrap_letter_downloaded')"}
+    ]
+    assert funnel["properties"] == []
+    assert funnel["funnelsFilter"]["funnelWindowInterval"] == 30
+
+
+def test_the_wrap_trends_break_down_by_what_the_client_sends() -> None:
+    wraps = _wraps()
+    by = {key: wraps[key]["breakdownFilter"] for key in wraps if "breakdownFilter" in wraps[key]}
+    assert by == {
+        "wrap_entry_points": {"breakdown": "entry", "breakdown_type": "event"},
+        "wrap_scenes_viewed": {"breakdown": "scene_key", "breakdown_type": "event"},
+        "wrap_quiz_answers": {"breakdown": "correct", "breakdown_type": "event"},
+        "wrap_platform_views": {"breakdown": "surface", "breakdown_type": "event"},
+        "wrap_platform_shares": {"breakdown": "method", "breakdown_type": "event"},
+    }
+    assert [s["event"] for s in wraps["wrap_scenes_viewed"]["series"]] == ["wrap_scene_viewed"]
+    assert [s["event"] for s in wraps["wrap_quiz_answers"]["series"]] == ["wrap_quiz_answered"]
+    assert [s["event"] for s in wraps["wrap_platform_views"]["series"]] == ["wrap_platform_viewed"]
+    assert [s["event"] for s in wraps["wrap_platform_shares"]["series"]] == ["wrap_platform_shared"]
+    assert [s["event"] for s in wraps["wrap_share_actions"]["series"]] == [
+        "wrap_post_copied",
+        "wrap_carousel_downloaded",
+        "wrap_letter_downloaded",
+    ]
+
+
 # --- The sync -------------------------------------------------------------------
 
 
@@ -196,22 +258,22 @@ def test_first_apply_creates_everything_and_a_second_writes_nothing(
     the daily run writes only what changed."""
     first = sync(posthog.admin(), internal, apply=True)
     assert {c.action for c in first.changes} == {"create"}
-    assert len(posthog.rows["dashboards"]) == 5
+    assert len(posthog.rows["dashboards"]) == BOARDS
     assert len(posthog.rows["insights"]) == INSIGHTS
     before = len(posthog.writes)
 
     second = sync(posthog.admin(), internal, apply=True)
 
     assert {c.action for c in second.changes} == {"unchanged"}
-    assert len(second.changes) == len(first.changes) == 5 + INSIGHTS
-    assert len(posthog.rows["dashboards"]) == 5
+    assert len(second.changes) == len(first.changes) == BOARDS + INSIGHTS
+    assert len(posthog.rows["dashboards"]) == BOARDS
     assert len(posthog.rows["insights"]) == INSIGHTS
     assert posthog.writes[before:] == []
     assert second.counts() == {
         "created": 0,
         "rewritten": 0,
         "deleted": 0,
-        "unchanged": 5 + INSIGHTS,
+        "unchanged": BOARDS + INSIGHTS,
         "internal": 2,
     }
 
@@ -303,7 +365,7 @@ def test_only_tagged_keyed_items_are_matched_and_retired_or_duplicate_ones_are_d
         dashboards=[someone_elses["id"]],
     )
     sync(posthog.admin(), internal, apply=True)
-    assert len(posthog.rows["dashboards"]) == 6
+    assert len(posthog.rows["dashboards"]) == BOARDS + 1
     ours = posthog.rows["dashboards"][1]["id"]
     retired = posthog.add(
         "insights", name="Old", tags=[MANAGED_TAG], description=described("x", "retired")
@@ -526,7 +588,7 @@ def test_a_failure_says_what_was_written_and_never_the_key(
     out = capsys.readouterr().out
     lines = [line for line in out.splitlines() if line.startswith(("written", "failed"))]
     assert len(lines) == 2
-    assert lines[0] == "written before the failure: dashboards 5"
+    assert lines[0] == f"written before the failure: dashboards {BOARDS}"
     assert lines[1].startswith("failed: UpstreamError: PostHog POST /insights/ failed")
     assert "lacks insight:write" in lines[1]
     assert KEY not in out
@@ -589,7 +651,7 @@ def test_the_script_lists_only_real_changes(
     # Only the plan: the reads' own log lines are not the script's.
     assert [line for line in out if "HTTP Request" not in line] == [
         "insight rewrite: App installs",
-        f"unchanged: {5 + INSIGHTS - 1}",
+        f"unchanged: {BOARDS + INSIGHTS - 1}",
         "internal accounts left out of every insight: 2",
         "--apply rewrites every managed item from the repo, hand edits included",
         "dry run: nothing written",

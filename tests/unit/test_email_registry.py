@@ -342,3 +342,12 @@ def test_the_answered_line_fills_for_every_email_of_its_templates(
     built = build_variables(PUBLISHED_TEMPLATES[group], sample_context(email, variant))
     to_the_mentor = email in {N.SESSION_REQUESTED, N.SESSION_BOOKED} and variant != "mentee"
     assert built["answeredQuestions"] == ("3 questions" if to_the_mentor else "")
+
+
+@pytest.mark.parametrize("email", [N.WRAP_PLATFORM_INVITE, N.WRAP_LETTER_READY])
+def test_a_wrap_email_is_previewed_as_its_mentor_reads_it(email: N) -> None:
+    """Decision 379: a mentor-only email about no session or profile still
+    previews in the mentor's name, not a mentee's."""
+    context = sample_context(email, "default")
+    assert context.recipient_name == "Ada Obi"
+    assert build_variables(["recipientFirstName"], context) == {"recipientFirstName": "Ada"}

@@ -10,14 +10,25 @@ worked out from the figures when the letter is read (founder, 10 Dec): the
 quiz from the real minutes, the comparison unit by minutes, the goals at this
 year plus 20%. Each mentor's ``personal_line`` becomes the third paragraph.
 
+**No archetype and no stamps** (owner, 12 Dec): the server computes both
+from the year and their words are the designer's fixed copy
+(`wrap_badges`), so a file still naming them is refused for an unknown key
+rather than silently ignored. Rows loaded before keep them and are never
+read for them.
+
 **Refused whole, with every reason at once**, so the PM fixes one file in one
-pass: an unknown key; a required key missing after defaults (``archetype``,
-three ``stamps`` in slots 1-3, ``letter``, ``ps``, ``carousel_post``,
-``banner_body``, ``comparison.closing``, since the letter has nowhere to fall
-back to); a malformed value; more than four quotes; an unknown placeholder,
-or a ``{goals.*}`` one outside ``ps``; a quiz that is not
+pass: an unknown key; a required key missing after defaults (``letter``,
+``ps``, ``carousel_post``, ``banner_body``, ``comparison.closing``, since the
+letter has nowhere to fall back to); a malformed value; more than four
+quotes; an unknown placeholder, or a ``{goals.*}`` one outside ``ps``; a quiz that is not
 ``min <= start <= max``. The audience and review checks need the database and
 are `infra.db.wrap_content`'s.
+
+**Closings** (owner, 13 Dec): ``closings`` names the words of the design's
+closing sentences, key by key (`wrap_closings.CLOSING_KEYS`); the server
+decides which this mentor earns and keeps the body within
+`wrap_closings.BODY_MAX_WORDS`. Their own placeholders (``{review_text}``,
+``{one_in}``, ``{archetype_name}``) are refused anywhere else.
 
 **Placeholders are matched, never evaluated.** A brace pair must hold exactly
 one known name; text is never passed to ``str.format``, so a file cannot reach
@@ -33,6 +44,16 @@ from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
+from app.domain.wrap_badges import WrapDoc
+from app.domain.wrap_closings import (
+    BODY_MAX_WORDS,
+    CLOSING_KEYS,
+    CLOSING_PLACEHOLDERS,
+    earned,
+    fitted,
+    given,
+    words,
+)
 from app.domain.wrap_figures import (
     CLASS_PERIOD_MINUTES,
     GOAL_LIMITS,
@@ -40,6 +61,7 @@ from app.domain.wrap_figures import (
     LECTURE_MINUTES,
     GoalValues,
     LetterFigures,
+    clear_favourite_day,
     comparison,
     goal_starts,
     minutes_quiz,
@@ -57,6 +79,7 @@ __all__ = [
     "check_quiz",
     "fill",
     "letter_content",
+    "over_limit",
     "parse_file",
     "placeholders_in",
     "ps_line",
@@ -81,7 +104,6 @@ PLACEHOLDERS = frozenset(
         "mentees",
         "returning",
         "share_pct",
-        "top_pct",
         "busiest_month",
         "favourite_day",
         "favourite_day_pct",
@@ -93,8 +115,6 @@ PLACEHOLDERS = frozenset(
     }
     | GOAL_PLACEHOLDERS
 )
-#: A figure the letter hides when null; text naming it cannot fill.
-NULLABLE = {"share_pct": "share_pct", "top_pct": "top_pct", "rating": "rating"}
 _BRACED = re.compile(r"\{([^{}]*)\}")
 _STRAY = re.compile(r"[{}]")
 
@@ -103,17 +123,14 @@ MAX_QUOTES = 4
 #: (frontend, 11 Dec); a file naming more is refused, as a letter's is.
 MAX_PLATFORM_QUOTES = 3
 MAX_SHIPPED = 10
-STAMP_SLOTS = (1, 2, 3)
 #: The comparison unit's words when neither the file nor its defaults name
 #: one; the founder's rule picks the unit by minutes.
 UNIT_LABELS = {LECTURE_MINUTES: "university lectures", CLASS_PERIOD_MINUTES: "class periods"}
 
 _TEXT_KEYS = ("personal_line", "carousel_post", "banner_body", "ps")
-_OBJECT_KEYS = ("comparison", "quiz_minutes", "goals_start", "goals_step")
+_OBJECT_KEYS = ("comparison", "quiz_minutes", "goals_start", "goals_step", "closings")
 #: What ``defaults`` may hold.
-DEFAULT_KEYS = frozenset(
-    {"archetype", "stamps", "letter", "carousel_post", "banner_body", "ps", *_OBJECT_KEYS}
-)
+DEFAULT_KEYS = frozenset({"letter", "carousel_post", "banner_body", "ps", *_OBJECT_KEYS})
 #: What a mentor entry may hold.
 ENTRY_KEYS = DEFAULT_KEYS | {
     "mentor_id",
@@ -121,7 +138,7 @@ ENTRY_KEYS = DEFAULT_KEYS | {
     "quote_review_ids",
     "carousel_quote_review_id",
 }
-REQUIRED = ("archetype", "stamps", "letter", "ps", "carousel_post", "banner_body")
+REQUIRED = ("letter", "ps", "carousel_post", "banner_body")
 FILE_KEYS = frozenset({"edition", "content_version", "defaults", "mentors", "platform"})
 PLATFORM_KEYS = frozenset(
     {"wins", "wins_line", "shipped", "shipped_period", "journeys_line", "quote_review_ids"}
@@ -129,12 +146,11 @@ PLATFORM_KEYS = frozenset(
 #: The Platform wrap's words as shown, never filled: no placeholder.
 PLATFORM_TEXT_KEYS = ("wins_line", "shipped_period", "journeys_line")
 _FIELDS = {
-    "archetype": (("name", "line", "icon"), ()),
-    "stamp": (("slot", "name", "sub", "caption_1"), ("caption_2", "icon")),
     "comparison": ((), ("unit_label", "unit_minutes", "closing")),
     "quiz_minutes": ((), ("min", "max", "step", "start", "tolerance")),
     "goals_start": ((), ("mentees", "hours", "sessions")),
     "goals_step": ((), ("mentees", "hours", "sessions")),
+    "closings": ((), CLOSING_KEYS),
 }
 
 
@@ -170,12 +186,16 @@ def placeholders_in(text: str) -> list[str]:
     return _BRACED.findall(text)
 
 
-def _check_text(value: Any, where: str, problems: _Problems, *, goals: bool = False) -> None:
+def _check_text(
+    value: Any, where: str, problems: _Problems, *, goals: bool = False, closing: bool = False
+) -> None:
     if not isinstance(value, str) or not value.strip():
         problems.add(where, "must be non-empty text")
         return
     for name in placeholders_in(value):
-        if name not in PLACEHOLDERS:
+        if name in CLOSING_PLACEHOLDERS and not closing:
+            problems.add(where, f"{{{name}}} is only for closings")
+        elif name not in PLACEHOLDERS and name not in CLOSING_PLACEHOLDERS:
             problems.add(where, f"unknown placeholder {{{name}}}")
         elif name in GOAL_PLACEHOLDERS and not goals:
             problems.add(where, f"{{{name}}} is only for ps, once goals are set")
@@ -225,15 +245,7 @@ def _check_entry(entry: Mapping[str, Any], where: str, problems: _Problems) -> N
     """Every key ``entry`` gives, checked; absence is checked after merging."""
     for key, value in entry.items():
         at = f"{where}.{key}"
-        if key == "archetype":
-            _check_fields(value, "archetype", at, problems)
-            if isinstance(value, Mapping):
-                for field in ("name", "line", "icon"):
-                    if field in value:
-                        _check_text(value[field], f"{at}.{field}", problems)
-        elif key == "stamps":
-            _check_stamps(value, at, problems)
-        elif key == "letter":
+        if key == "letter":
             if not isinstance(value, list) or not value:
                 problems.add(at, "must be a list of paragraphs")
             else:
@@ -241,6 +253,12 @@ def _check_entry(entry: Mapping[str, Any], where: str, problems: _Problems) -> N
                     _check_text(paragraph, f"{at}[{i}]", problems)
         elif key in _TEXT_KEYS:
             _check_text(value, at, problems, goals=key == "ps")
+        elif key == "closings":
+            _check_fields(value, key, at, problems, require=False)
+            if isinstance(value, Mapping):
+                for name, sentence in value.items():
+                    if name in CLOSING_KEYS:
+                        _check_text(sentence, f"{at}.{name}", problems, closing=True)
         elif key in ("comparison", "quiz_minutes", "goals_start", "goals_step"):
             _check_fields(value, key, at, problems, require=False)
             if isinstance(value, Mapping):
@@ -285,25 +303,6 @@ def _check_quote_ids(values: Any, cap: int, where: str, problems: _Problems) -> 
     named = _ids(values)
     if len(set(named)) != len(named):
         problems.add(where, "a quote is named twice")
-
-
-def _check_stamps(value: Any, where: str, problems: _Problems) -> None:
-    if not isinstance(value, list) or len(value) != len(STAMP_SLOTS):
-        problems.add(where, f"must be exactly {len(STAMP_SLOTS)} stamps")
-        return
-    for i, stamp in enumerate(value):
-        at = f"{where}[{i}]"
-        _check_fields(stamp, "stamp", at, problems)
-        if not isinstance(stamp, Mapping):
-            continue
-        for field in ("name", "sub", "caption_1", "caption_2", "icon"):
-            if field in stamp:
-                _check_text(stamp[field], f"{at}.{field}", problems)
-    slots = [stamp.get("slot") for stamp in value if isinstance(stamp, Mapping)]
-    if sorted(slots, key=str) != list(STAMP_SLOTS) or not all(
-        isinstance(slot, int) and not isinstance(slot, bool) for slot in slots
-    ):
-        problems.add(where, "slots must be 1, 2 and 3, once each")
 
 
 def _merged(defaults: Mapping[str, Any], entry: Mapping[str, Any]) -> dict[str, Any]:
@@ -448,9 +447,13 @@ class LetterValues:
 
     first_name: str
     figures: LetterFigures
-    #: ``YYYY-MM`` of when they joined, in their own time zone.
+    #: ``YYYY-MM`` of when they began mentoring (first approval), in their own
+    #: time zone.
     member_since: tuple[int, int]
     profile_link: str
+    #: What the server computed for the letter: the closings read its
+    #: archetype and stamps.
+    doc: WrapDoc
 
 
 def _number(value: int) -> str:
@@ -462,6 +465,9 @@ def _values(
 ) -> dict[str, str | None]:
     f = letter.figures
     year, month = letter.member_since
+    # One day must lead, as the rhythm scene needs: a tie or a short year
+    # names no favourite, so words naming one cannot fill.
+    named = clear_favourite_day(f.weekdays)
     values: dict[str, str | None] = {
         "first_name": letter.first_name,
         "minutes": _number(f.minutes),
@@ -469,10 +475,9 @@ def _values(
         "mentees": _number(f.mentees),
         "returning": _number(f.returning),
         "share_pct": None if f.share_pct is None else f"{f.share_pct:g}",
-        "top_pct": None if f.top_pct is None else str(f.top_pct),
         "busiest_month": calendar.month_name[f.busiest_month],
-        "favourite_day": calendar.day_name[f.favourite_day - 1],
-        "favourite_day_pct": str(f.favourite_day_pct),
+        "favourite_day": calendar.day_name[f.favourite_day - 1] if named else None,
+        "favourite_day_pct": str(f.favourite_day_pct) if named else None,
         "active_months": str(f.active_months),
         "member_since_month_year": f"{calendar.month_name[month]} {year}",
         "comparison_count": _number(comparison_count),
@@ -548,25 +553,17 @@ def letter_content(
     f = letter.figures
     compared = _comparison(stored.get("comparison", {}), f.minutes)
     values = _values(letter, compared["count"], None)
-    paragraphs = [fill(p, values) for p in stored["letter"]]
-    if "personal_line" in stored:
-        paragraphs.insert(2, fill(stored["personal_line"], values))
+    closings = stored.get("closings", {})
+    sentences = [
+        (closing, fill(closings[closing.key], {**values, **closing.values}))
+        for closing in given(closings, earned(f, letter.doc))
+    ]
+    paragraphs = fitted(_paragraphs(stored, values), sentences, BODY_MAX_WORDS)
     quiz = {**_quiz_defaults(f.minutes), **stored.get("quiz_minutes", {})}
     check_quiz(quiz, f.minutes)
-    archetype = stored["archetype"]
     return {
-        "archetype": {k: fill(archetype[k], values) for k in ("name", "line", "icon")},
-        "stamps": [
-            {
-                "slot": stamp["slot"],
-                **{
-                    k: fill(stamp[k], values) if stamp.get(k) is not None else None
-                    for k in ("name", "sub", "caption_1", "caption_2", "icon")
-                },
-            }
-            for stamp in sorted(stored["stamps"], key=lambda s: s["slot"])
-        ],
         "letter": paragraphs,
+        "body_max_words": BODY_MAX_WORDS,
         "comparison": {**compared, "closing": fill(stored["comparison"]["closing"], values)},
         "quiz_minutes": quiz,
         "goals": _goals(stored, f),
@@ -575,6 +572,23 @@ def letter_content(
         "quotes": list(quotes),
         "carousel_quote_review_id": _served(stored.get("carousel_quote_review_id"), quotes),
     }
+
+
+def _paragraphs(stored: Mapping[str, Any], values: Mapping[str, str | None]) -> list[str]:
+    """The PM's paragraphs, filled, the personal line the third."""
+    paragraphs = [fill(p, values) for p in stored["letter"]]
+    if "personal_line" in stored:
+        paragraphs.insert(2, fill(stored["personal_line"], values))
+    return paragraphs
+
+
+def over_limit(stored: Mapping[str, Any], letter: LetterValues) -> int | None:
+    """The word count of the PM's own paragraphs when they run over
+    `BODY_MAX_WORDS` by themselves, which no dropped closing can fix; else
+    ``None``. `FillError` as `letter_content`."""
+    compared = _comparison(stored.get("comparison", {}), letter.figures.minutes)
+    count = sum(words(p) for p in _paragraphs(stored, _values(letter, compared["count"], None)))
+    return count if count > BODY_MAX_WORDS else None
 
 
 def _quiz_defaults(minutes: int) -> dict[str, int]:
