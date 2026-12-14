@@ -372,28 +372,28 @@ async def review(
     )
 
 
-async def test_the_reviews_are_the_three_newest_with_words_and_the_reviewer_first_name(
+async def test_the_reviews_are_the_three_newest_worth_showing_with_the_reviewer_first_name(
     db_engine: AsyncEngine,
 ) -> None:
     mentor = await a_mentor(db_engine)
     await add_session(db_engine, mentor, starts_at=at("2022-04-04"))
-    await review(db_engine, mentor, "First.", "2022-02-01")
-    await review(db_engine, mentor, "Second.", "2022-03-01", overall=4)
+    await review(db_engine, mentor, "First was a clear and kind session.", "2022-02-01")
+    await review(db_engine, mentor, "Second was a clear and kind session.", "2022-03-01", overall=4)
     await review(db_engine, mentor, "  ", "2022-09-01")
     await review(db_engine, mentor, "", "2022-10-01")
-    await review(db_engine, mentor, " Third. ", "2022-05-01")
-    await review(db_engine, mentor, "Fourth.", "2022-06-01")
-    await review(db_engine, mentor, "Last year.", "2021-12-01")
-    await review(db_engine, mentor, "Next year.", "2023-01-01")
+    await review(db_engine, mentor, " Third was a clear and kind session. ", "2022-05-01")
+    await review(db_engine, mentor, "Fourth was a clear and kind session.", "2022-06-01")
+    await review(db_engine, mentor, "Last year was a clear and kind session.", "2021-12-01")
+    await review(db_engine, mentor, "Next year was a clear and kind session.", "2023-01-01")
 
     reviews = (await figures(db_engine))[mentor].figures.reviews
 
     # Each names its review, as a quote does; the API test matches one to its row.
     assert len({UUID(r.id) for r in reviews}) == 3
     assert [(r.text, r.stars, r.written_on, r.mentee_first_name) for r in reviews] == [
-        ("Fourth.", 5.0, dt.date(2022, 6, 1), "Ada"),
-        ("Third.", 5.0, dt.date(2022, 5, 1), "Ada"),
-        ("Second.", 4.0, dt.date(2022, 3, 1), "Ada"),
+        ("Fourth was a clear and kind session.", 5.0, dt.date(2022, 6, 1), "Ada"),
+        ("Third was a clear and kind session.", 5.0, dt.date(2022, 5, 1), "Ada"),
+        ("Second was a clear and kind session.", 4.0, dt.date(2022, 3, 1), "Ada"),
     ]
 
 
@@ -402,12 +402,12 @@ async def test_a_mentor_reviewed_only_in_an_earlier_year_gets_the_reviews_scene(
 ) -> None:
     mentor = await a_mentor(db_engine)
     await add_session(db_engine, mentor, starts_at=at("2022-04-04"))
-    await review(db_engine, mentor, "Helped me choose my schools.", "2021-09-15", overall=4)
+    await review(db_engine, mentor, "Helped me choose my schools wisely.", "2021-09-15", overall=4)
 
     wrap = (await figures(db_engine))[mentor]
 
     assert [(r.text, r.written_on) for r in wrap.figures.reviews] == [
-        ("Helped me choose my schools.", dt.date(2021, 9, 15))
+        ("Helped me choose my schools wisely.", dt.date(2021, 9, 15))
     ]
     rating = wrap.figures.rating
     assert rating is not None and (rating.value, rating.count) == (4.0, 1)

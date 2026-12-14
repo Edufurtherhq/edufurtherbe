@@ -9,11 +9,13 @@ import pytest
 from app.domain.wrap_figures import (
     Held,
     TopTopic,
+    WrittenReview,
     comparison,
     goal_starts,
     minutes_quiz,
     months_between,
     share_pct,
+    shown_reviews,
     tally,
     top_topic,
     topic_shares,
@@ -268,3 +270,41 @@ def test_months_on_the_platform_count_whole_months(since: str, until: str, month
         return dt.datetime.fromisoformat(f"{text}T12:00:00+00:00")
 
     assert months_between(day(since), day(until)) == months
+
+
+def _review(rid: str, words: int, day: int = 1) -> WrittenReview:
+    return WrittenReview(
+        id=rid,
+        text=" ".join(["good"] * words),
+        stars=5.0,
+        written_on=dt.date(2026, 3, day),
+        mentee_first_name="Ada",
+    )
+
+
+# Newest first, as `written_reviews` reads them.
+POOL = [
+    _review("a", 1, 9),
+    _review("b", 6, 8),
+    _review("c", 5, 7),
+    _review("d", 12, 6),
+    _review("e", 20, 5),
+    _review("f", 8, 4),
+]
+
+
+def test_unpicked_reviews_are_the_newest_three_of_six_words_or_more() -> None:
+    # "a" (one word, like "Everything") and "c" (five) say too little to show.
+    assert [r.id for r in shown_reviews(POOL)] == ["b", "d", "e"]
+
+
+def test_the_team_s_picks_are_shown_in_their_order_even_short_ones() -> None:
+    assert [r.id for r in shown_reviews(POOL, ["e", "a", "f"])] == ["e", "a", "f"]
+
+
+def test_at_most_three_picks_are_shown_and_a_pick_not_written_is_skipped() -> None:
+    assert [r.id for r in shown_reviews(POOL, ["zz", "f", "e", "d", "b"])] == ["f", "e", "d"]
+
+
+def test_no_review_worth_showing_shows_none() -> None:
+    assert shown_reviews([_review("a", 1), _review("c", 5)]) == []

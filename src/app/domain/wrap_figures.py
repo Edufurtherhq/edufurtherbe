@@ -19,7 +19,7 @@ import datetime as dt
 import math
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -28,6 +28,7 @@ from app.domain.analytics import rate, rounded, whole
 from app.domain.wrap_topics import CANONICAL_TOPICS, canonical_of, families_of
 
 __all__ = [
+    "MIN_REVIEW_WORDS",
     "AllTime",
     "Comparison",
     "GoalLimits",
@@ -49,10 +50,13 @@ __all__ = [
     "pct",
     "rating",
     "share_pct",
+    "shown_reviews",
     "tally",
     "top_days",
     "top_topic",
     "topic_shares",
+    "with_picks",
+    "worth_showing",
 ]
 
 #: The share scene shows only at this share of all mentoring minutes, or more.
@@ -389,8 +393,30 @@ class WrittenReview:
     mentee_first_name: str | None
 
 
-#: The reviews scene shows at most this many, the newest first.
+#: The reviews scene shows at most this many.
 REVIEWS_SHOWN = 3
+#: A review shorter than this many words ("Everything") is not shown unless
+#: the team picks it (owner, 13 Dec: content-worthy reviews only).
+MIN_REVIEW_WORDS = 6
+
+
+def worth_showing(review: WrittenReview) -> bool:
+    """Whether a review says enough to show without the team picking it."""
+    return len(review.text.split()) >= MIN_REVIEW_WORDS
+
+
+def shown_reviews(
+    written: Sequence[WrittenReview], picked: Sequence[str] = ()
+) -> list[WrittenReview]:
+    """The reviews a letter shows: the team's picks (`quote_review_ids`) in
+    their order, else the newest that are `worth_showing`; at most
+    `REVIEWS_SHOWN` either way. A pick not among ``written`` is skipped here
+    and refused at load (`wrap_content.fill_problem`)."""
+    by_id = {review.id: review for review in written}
+    chosen = [by_id[review] for review in picked if review in by_id]
+    if chosen:
+        return chosen[:REVIEWS_SHOWN]
+    return [review for review in written if worth_showing(review)][:REVIEWS_SHOWN]
 
 
 @dataclass(frozen=True, slots=True)
@@ -427,8 +453,12 @@ class LetterFigures:
     #: Each held session's date this year, in their time zone, the earliest first.
     session_dates: list[dt.date] = field(default_factory=list)
     top_topic: TopTopic | None = None
-    #: Up to `REVIEWS_SHOWN` written reviews, the newest first.
+    #: The reviews the letter shows (`shown_reviews`); the team's picks
+    #: replace them through `with_picks`.
     reviews: list[WrittenReview] = field(default_factory=list)
+    #: Every written review before the window ends, the newest first: what
+    #: `reviews` is chosen from. Not served.
+    written: list[WrittenReview] = field(default_factory=list)
     #: Of ``sessions``, those the mentor attended and the mentee missed.
     no_show_sessions: int = 0
 
@@ -461,6 +491,12 @@ def letter_figures(
         first_session_date=first_session_date,
         session_dates=list(counts.session_days),
         top_topic=top_topic(counts),
-        reviews=list(written[:REVIEWS_SHOWN]),
+        reviews=shown_reviews(written),
+        written=list(written),
         no_show_sessions=counts.no_shows,
     )
+
+
+def with_picks(figures: LetterFigures, picked: Sequence[str]) -> LetterFigures:
+    """``figures`` with the reviews the team picked, when it picked any."""
+    return replace(figures, reviews=shown_reviews(figures.written, picked))

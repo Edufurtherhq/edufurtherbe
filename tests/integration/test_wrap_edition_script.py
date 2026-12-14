@@ -717,3 +717,21 @@ async def test_a_letter_body_over_the_word_limit_is_refused_at_load(
     # 156 and the three paragraphs' 9 words; the P.S. is not counted.
     assert "the letter body is 165 words; at most 160" in capsys.readouterr().out
     assert await stored(db_engine, letter) == {}
+
+
+async def test_a_picked_review_with_no_words_is_refused_at_load(
+    db_engine: AsyncEngine, letter: str, tmp_path: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    mentor, _ = await held_in_march(db_engine, reviewed="   ")
+    async with db_engine.connect() as conn:
+        review = str(
+            await conn.scalar(text("SELECT id FROM reviews WHERE reviewed_for = :m"), {"m": mentor})
+        )
+    capsys.readouterr()
+
+    raw = content_file(letter, mentor, quote_review_ids=[review])
+    assert await load(db_engine, tmp_path, letter, raw) == EXIT_REFUSED
+
+    assert f"quote {review} has no words, or was written after the window" in (
+        capsys.readouterr().out
+    )

@@ -32,6 +32,8 @@ from tests.integration.test_wrap_edition_script import (  # noqa: F401 - letter_
 
 from app.core.config import Settings
 from app.domain.analytics_events import GEOIP_DISABLE
+from app.infra.db.wrap_content import letter_row
+from app.infra.db.wrap_editions import edition_by_key
 from app.infra.db.wrap_letters import letter_for, patch_state, seal_letter
 from app.infra.etl.cli import EXIT_OK
 from conftest import PROBLEM_JSON, add_user, bearer, build_api_app, client_for
@@ -276,10 +278,20 @@ async def test_a_quote_taken_down_since_is_dropped(
             text("UPDATE reviews SET deleted_at = now() WHERE id = :r"), {"r": review}
         )
 
-    content = (await client.get(f"{BASE}/{letter}/me", headers=auth)).json()["content"]
+    body = (await client.get(f"{BASE}/{letter}/me", headers=auth)).json()
+    content = body["content"]
 
     assert content["quotes"] == []
     assert content["carousel_quote_review_id"] is None
+    assert body["reviews"] == []
+    # The picked review gone must not withhold the letter (report, email).
+    async with AsyncSession(db_engine) as session:
+        edition = await edition_by_key(session, letter)
+        assert edition is not None
+        row = await letter_row(
+            session, edition, mentor, now=dt.datetime.now(dt.UTC), app_base_url=APP
+        )
+    assert row is not None and row.unfilled == "" and row.shows
 
 
 async def test_switched_off_every_letter_route_is_404_and_current_lists_nothing(
@@ -819,3 +831,23 @@ async def test_the_letter_ends_with_the_closings_the_mentor_earns(
         else f"We call Goodness {archetype['name'][0].lower()}{archetype['name'][1:]}."
     )
     assert body["content"]["letter"][-1] == expected
+
+
+async def test_a_one_word_review_is_not_shown_unless_the_team_picks_it(
+    db_engine: AsyncEngine, client: httpx.AsyncClient, letter: str, tmp_path: Any
+) -> None:
+    mentor, auth = await a_letter(db_engine, tmp_path, letter, reviewed="Everything")
+
+    body = (await client.get(f"{BASE}/{letter}/me", headers=auth)).json()
+
+    assert body["reviews"] == [] and "reviews" not in body["scenes"]
+
+    review = await review_of(db_engine, mentor)
+    raw = content_file(letter, mentor, quote_review_ids=[review])
+    assert await load(db_engine, tmp_path, letter, raw) == EXIT_OK
+
+    body = (await client.get(f"{BASE}/{letter}/me", headers=auth)).json()
+
+    assert [r["id"] for r in body["reviews"]] == [review]
+    assert body["reviews"][0]["text"] == "Everything"
+    assert "reviews" in body["scenes"]
