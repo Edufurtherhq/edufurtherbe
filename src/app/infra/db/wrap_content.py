@@ -103,10 +103,6 @@ def fill_problem(
     re-runs it on stored words: figures stay live all year, so words that
     filled at load can stop filling later."""
     wrap = picked(wrap, entry)
-    written = {review.id for review in wrap.figures.written}
-    for review in _picks(entry):
-        if review not in written:
-            return f"quote {review} has no words, or was written after the window"
     try:
         values = letter_values(wrap, year, app_base_url)
         letter_content(entry, values, [])
@@ -246,6 +242,14 @@ async def load_content(
         for review in parsed.review_ids(mentor):
             if reviews.get(review) != mentor:
                 problems.append(f"{where}: review {review} is not a published review of theirs")
+        # Load only: a pick taken down later is skipped (`shown_reviews`), so
+        # it never withholds a letter whose words were already loaded.
+        written = {review.id for review in wrap.figures.written}
+        for pick in _picks(entry):
+            if pick not in written:
+                problems.append(
+                    f"{where}: quote {pick} has no words, or was written after the window"
+                )
         unfillable = fill_problem(wrap, entry, edition.year, app_base_url)
         if unfillable is not None:
             problems.append(f"{where}: {unfillable}")
