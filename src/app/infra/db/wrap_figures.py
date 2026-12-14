@@ -45,7 +45,6 @@ from app.domain.mentor_stats import Window
 from app.domain.transform.profiles import legacy_offering
 from app.domain.wrap_badges import WrapDoc, archetypes, standing, tier, wrap_doc
 from app.domain.wrap_figures import (
-    REVIEWS_SHOWN,
     AllTime,
     Held,
     LetterFigures,
@@ -253,7 +252,7 @@ async def _approved_at(session: AsyncSession, mentor: UUID) -> dt.datetime | Non
 async def written_reviews(
     session: AsyncSession, mentor: UUID, window: Window, zone: ZoneInfo
 ) -> list[WrittenReview]:
-    """The mentor's newest `published()` reviews with words, written before
+    """Every `published()` review of the mentor with words, written before
     ``window`` ends (`reviews_window()`): the text, its `review_value()` and
     the day it was written, and the reviewer's first name: `with_author()`,
     so it is null for a reviewer who left, as on the public list."""
@@ -269,7 +268,6 @@ async def written_reviews(
             func.char_length(func.btrim(Review.public_review)) > 0,
         )
         .order_by(Review.created_at.desc(), Review.id.desc())
-        .limit(REVIEWS_SHOWN)
     )
     return [
         WrittenReview(

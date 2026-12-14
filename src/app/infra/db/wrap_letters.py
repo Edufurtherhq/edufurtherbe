@@ -40,7 +40,7 @@ from app.infra.db.models.wraps import MentorWrapState, WrapEdition
 from app.infra.db.outbox import enqueue_analytics
 from app.infra.db.predicates import LIVE
 from app.infra.db.review_stats import published
-from app.infra.db.wrap_content import letter_values, mentor_content
+from app.infra.db.wrap_content import letter_values, mentor_content, picked
 from app.infra.db.wrap_editions import edition_by_key, override_of
 from app.infra.db.wrap_figures import MentorWrap, mentor_figures
 
@@ -99,7 +99,7 @@ async def _letter(
         )
     )
     hidden = list(override.hide_scenes) if override is not None else []
-    return Letter(edition, flags, wrap, stored, hidden, state)
+    return Letter(edition, flags, picked(wrap, stored), stored, hidden, state)
 
 
 def seen(edition: WrapEdition, *, in_preview: bool) -> dict[str, Any] | None:
