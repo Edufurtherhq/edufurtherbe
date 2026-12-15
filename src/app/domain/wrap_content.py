@@ -110,6 +110,7 @@ PLACEHOLDERS = frozenset(
         "active_months",
         "member_since_month_year",
         "comparison_count",
+        "comparison_unit",
         "rating",
         "profile_link",
     }
@@ -123,9 +124,13 @@ MAX_QUOTES = 4
 #: (frontend, 11 Dec); a file naming more is refused, as a letter's is.
 MAX_PLATFORM_QUOTES = 3
 MAX_SHIPPED = 10
-#: The comparison unit's words when neither the file nor its defaults name
-#: one; the founder's rule picks the unit by minutes.
-UNIT_LABELS = {LECTURE_MINUTES: "university lectures", CLASS_PERIOD_MINUTES: "class periods"}
+#: The comparison unit's words, (one, many), when neither the file nor its
+#: defaults name one; the tier picks the unit (`comparison`). A label the file
+#: names is used as written, whatever the count.
+UNIT_LABELS = {
+    LECTURE_MINUTES: ("university lecture", "university lectures"),
+    CLASS_PERIOD_MINUTES: ("class period", "class periods"),
+}
 
 _TEXT_KEYS = ("personal_line", "carousel_post", "banner_body", "ps")
 _OBJECT_KEYS = ("comparison", "quiz_minutes", "goals_start", "goals_step", "closings")
@@ -461,7 +466,7 @@ def _number(value: int) -> str:
 
 
 def _values(
-    letter: LetterValues, comparison_count: int, goals: GoalValues | None
+    letter: LetterValues, compared: Mapping[str, Any], goals: GoalValues | None
 ) -> dict[str, str | None]:
     f = letter.figures
     year, month = letter.member_since
@@ -480,7 +485,8 @@ def _values(
         "favourite_day_pct": str(f.favourite_day_pct) if named else None,
         "active_months": str(f.active_months),
         "member_since_month_year": f"{calendar.month_name[month]} {year}",
-        "comparison_count": _number(comparison_count),
+        "comparison_count": _number(compared["count"]),
+        "comparison_unit": compared["unit_label"],
         "rating": None if f.rating is None else f"{f.rating.value:g}",
         "profile_link": letter.profile_link,
     }
@@ -526,7 +532,8 @@ def _comparison(stored: Mapping[str, Any], letter: LetterValues) -> dict[str, An
         active=letter.doc.tier == "active",
         unit=None if given is None else int(given),
     )
-    label = stored.get("unit_label") or UNIT_LABELS[compared.unit_minutes]
+    one, many = UNIT_LABELS.get(compared.unit_minutes, (None, None))
+    label = stored.get("unit_label") or (one if compared.count == 1 else many)
     return {"unit_label": label, "unit_minutes": compared.unit_minutes, "count": compared.count}
 
 
@@ -556,7 +563,7 @@ def letter_content(
     the quiz is out of order."""
     f = letter.figures
     compared = _comparison(stored.get("comparison", {}), letter)
-    values = _values(letter, compared["count"], None)
+    values = _values(letter, compared, None)
     closings = stored.get("closings", {})
     sentences = [
         (closing, fill(closings[closing.key], {**values, **closing.values}))
@@ -591,7 +598,7 @@ def over_limit(stored: Mapping[str, Any], letter: LetterValues) -> int | None:
     `BODY_MAX_WORDS` by themselves, which no dropped closing can fix; else
     ``None``. `FillError` as `letter_content`."""
     compared = _comparison(stored.get("comparison", {}), letter)
-    count = sum(words(p) for p in _paragraphs(stored, _values(letter, compared["count"], None)))
+    count = sum(words(p) for p in _paragraphs(stored, _values(letter, compared, None)))
     return count if count > BODY_MAX_WORDS else None
 
 
@@ -615,4 +622,4 @@ def _served(review: str | None, quotes: Sequence[Mapping[str, Any]]) -> str | No
 def ps_line(stored: Mapping[str, Any], letter: LetterValues, goals: GoalValues) -> str:
     """The letter's P.S., once the mentor has set their 2027 goals."""
     compared = _comparison(stored.get("comparison", {}), letter)
-    return fill(stored["ps"], _values(letter, compared["count"], goals))
+    return fill(stored["ps"], _values(letter, compared, goals))
