@@ -6,11 +6,10 @@ That is decision #94's rule, and it is why the interesting tests here are about
 what is *absent*: the owner's view of an award carries `evidence_url`, a link to
 their proof document, and this endpoint takes no token at all.
 
-**Two of these tests exist because of what the confidence check found**, not
-because of the design. `list_education` ordered by `is_most_recent` — blank on
-every migrated row, so the ordering was a no-op that read as a rule — and it
-returned no abbreviation, so this page would have rendered "Doctorate (PhD)"
-beside a card rendering "Ph.D".
+Education is newest first by date unless the user ticked an entry "most
+recent", which then leads (owner, 15 Dec). `list_education` once returned no
+abbreviation, so this page would have rendered "Doctorate (PhD)" beside a card
+rendering "Ph.D".
 """
 
 from __future__ import annotations
@@ -194,15 +193,12 @@ async def test_the_owner_facing_endpoint_keeps_its_fields(
 # --------------------------------------------------------------------------
 
 
-async def test_education_is_newest_first_without_relying_on_a_dead_flag(
+async def test_with_nothing_ticked_education_is_newest_first(
     api_client: httpx.AsyncClient, db_engine: AsyncEngine
 ) -> None:
-    """`is_most_recent` is false on every row, so it can decide nothing.
-
-    The fixture leaves it false everywhere — which is what the migrated data
-    looks like — so an ordering that depended on it would return these in
-    insertion order and this test would catch it.
-    """
+    """No entry ticked "most recent", as on nearly every migrated profile: the
+    dates decide, and the entries are inserted out of order so insertion order
+    cannot pass for it."""
     mentor = await make_bookable_mentor(db_engine, "sections-order")
     await add_education(
         db_engine, mentor, level="bachelors", course="Oldest", date_end="2015-01-01"
@@ -215,6 +211,26 @@ async def test_education_is_newest_first_without_relying_on_a_dead_flag(
     body = await profile(api_client, mentor)
 
     assert [e["study_course"] for e in body["education"]] == ["Newest", "Middle", "Oldest"]
+
+
+async def test_the_entry_ticked_most_recent_leads_whatever_its_dates(
+    api_client: httpx.AsyncClient, db_engine: AsyncEngine
+) -> None:
+    """Owner, 15 Dec: the tick is there to show that degree first."""
+    mentor = await make_bookable_mentor(db_engine, "sections-ticked")
+    ticked = await add_education(
+        db_engine, mentor, level="bachelors", course="Ticked", date_end="2015-01-01"
+    )
+    await add_education(db_engine, mentor, level="masters", course="Newer", date_end="2024-01-01")
+    await add_education(db_engine, mentor, level="masters", course="Middle", date_end="2020-01-01")
+    async with db_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE education_entries SET is_most_recent = true WHERE id = :e"), {"e": ticked}
+        )
+
+    body = await profile(api_client, mentor)
+
+    assert [e["study_course"] for e in body["education"]] == ["Ticked", "Newer", "Middle"]
 
 
 async def test_a_dateless_entry_does_not_float_to_the_top(
