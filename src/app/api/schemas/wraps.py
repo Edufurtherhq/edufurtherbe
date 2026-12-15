@@ -167,11 +167,8 @@ def _topic_options() -> list[WrapTopicOptionRead]:
 
 
 class WrapFiguresRead(_Attrs):
-    """The year's numbers, counted live. `sessions`, the months, weekdays,
-    `session_dates`, `first_session_date` and `all_time.sessions` count every
-    session the mentor turned up for, the mentee's no-shows included
-    (`no_show_sessions` of them this year); minutes, mentees, `returning`,
-    topics and `all_time.mentees` count completed sessions only."""
+    """The year's numbers, counted live, over completed sessions only (owner,
+    15 Dec): every count here, the months, weekdays, dates and all time too."""
 
     sessions: int
     minutes: int
@@ -196,7 +193,10 @@ class WrapFiguresRead(_Attrs):
     topics: list[WrapTopicRead] = Field(description="At most 5.")
     rating: WrapRatingRead | None
     no_show_sessions: int = Field(
-        description="Of `sessions`, those the mentor attended and the mentee missed."
+        default=0,
+        deprecated=True,
+        description="Always 0 since 15 Dec (completed sessions only); removed once the "
+        "frontend stops reading it.",
     )
     first_session_date: dt.date | None = Field(
         description="The mentor's first session ever, in their time zone."
@@ -366,7 +366,7 @@ class WrapLetterRead(BaseModel):
     rules: WrapRulesRead
     reviews: list[WrapReviewRead] = Field(
         description=(
-            "Up to 3 written reviews: the team's picks in their order, else the newest "
+            "Up to 4 written reviews: the team's picks in their order, else the newest "
             "of 6 words or more. Empty drops the reviews scene."
         )
     )

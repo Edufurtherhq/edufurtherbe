@@ -41,6 +41,7 @@ __all__ = [
     "TopTopic",
     "TopicShare",
     "WrittenReview",
+    "canonical_bookings",
     "clear_favourite_day",
     "comparison",
     "goal_starts",
@@ -96,18 +97,12 @@ class Held:
     minutes: int
     #: The service offerings it was about (slugs); empty when none is known.
     topics: tuple[str, ...] = ()
-    #: ``False`` for a session the mentor attended and the mentee missed
-    #: (owner, 12 Dec): it counts as the mentor's time turned up, never as
-    #: time given to a student, so it adds no minutes, mentee or topic.
-    completed: bool = True
 
 
 @dataclass(frozen=True, slots=True)
 class Tally:
-    #: Every session the mentor turned up for, the mentee's no-shows included;
-    #: what the months, weekdays and dates count too.
+    #: Completed sessions only (owner, 15 Dec): every count here is over them.
     sessions: int
-    #: Minutes, mentees, returning and topics count completed sessions only.
     minutes: int
     mentees: int
     #: Mentees with two or more of these sessions with this mentor.
@@ -131,8 +126,8 @@ class Tally:
     session_days: tuple[dt.date, ...] = ()
     #: The families of the most recent completed session with a family.
     latest_families: frozenset[str] = frozenset()
-    #: Sessions the mentor attended and the mentee missed.
-    no_shows: int = 0
+    #: Each canonical topic's most recent session date: `top_topic`'s last tie-break.
+    last_canonical: Mapping[str, dt.date] = field(default_factory=dict)
 
     @property
     def active_months(self) -> int:
@@ -169,13 +164,12 @@ def tally(rows: Iterable[Held], zone: ZoneInfo) -> Tally:
     canonical: Counter[str] = Counter()
     families: Counter[str] = Counter()
     latest: frozenset[str] = frozenset()
+    last: dict[str, dt.date] = {}
     with_topic = with_canonical = 0
     for row in rows:
         local = row.starts_at.astimezone(zone)
         months[local.month - 1] += 1
         weekdays[local.isoweekday() - 1] += 1
-        if not row.completed:
-            continue
         per_mentee[row.mentee_id] += 1
         if row.topics:
             with_topic += 1
@@ -184,11 +178,12 @@ def tally(rows: Iterable[Held], zone: ZoneInfo) -> Tally:
         if mine:
             with_canonical += 1
             canonical.update(mine)
+            last.update(dict.fromkeys(mine, local.date()))
             latest = families_of(row.topics)
             families.update(latest)
     return Tally(
         sessions=len(rows),
-        minutes=sum(row.minutes for row in rows if row.completed),
+        minutes=sum(row.minutes for row in rows),
         mentees=len(per_mentee),
         returning=sum(1 for n in per_mentee.values() if n >= 2),
         months=months,
@@ -200,7 +195,7 @@ def tally(rows: Iterable[Held], zone: ZoneInfo) -> Tally:
         with_canonical=with_canonical,
         session_days=tuple(row.starts_at.astimezone(zone).date() for row in rows),
         latest_families=latest,
-        no_shows=sum(1 for row in rows if not row.completed),
+        last_canonical=last,
     )
 
 
@@ -213,14 +208,32 @@ class TopTopic:
     sessions: int
 
 
-def top_topic(counts: Tally) -> TopTopic | None:
-    """``None`` with no canonical topic; a tie follows `CANONICAL_TOPICS`."""
-    best = None
-    for topic in CANONICAL_TOPICS:
-        n = counts.canonical_counts.get(topic.key, 0)
-        if n and (best is None or n > best.sessions):
-            best = TopTopic(topic.key, topic.display_name, n)
-    return best
+def canonical_bookings(bookings: Iterable[Sequence[str]]) -> dict[str, int]:
+    """Bookings per canonical topic, each booking's topics (offering slugs)
+    given; a booking counts once towards each canonical topic it covers."""
+    counts: Counter[str] = Counter()
+    for topics in bookings:
+        counts.update(canonical_of(topics))
+    return dict(counts)
+
+
+def top_topic(counts: Tally, booked: Mapping[str, int] | None = None) -> TopTopic | None:
+    """The canonical topic with the most completed sessions; ``None`` with
+    none. A tie goes to the more bookings of any outcome (``booked``,
+    `canonical_bookings`), then the more recent session (owner, 15 Dec)."""
+    booked = booked or {}
+    tied = [t for t in CANONICAL_TOPICS if counts.canonical_counts.get(t.key, 0)]
+    if not tied:
+        return None
+    best = max(
+        tied,
+        key=lambda t: (
+            counts.canonical_counts[t.key],
+            booked.get(t.key, 0),
+            counts.last_canonical.get(t.key, dt.date.min),
+        ),
+    )
+    return TopTopic(best.key, best.display_name, counts.canonical_counts[best.key])
 
 
 @dataclass(frozen=True, slots=True)
@@ -394,7 +407,7 @@ class WrittenReview:
 
 
 #: The reviews scene shows at most this many.
-REVIEWS_SHOWN = 3
+REVIEWS_SHOWN = 4
 #: A review shorter than this many words ("Everything") is not shown unless
 #: the team picks it (owner, 13 Dec: content-worthy reviews only).
 MIN_REVIEW_WORDS = 6
@@ -459,8 +472,6 @@ class LetterFigures:
     #: Every written review before the window ends, the newest first: what
     #: `reviews` is chosen from. Not served.
     written: list[WrittenReview] = field(default_factory=list)
-    #: Of ``sessions``, those the mentor attended and the mentee missed.
-    no_show_sessions: int = 0
 
 
 def letter_figures(
@@ -472,6 +483,7 @@ def letter_figures(
     reviews: Rating | None,
     first_session_date: dt.date | None = None,
     written: Sequence[WrittenReview] = (),
+    booked: Mapping[str, int] | None = None,
 ) -> LetterFigures:
     return LetterFigures(
         sessions=counts.sessions,
@@ -490,10 +502,9 @@ def letter_figures(
         rating=reviews,
         first_session_date=first_session_date,
         session_dates=list(counts.session_days),
-        top_topic=top_topic(counts),
+        top_topic=top_topic(counts, booked),
         reviews=shown_reviews(written),
         written=list(written),
-        no_show_sessions=counts.no_shows,
     )
 
 
