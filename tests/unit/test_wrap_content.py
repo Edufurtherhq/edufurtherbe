@@ -32,7 +32,8 @@ def a_file() -> dict[str, Any]:
         "content_version": 1,
         "defaults": {
             "comparison": {
-                "closing": "Time you could have spent in {comparison_count} of your own.",
+                "closing": "Time you could have spent in {comparison_count} {comparison_unit} "
+                "of your own.",
             },
             "goals_step": {"mentees": 1, "hours": 5, "sessions": 1},
             "letter": [
@@ -213,7 +214,7 @@ def test_what_the_file_leaves_out_is_worked_out_from_the_figures() -> None:
         "unit_label": "university lectures",
         "unit_minutes": 90,
         "count": 24,
-        "closing": "Time you could have spent in 24 of your own.",
+        "closing": "Time you could have spent in 24 university lectures of your own.",
     }
     assert filled["quiz_minutes"] == {
         "min": 0, "max": 3300, "step": 50, "start": 1650, "tolerance": 216,
@@ -232,6 +233,34 @@ def test_the_comparison_unit_follows_the_tier_not_the_minutes() -> None:
     assert (light["comparison"]["unit_minutes"], light["comparison"]["count"]) == (50, 40)
     assert few["comparison"]["unit_label"] == "university lectures"
     assert (few["comparison"]["unit_minutes"], few["comparison"]["count"]) == (90, 2)
+
+
+@pytest.mark.parametrize(
+    ("minutes", "doc", "label"),
+    [
+        (50, "light", "class period"),
+        (60, "light", "class period"),
+        (90, "active", "university lecture"),
+    ],
+)
+def test_one_unit_reads_in_the_singular_in_the_label_and_the_closing(
+    minutes: int, doc: str, label: str
+) -> None:
+    """Frontend, 15 Dec: "1 class period", never "1 class periods"."""
+    tier = LIGHT if doc == "light" else ACTIVE
+    filled = content(letter=replace(LETTER, figures=replace(MUHAMMAD, minutes=minutes), doc=tier))
+
+    assert (filled["comparison"]["count"], filled["comparison"]["unit_label"]) == (1, label)
+    assert filled["comparison"]["closing"] == f"Time you could have spent in 1 {label} of your own."
+
+
+def test_a_label_the_file_names_is_used_as_written_at_one() -> None:
+    raw = a_file()
+    raw["mentors"][0]["comparison"] = {"unit_label": "films", "unit_minutes": 2000}
+
+    filled = content(raw)  # 2,160 minutes in 2,000-minute films: one
+
+    assert (filled["comparison"]["count"], filled["comparison"]["unit_label"]) == (1, "films")
 
 
 def test_a_value_in_the_file_wins_over_the_worked_out_one() -> None:
