@@ -8,7 +8,7 @@ in with the mentor's figures (decision 379, PRD 32 "Content file").
 ``goals_start`` and ``goals_step`` field by field. What neither gives is
 worked out from the figures when the letter is read (founder, 10 Dec): the
 quiz from the real minutes, the comparison unit by minutes, the goals at this
-year plus 20%. Each mentor's ``personal_line`` becomes the third paragraph.
+year plus 20%. A mentor's optional ``personal_line`` becomes the third paragraph.
 
 **No archetype and no stamps** (owner, 12 Dec): the server computes both
 from the year and their words are the designer's fixed copy
@@ -39,7 +39,7 @@ from __future__ import annotations
 
 import calendar
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
@@ -102,6 +102,7 @@ PLACEHOLDERS = frozenset(
         "minutes",
         "sessions",
         "mentees",
+        "students_noun",
         "returning",
         "share_pct",
         "busiest_month",
@@ -478,6 +479,8 @@ def _values(
         "minutes": _number(f.minutes),
         "sessions": _number(f.sessions),
         "mentees": _number(f.mentees),
+        # "1 student", "2 students": the noun agrees with {mentees}.
+        "students_noun": "student" if f.mentees == 1 else "students",
         "returning": _number(f.returning),
         "share_pct": None if f.share_pct is None else f"{f.share_pct:g}",
         "busiest_month": calendar.month_name[f.busiest_month],
@@ -569,7 +572,13 @@ def letter_content(
         (closing, fill(closings[closing.key], {**values, **closing.values}))
         for closing in given(closings, earned(f, letter.doc))
     ]
-    paragraphs = fitted(_paragraphs(stored, values), sentences, BODY_MAX_WORDS)
+    paragraphs = _with_personal_line(
+        stored,
+        values,
+        lambda reserved: fitted(
+            _paragraphs(stored, values), sentences, BODY_MAX_WORDS, reserved=reserved
+        ),
+    )
     quiz = {**_quiz_defaults(f.minutes), **stored.get("quiz_minutes", {})}
     check_quiz(quiz, f.minutes)
     return {
@@ -586,10 +595,22 @@ def letter_content(
 
 
 def _paragraphs(stored: Mapping[str, Any], values: Mapping[str, str | None]) -> list[str]:
-    """The PM's paragraphs, filled, the personal line the third."""
-    paragraphs = [fill(p, values) for p in stored["letter"]]
-    if "personal_line" in stored:
-        paragraphs.insert(2, fill(stored["personal_line"], values))
+    """The PM's paragraphs, filled."""
+    return [fill(p, values) for p in stored["letter"]]
+
+
+def _with_personal_line(
+    stored: Mapping[str, Any],
+    values: Mapping[str, str | None],
+    body: Callable[[int], list[str]],
+) -> list[str]:
+    """``body`` (given the personal line's word count to leave room for) with
+    the personal line, when the file gives one, the third paragraph. It goes
+    in after the closings are placed, so theirs extend the PM's paragraphs."""
+    line = fill(stored["personal_line"], values) if "personal_line" in stored else None
+    paragraphs = body(0 if line is None else words(line))
+    if line is not None:
+        paragraphs.insert(2, line)
     return paragraphs
 
 
@@ -598,7 +619,9 @@ def over_limit(stored: Mapping[str, Any], letter: LetterValues) -> int | None:
     `BODY_MAX_WORDS` by themselves, which no dropped closing can fix; else
     ``None``. `FillError` as `letter_content`."""
     compared = _comparison(stored.get("comparison", {}), letter)
-    count = sum(words(p) for p in _paragraphs(stored, _values(letter, compared, None)))
+    values = _values(letter, compared, None)
+    own = _with_personal_line(stored, values, lambda _: _paragraphs(stored, values))
+    count = sum(words(p) for p in own)
     return count if count > BODY_MAX_WORDS else None
 
 
