@@ -210,7 +210,7 @@ async def test_the_letter_is_the_mentor_s_own_year_in_the_team_s_words(
     ]
     figures = body["figures"]
     assert figures["top_pct"] is None and figures["share_pct"] is None
-    assert figures["no_show_sessions"] == 0
+    assert "no_show_sessions" not in figures
     assert figures["session_dates"] == ["2019-03-06", "2019-03-13", "2019-03-20"]
     assert figures["first_session_date"] == "2019-03-06"
     assert figures["top_topic"] is None

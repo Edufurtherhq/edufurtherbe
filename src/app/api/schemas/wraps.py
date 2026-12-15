@@ -192,12 +192,6 @@ class WrapFiguresRead(_Attrs):
     )
     topics: list[WrapTopicRead] = Field(description="At most 5.")
     rating: WrapRatingRead | None
-    no_show_sessions: int = Field(
-        default=0,
-        deprecated=True,
-        description="Always 0 since 15 Dec (completed sessions only); removed once the "
-        "frontend stops reading it.",
-    )
     first_session_date: dt.date | None = Field(
         description="The mentor's first session ever, in their time zone."
     )
