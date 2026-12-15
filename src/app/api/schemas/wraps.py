@@ -253,6 +253,11 @@ class WrapReviewRead(_Attrs):
         description="The reviewer's first name, as on the public profile; null once "
         "they left or have none. For the private letter only."
     )
+    recommend_score: int | None = Field(
+        default=None,
+        description="The reviewer's \"would you recommend\" answer, 1-10, as the card's "
+        '"Recommends 10/10" shows it; null where none is known.',
+    )
 
 
 class WrapArchetypeRead(BaseModel):

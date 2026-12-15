@@ -8,6 +8,10 @@ it: any "off" wins. The order is the frontend's (contract v2, 12 Dec); a
 scene that does not show leaves no gap. The rules are the designer's handoff
 (`wrap_badges`).
 
+**Each tier has its own design** (owner, 15 Dec): an active mentor's months
+are the ``consistency`` bars and they get the ``share``; a light mentor's are
+the ``momentum`` line instead, and no share.
+
 The carousel is the same story in nine pages at most, picked by the same
 rules: a page whose scene does not show is left out.
 """
@@ -25,42 +29,41 @@ __all__ = [
     "CAROUSEL_PAGES",
     "LETTER_SCENES",
     "RETIRED_SCENES",
-    "RETURNING_FROM",
     "carousel_pages",
     "scenes",
 ]
 
 #: Every scene, in play order (the frontend's ``WRAP_SCENE_KEYS``, contract v2
-#: of 12 Dec).
+#: of 12 Dec; 15 Dec: ``returning`` and ``stamps`` dropped, ``momentum`` back
+#: as the light tier's months).
 LETTER_SCENES = (
     "envelope",
     "member_since",
     "contents",
     "minutes",
     "reach",
-    "returning",
     "consistency",
+    "momentum",
     "rhythm",
     "share",
     "topics",
     "reviews",
-    "stamps",
     "archetype",
     "recap",
     "goals",
     "letter",
 )
 #: Keys a letter no longer plays, each to the scene that took its place:
-#: ``consistency`` tells every month story now, and ``reviews`` replaced
-#: ``rating``. A switch or a mentor's override naming the old key still
-#: applies to the new one, so what the team turned off stays off.
-RETIRED_SCENES = {"momentum": "consistency", "rating": "reviews"}
+#: ``reviews`` replaced ``rating``. A switch or a mentor's override naming the
+#: old key still applies to the new one, so what the team turned off stays off.
+RETIRED_SCENES = {"rating": "reviews"}
 #: Every carousel page, in order (the frontend's ``WRAP_CAROUSEL_PAGES``).
 CAROUSEL_PAGES = (
     "letter",
     "minutes",
     "reach",
     "consistency",
+    "momentum",
     "rhythm",
     "share",
     "topics",
@@ -68,16 +71,16 @@ CAROUSEL_PAGES = (
     "archetype",
     "ps",
 )
-#: The returning scene shows at this many repeat mentees or more.
-RETURNING_FROM = 3
 
 
 def _shows(scene: str, figures: LetterFigures, doc: WrapDoc, flags: Mapping[str, Any]) -> bool:
     """The scene's own show rule, before any switch or override."""
+    if scene == "consistency":
+        return doc.tier == "active"
+    if scene == "momentum":
+        return doc.tier == "light"
     if scene == "rhythm":
         return clear_favourite_day(figures.weekdays)
-    if scene == "returning":
-        return figures.returning >= RETURNING_FROM
     if scene == "share":
         return figures.share_pct is not None and doc.tier == "active"
     if scene == "topics":

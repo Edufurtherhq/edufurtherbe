@@ -268,12 +268,15 @@ _PERIODS = (
 
 def activity_badge(months: list[int]) -> Badge:
     """The period with the most sessions; on a tie, the one holding the busier
-    month, then the later one."""
+    month, then the one holding the year's busiest month (`Tally.busiest_month`,
+    the earlier on a tie), so the stamp never contradicts the peak the months
+    chart marks (owner, 15 Dec: "stay true")."""
+    peak = months.index(max(months)) + 1
     scored = [
-        (sum(months[m - 1] for m in span), max(months[m - 1] for m in span), i)
+        (sum(months[m - 1] for m in span), max(months[m - 1] for m in span), peak in span, i)
         for i, (span, _) in enumerate(_PERIODS)
     ]
-    return _PERIODS[max(scored)[2]][1]
+    return _PERIODS[max(scored)[3]][1]
 
 
 _WEEK_OPENER = Badge(

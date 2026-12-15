@@ -55,7 +55,6 @@ from app.domain.wrap_figures import (
     rating,
     share_pct,
     tally,
-    topic_shares,
 )
 from app.infra.db.analytics_scope import counted_session
 from app.infra.db.models.mentoring import (
@@ -254,12 +253,17 @@ async def written_reviews(
 ) -> list[WrittenReview]:
     """Every `published()` review of the mentor with words, written before
     ``window`` ends (`reviews_window()`): the text, its `review_value()` and
-    the day it was written, and the reviewer's first name: `with_author()`,
+    the day it was written, its recommend score, and the reviewer's first name: `with_author()`,
     so it is null for a reviewer who left, as on the public list."""
     rows = await session.execute(
         with_author(
             select(
-                Review.id, Review.public_review, review_value(), Review.created_at, User.first_name
+                Review.id,
+                Review.public_review,
+                review_value(),
+                Review.created_at,
+                User.first_name,
+                Review.nps_recommend_score,
             )
         )
         .where(
@@ -276,8 +280,9 @@ async def written_reviews(
             stars=None if stars is None else float(stars),
             written_on=written.astimezone(zone).date(),
             mentee_first_name=name,
+            recommend_score=recommend,
         )
-        for review, text, stars, written, name in rows.all()
+        for review, text, stars, written, name, recommend in rows.all()
     ]
 
 
@@ -289,7 +294,6 @@ async def _figures(
     if not chosen:
         return []
     booked = await booked_topics(session, window, only)
-    names, order = await offerings(session)
     people = {
         row.id: row
         for row in (
@@ -331,7 +335,6 @@ async def _figures(
             # The handoff's copy makes no comparison with other mentors: no
             # top percent any more, and the share for an active mentor only.
             share=share_pct(minutes[mentor], everyone) if tier(mine) == "active" else None,
-            topics=topic_shares(mine, names, order),
             reviews=rating(int(count), mean),
             first_session_date=None if first is None else first.astimezone(zone).date(),
             written=await written_reviews(session, mentor, window, zone),

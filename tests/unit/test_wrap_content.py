@@ -8,7 +8,7 @@ from uuid import UUID, uuid4
 
 import pytest
 import yaml
-from tests.unit.test_wrap_scenes import ACTIVE, GOODNESS, MUHAMMAD
+from tests.unit.test_wrap_scenes import ACTIVE, GOODNESS, LIGHT, MUHAMMAD
 
 from app.domain.wrap_content import (
     ContentError,
@@ -222,13 +222,16 @@ def test_what_the_file_leaves_out_is_worked_out_from_the_figures() -> None:
     assert filled["goals"]["limits"]["hours"] == [5, 500]
 
 
-def test_a_light_year_compares_in_class_periods() -> None:
-    light = replace(MUHAMMAD, minutes=150)
+def test_the_comparison_unit_follows_the_tier_not_the_minutes() -> None:
+    """Owner, 15 Dec: a light mentor's minutes are 50-minute class periods
+    however many there are, an active mentor's 90-minute lectures however few."""
+    light = content(letter=replace(LETTER, figures=replace(MUHAMMAD, minutes=2000), doc=LIGHT))
+    few = content(letter=replace(LETTER, figures=replace(MUHAMMAD, minutes=150)))
 
-    filled = content(letter=replace(LETTER, figures=light))
-
-    assert filled["comparison"]["unit_label"] == "class periods"
-    assert filled["comparison"]["count"] == 3
+    assert light["comparison"]["unit_label"] == "class periods"
+    assert (light["comparison"]["unit_minutes"], light["comparison"]["count"]) == (50, 40)
+    assert few["comparison"]["unit_label"] == "university lectures"
+    assert (few["comparison"]["unit_minutes"], few["comparison"]["count"]) == (90, 2)
 
 
 def test_a_value_in_the_file_wins_over_the_worked_out_one() -> None:
