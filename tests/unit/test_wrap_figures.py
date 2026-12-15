@@ -10,6 +10,7 @@ from app.domain.wrap_figures import (
     Held,
     TopTopic,
     WrittenReview,
+    canonical_bookings,
     comparison,
     goal_starts,
     minutes_quiz,
@@ -31,15 +32,12 @@ def held(
     at: str,
     minutes: int = 60,
     topics: tuple[str, ...] = (),
-    *,
-    completed: bool = True,
 ) -> Held:
     return Held(
         mentee_id=mentee,
         starts_at=dt.datetime.fromisoformat(at),
         minutes=minutes,
         topics=topics,
-        completed=completed,
     )
 
 
@@ -100,27 +98,6 @@ def test_the_favourite_day_s_tie_takes_the_latest_tied_session_s_day() -> None:
     assert tally(rows[:1] + rows[2:], ZoneInfo("UTC")).favourite_day == 1
 
 
-def test_a_mentee_no_show_counts_as_a_session_but_not_as_time_given() -> None:
-    """Owner, 12 Dec: the mentor turned up, so the session, its month, day and
-    date count; nobody was mentored, so no minutes, mentee or topic."""
-    rows = [
-        held(A, "2026-03-02T10:00:00+00:00", 60, ("document-preparation",)),
-        held(B, "2026-04-07T10:00:00+00:00", 45, ("test-preparation",), completed=False),
-        held(A, "2026-04-08T10:00:00+00:00", 30, ("school-selection",), completed=False),
-    ]
-
-    t = tally(rows, LAGOS)
-
-    assert (t.sessions, t.no_shows) == (3, 2)
-    assert (t.minutes, t.mentees, t.returning) == (60, 1, 0)
-    assert t.months[3] == 2 and t.active_months == 2
-    assert t.session_days == (dt.date(2026, 3, 2), dt.date(2026, 4, 7), dt.date(2026, 4, 8))
-    assert t.topic_counts == {"document-preparation": 1}
-    assert t.canonical_counts == {"document-preparation": 1}
-    assert t.family_counts == {"wordsmith": 1}
-    assert t.latest_families == {"wordsmith"}
-
-
 def test_canonical_topics_merge_school_and_program_and_count_a_session_once() -> None:
     rows = [
         held(A, "2026-03-02T10:00:00+00:00", topics=("school-selection", "program-selection")),
@@ -138,14 +115,38 @@ def test_canonical_topics_merge_school_and_program_and_count_a_session_once() ->
     assert top_topic(t) == TopTopic("school-program-selection", "School and program selection", 2)
 
 
-def test_the_top_topic_s_tie_follows_the_quiz_order_and_none_without_one() -> None:
-    rows = [
-        held(A, "2026-03-02T10:00:00+00:00", topics=("scholarships-financial-aid",)),
-        held(B, "2026-03-03T10:00:00+00:00", topics=("interview-preparation",)),
-    ]
+# Gbenga's shape: 2 completed each, the quiz order would pick Document preparation.
+TIED = [
+    held(A, "2026-03-02T10:00:00+00:00", topics=("scholarships-financial-aid",)),
+    held(B, "2026-03-03T10:00:00+00:00", topics=("document-preparation",)),
+    held(A, "2026-03-04T10:00:00+00:00", topics=("scholarships-financial-aid",)),
+    held(B, "2026-03-05T10:00:00+00:00", topics=("document-preparation",)),
+]
+SCHOLARSHIPS = TopTopic("scholarships-financial-aid", "Scholarships and financial aid", 2)
+DOCUMENTS = TopTopic("document-preparation", "Document preparation", 2)
 
-    assert top_topic(tally(rows, LAGOS)) == TopTopic(
-        "interview-preparation", "Interview preparation", 1
+
+def test_a_top_topic_tie_goes_to_more_bookings_of_any_outcome() -> None:
+    booked = canonical_bookings(
+        [("scholarships-financial-aid",)] * 3 + [("document-preparation",)] * 2
+    )
+
+    assert booked == {"scholarships-financial-aid": 3, "document-preparation": 2}
+    assert top_topic(tally(TIED, LAGOS), booked) == SCHOLARSHIPS
+
+
+def test_a_tie_on_bookings_too_goes_to_the_more_recent_session() -> None:
+    even = {"scholarships-financial-aid": 2, "document-preparation": 2}
+
+    assert top_topic(tally(TIED, LAGOS), even) == DOCUMENTS  # 5 March
+    assert top_topic(tally(TIED[:3], LAGOS)) == SCHOLARSHIPS  # 2 vs 1, no tie
+
+
+def test_more_completed_sessions_win_whatever_the_bookings() -> None:
+    rows = [*TIED, held(C, "2026-03-01T10:00:00+00:00", topics=("document-preparation",))]
+
+    assert top_topic(tally(rows, LAGOS), {"scholarships-financial-aid": 9}) == TopTopic(
+        "document-preparation", "Document preparation", 3
     )
     assert top_topic(tally([held(A, "2026-03-02T10:00:00+00:00")], LAGOS)) is None
 
@@ -293,17 +294,19 @@ POOL = [
 ]
 
 
-def test_unpicked_reviews_are_the_newest_three_of_six_words_or_more() -> None:
+def test_unpicked_reviews_are_the_newest_four_of_six_words_or_more() -> None:
     # "a" (one word, like "Everything") and "c" (five) say too little to show.
-    assert [r.id for r in shown_reviews(POOL)] == ["b", "d", "e"]
+    assert [r.id for r in shown_reviews(POOL)] == ["b", "d", "e", "f"]
 
 
 def test_the_team_s_picks_are_shown_in_their_order_even_short_ones() -> None:
     assert [r.id for r in shown_reviews(POOL, ["e", "a", "f"])] == ["e", "a", "f"]
 
 
-def test_at_most_three_picks_are_shown_and_a_pick_not_written_is_skipped() -> None:
-    assert [r.id for r in shown_reviews(POOL, ["zz", "f", "e", "d", "b"])] == ["f", "e", "d"]
+def test_at_most_four_picks_are_shown_and_a_pick_not_written_is_skipped() -> None:
+    picks = ["zz", "f", "e", "d", "b", "a"]
+
+    assert [r.id for r in shown_reviews(POOL, picks)] == ["f", "e", "d", "b"]
 
 
 def test_no_review_worth_showing_shows_none() -> None:

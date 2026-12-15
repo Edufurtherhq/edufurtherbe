@@ -37,7 +37,7 @@ class CanonicalTopic:
     offerings: tuple[str, ...]
 
 
-#: In the order the goal quiz offers them; a tie between two topics follows it.
+#: In the order the goal quiz offers them.
 CANONICAL_TOPICS: tuple[CanonicalTopic, ...] = (
     CanonicalTopic(
         "document-preparation", "Document preparation", WORDSMITH, ("document-preparation",)

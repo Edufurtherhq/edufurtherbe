@@ -203,7 +203,6 @@ MENTOR_COLUMNS = (
     "all_time_sessions",
     "all_time_mentees",
     "months_mentoring",
-    "no_show_sessions",
     "tier",
     "archetype",
     "joining_badge",
@@ -309,7 +308,6 @@ async def report(
                     f.all_time.sessions,
                     f.all_time.mentees,
                     f.all_time.months,
-                    f.no_show_sessions,
                     wrap.doc.tier,
                     "" if wrap.doc.archetype is None else wrap.doc.archetype.key,
                     # One column per category: a letter with no clear favourite
