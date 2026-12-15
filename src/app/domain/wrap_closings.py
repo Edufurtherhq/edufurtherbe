@@ -28,6 +28,7 @@ __all__ = [
     "BODY_MAX_WORDS",
     "CLOSING_KEYS",
     "CLOSING_PLACEHOLDERS",
+    "LATE_FROM_MONTH",
     "QUOTE_MAX_CHARS",
     "RETURNING_FROM",
     "Closing",
@@ -39,6 +40,9 @@ __all__ = [
 #: The letter body's limit, P.S. excluded: what the fixed-height card holds
 #: (owner, 15 Dec: the Goodness card fits about 140 words in 19 lines).
 BODY_MAX_WORDS = 140
+#: The momentum sentence needs the year's busiest month from here (August,
+#: where the Momentum Maker's period starts).
+LATE_FROM_MONTH = 8
 #: "{returning} of them came back for more" needs at least this many.
 RETURNING_FROM = 3
 #: A review quoted in a closing is at most this long.
@@ -186,7 +190,9 @@ def earned(figures: LetterFigures, doc: WrapDoc) -> list[Closing]:
     top = figures.top_topic
     if doc.tier == "active" and top is not None and top.key == WORDS_TOPIC:
         found.append(Closing("put_into_words"))
-    if "momentum_maker" in stamps:
+    # "Saved the strongest months for last" says the peak came late, which the
+    # stamp (most sessions in Aug-Dec) does not promise (owner, 15 Dec).
+    if "momentum_maker" in stamps and figures.busiest_month >= LATE_FROM_MONTH:
         found.append(Closing("momentum"))
     found += _review_lines(figures)
     # The design's P5 is the active letter's, and its two sentences a pair.
