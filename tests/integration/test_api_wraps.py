@@ -205,6 +205,7 @@ async def test_the_letter_is_the_mentor_s_own_year_in_the_team_s_words(
             "stars": 5.0,
             "written_on": "2019-03-20",
             "mentee_first_name": reviewer,
+            "recommend_score": 9,
         }
     ]
     figures = body["figures"]

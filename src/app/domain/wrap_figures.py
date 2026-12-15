@@ -323,11 +323,11 @@ def minutes_quiz(real: int) -> MinutesQuiz:
     )
 
 
-#: The comparison's units: a 90-minute university lecture from 1,000 minutes,
-#: a 45-minute class period under it. The PM writes their words.
-LECTURE_FROM_MINUTES = 1000
+#: The comparison's units, by tier (owner, 15 Dec: each tier's design): a
+#: 90-minute university lecture for an active mentor, a 50-minute class
+#: period for a light one. The PM writes their words.
 LECTURE_MINUTES = 90
-CLASS_PERIOD_MINUTES = 45
+CLASS_PERIOD_MINUTES = 50
 
 
 @dataclass(frozen=True, slots=True)
@@ -336,11 +336,11 @@ class Comparison:
     count: int
 
 
-def comparison(minutes: int, unit: int | None = None) -> Comparison:
-    """How many ``unit``-minute blocks the minutes make; the founder's unit by
-    minutes when the PM names none."""
+def comparison(minutes: int, *, active: bool, unit: int | None = None) -> Comparison:
+    """How many ``unit``-minute blocks the minutes make, rounded half up; the
+    tier's unit when the PM names none (``active``: the active tier)."""
     if unit is None:
-        unit = LECTURE_MINUTES if minutes >= LECTURE_FROM_MINUTES else CLASS_PERIOD_MINUTES
+        unit = LECTURE_MINUTES if active else CLASS_PERIOD_MINUTES
     return Comparison(unit_minutes=unit, count=whole(Decimal(minutes) / unit))
 
 
@@ -429,6 +429,9 @@ class WrittenReview:
     written_on: dt.date
     #: The reviewer's first name; ``None`` once they left or have none.
     mentee_first_name: str | None
+    #: Its "would you recommend" answer, 1-10 (frontend, 15 Dec: the card's
+    #: "Recommends 10/10"); ``None`` where no answer is known.
+    recommend_score: int | None = None
 
 
 #: The reviews scene shows at most this many.

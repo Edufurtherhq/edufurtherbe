@@ -236,13 +236,15 @@ def test_the_minutes_quiz_follows_the_founder_s_rules(
 
 
 @pytest.mark.parametrize(
-    ("minutes", "unit", "count"),
-    [(2160, 90, 24), (1000, 90, 11), (999, 45, 22), (150, 45, 3)],
-)
-def test_the_comparison_is_lectures_from_a_thousand_minutes_else_class_periods(
-    minutes: int, unit: int, count: int
+    ("minutes", "active", "unit", "count"),
+    # Owner, 15 Dec: by tier, not minutes; a count rounds half up (135 / 90 = 1.5).
+    [(2490, True, 90, 28), (510, True, 90, 6), (135, True, 90, 2), (377, False, 50, 8),
+     (2000, False, 50, 40), (125, False, 50, 3)],
+)  # fmt: skip
+def test_the_comparison_is_lectures_for_an_active_mentor_else_class_periods(
+    minutes: int, active: bool, unit: int, count: int
 ) -> None:
-    got = comparison(minutes)
+    got = comparison(minutes, active=active)
 
     assert (got.unit_minutes, got.count) == (unit, count)
 

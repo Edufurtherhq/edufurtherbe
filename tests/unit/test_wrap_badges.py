@@ -242,7 +242,11 @@ def months(**by_month: int) -> list[int]:
         (months(jun=2, dec=1), "mid_year_mover"),
         (months(dec=1), "momentum_maker"),  # December is Aug-Dec
         (months(jan=1, feb=1, may=2), "mid_year_mover"),  # tie: the busier month's
-        (months(jan=1, aug=1), "momentum_maker"),  # tie on both: the later
+        # Tie on both: the period holding the busiest month (the earlier on a
+        # tie), so Segun's Jan, Jun and Sep is not "saved for last".
+        (months(jan=1, aug=1), "first_light"),
+        (months(jan=1, jun=1, sep=1), "first_light"),
+        (months(jun=1, sep=2, oct=1, feb=2, mar=1), "first_light"),
         (months(jan=2, may=1, jun=1), "first_light"),
     ],
 )
