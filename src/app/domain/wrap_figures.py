@@ -25,7 +25,7 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from app.domain.analytics import rate, rounded, whole
-from app.domain.wrap_topics import CANONICAL_TOPICS, canonical_of, families_of
+from app.domain.wrap_topics import CANONICAL_TOPICS, CanonicalTopic, canonical_of, families_of
 
 __all__ = [
     "MIN_REVIEW_WORDS",
@@ -42,6 +42,7 @@ __all__ = [
     "TopicShare",
     "WrittenReview",
     "canonical_bookings",
+    "canonical_shares",
     "clear_favourite_day",
     "comparison",
     "goal_starts",
@@ -49,6 +50,7 @@ __all__ = [
     "minutes_quiz",
     "months_between",
     "pct",
+    "ranked_topics",
     "rating",
     "share_pct",
     "shown_reviews",
@@ -217,30 +219,53 @@ def canonical_bookings(bookings: Iterable[Sequence[str]]) -> dict[str, int]:
     return dict(counts)
 
 
-def top_topic(counts: Tally, booked: Mapping[str, int] | None = None) -> TopTopic | None:
-    """The canonical topic with the most completed sessions; ``None`` with
-    none. A tie goes to the more bookings of any outcome (``booked``,
-    `canonical_bookings`), then the more recent session (owner, 15 Dec)."""
+def ranked_topics(counts: Tally, booked: Mapping[str, int] | None = None) -> list[CanonicalTopic]:
+    """The mentor's canonical topics, the most completed sessions first; a tie
+    goes to the more bookings of any outcome (``booked``, `canonical_bookings`),
+    then the more recent session (owner, 15 Dec). The one order behind both
+    `top_topic` and `canonical_shares`, so the topics page's first is the top."""
     booked = booked or {}
-    tied = [t for t in CANONICAL_TOPICS if counts.canonical_counts.get(t.key, 0)]
-    if not tied:
-        return None
-    best = max(
-        tied,
+    mine = [t for t in CANONICAL_TOPICS if counts.canonical_counts.get(t.key, 0)]
+    return sorted(
+        mine,
         key=lambda t: (
             counts.canonical_counts[t.key],
             booked.get(t.key, 0),
             counts.last_canonical.get(t.key, dt.date.min),
         ),
+        reverse=True,
     )
+
+
+def top_topic(counts: Tally, booked: Mapping[str, int] | None = None) -> TopTopic | None:
+    """The first of `ranked_topics`; ``None`` with no canonical topic."""
+    ranked = ranked_topics(counts, booked)
+    if not ranked:
+        return None
+    best = ranked[0]
     return TopTopic(best.key, best.display_name, counts.canonical_counts[best.key])
 
 
 @dataclass(frozen=True, slots=True)
 class TopicShare:
+    #: An offering slug (`topic_shares`) or a canonical topic key (`canonical_shares`).
     slug: str
     display_name: str
     pct: int
+
+
+def canonical_shares(
+    counts: Tally, booked: Mapping[str, int] | None = None, *, limit: int = TOPICS_SHOWN
+) -> list[TopicShare]:
+    """The letter's topics: canonical topics in `ranked_topics` order, each as
+    a share of the sessions with a canonical topic (frontend, 15 Dec: the
+    page's first must be `top_topic`)."""
+    return [
+        TopicShare(
+            t.key, t.display_name, pct(counts.canonical_counts[t.key], counts.with_canonical)
+        )
+        for t in ranked_topics(counts, booked)[:limit]
+    ]
 
 
 def topic_shares(
@@ -479,7 +504,6 @@ def letter_figures(
     *,
     all_time: AllTime,
     share: float | None,
-    topics: list[TopicShare],
     reviews: Rating | None,
     first_session_date: dt.date | None = None,
     written: Sequence[WrittenReview] = (),
@@ -498,7 +522,7 @@ def letter_figures(
         favourite_day_pct=counts.favourite_day_pct,
         weekdays=counts.weekdays,
         share_pct=share,
-        topics=topics,
+        topics=canonical_shares(counts, booked),
         rating=reviews,
         first_session_date=first_session_date,
         session_dates=list(counts.session_days),

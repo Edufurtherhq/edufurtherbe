@@ -603,10 +603,7 @@ async def test_report_shows_each_mentor_s_final_scenes(
         line for line in capsys.readouterr().out.splitlines() if line.startswith(str(mentor))
     )
     # A light year: no share, no topic, no review, no archetype; words loaded.
-    assert (
-        ",envelope member_since contents minutes reach consistency stamps recap "
-        "goals letter,on," in row
-    )
+    assert ",envelope member_since contents minutes reach momentum recap goals letter,on," in row
     # Tier, archetype, the joining and activity badges (one session is no
     # favourite day, so no rhythm scene and no day badge); the words fill.
     # All time 1 session, 1 mentee, 2 months; no no-show column since 15 Dec.

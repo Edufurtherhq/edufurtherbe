@@ -67,22 +67,24 @@ FLAGS = effective_flags({})
 
 def test_an_active_year_plays_every_scene_in_the_frontend_s_order() -> None:
     assert scenes(GOODNESS, ACTIVE, FLAGS) == [
-        "envelope", "member_since", "contents", "minutes", "reach", "returning",
-        "consistency", "rhythm", "share", "topics", "reviews", "stamps", "archetype",
-        "recap", "goals", "letter",
+        "envelope", "member_since", "contents", "minutes", "reach", "consistency",
+        "rhythm", "share", "topics", "reviews", "archetype", "recap", "goals", "letter",
     ]  # fmt: skip
 
 
-def test_momentum_and_rating_are_never_played_again() -> None:
+def test_a_light_year_plays_momentum_instead_of_consistency_and_no_share() -> None:
+    """Owner, 15 Dec: each tier has its own design."""
+    assert scenes(GOODNESS, LIGHT, FLAGS) == [
+        "envelope", "member_since", "contents", "minutes", "reach", "momentum",
+        "rhythm", "topics", "reviews", "archetype", "recap", "goals", "letter",
+    ]  # fmt: skip
+
+
+def test_returning_stamps_and_rating_are_never_played() -> None:
     for figures in (GOODNESS, MUHAMMAD):
-        shown = scenes(figures, LIGHT, FLAGS)
-        assert "momentum" not in shown and "rating" not in shown
-        assert "consistency" in shown and "stamps" in shown
-
-
-def test_returning_shows_from_three_repeat_mentees() -> None:
-    assert "returning" in scenes(replace(GOODNESS, returning=3), ACTIVE, FLAGS)
-    assert "returning" not in scenes(replace(GOODNESS, returning=2), ACTIVE, FLAGS)
+        for doc in (ACTIVE, LIGHT):
+            shown = scenes(replace(figures, returning=9), doc, FLAGS)
+            assert not {"returning", "stamps", "rating"} & set(shown)
 
 
 def test_a_light_mentor_never_sees_the_share() -> None:
@@ -124,7 +126,7 @@ def test_the_carousel_follows_the_letter_with_share_before_topics() -> None:
         "letter", "minutes", "reach", "consistency", "rhythm", "share", "rating", "archetype", "ps",
     ]  # fmt: skip
     assert carousel_pages(scenes(MUHAMMAD, LIGHT, FLAGS), MUHAMMAD) == [
-        "letter", "minutes", "reach", "consistency", "rhythm", "topics", "archetype", "ps",
+        "letter", "minutes", "reach", "momentum", "rhythm", "topics", "archetype", "ps",
     ]  # fmt: skip
 
 
@@ -134,14 +136,21 @@ def test_the_rating_page_needs_a_rating_as_well_as_a_written_review() -> None:
     assert "rating" not in carousel_pages(scenes(unrated, ACTIVE, FLAGS), unrated)
 
 
-@pytest.mark.parametrize(("old", "new"), [("rating", "reviews"), ("momentum", "consistency")])
-def test_a_retired_key_switched_off_or_hidden_still_hides_its_successor(old: str, new: str) -> None:
+def test_a_retired_key_switched_off_or_hidden_still_hides_its_successor() -> None:
     """What the team turned off before the keys changed stays off."""
-    switched = effective_flags({"scenes": {old: {"enabled": False}}})
+    switched = effective_flags({"scenes": {"rating": {"enabled": False}}})
 
-    assert new not in scenes(GOODNESS, ACTIVE, switched)
-    assert new not in scenes(GOODNESS, ACTIVE, FLAGS, hidden=[old])
-    assert new in scenes(GOODNESS, ACTIVE, FLAGS)
+    assert "reviews" not in scenes(GOODNESS, ACTIVE, switched)
+    assert "reviews" not in scenes(GOODNESS, ACTIVE, FLAGS, hidden=["rating"])
+    assert "reviews" in scenes(GOODNESS, ACTIVE, FLAGS)
+
+
+def test_momentum_switched_off_hides_only_the_light_line_not_the_bars() -> None:
+    """``momentum`` is a scene again, no longer a retired name for ``consistency``."""
+    switched = effective_flags({"scenes": {"momentum": {"enabled": False}}})
+
+    assert "momentum" not in scenes(GOODNESS, LIGHT, switched)
+    assert "consistency" in scenes(GOODNESS, ACTIVE, switched)
 
 
 def _week(*weekdays: int) -> LetterFigures:

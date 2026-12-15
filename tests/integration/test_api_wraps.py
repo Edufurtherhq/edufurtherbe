@@ -150,7 +150,11 @@ async def test_the_letter_is_the_mentor_s_own_year_in_the_team_s_words(
     assert body["figures"]["sessions"] == 3
     assert body["scenes"][0] == "envelope"
     assert "reviews" in body["scenes"] and "rating" not in body["scenes"]
-    assert "archetype" not in body["scenes"] and "stamps" in body["scenes"]
+    assert "archetype" not in body["scenes"] and "stamps" not in body["scenes"]
+    # A light year (3 sessions): the momentum line, not the bars, and its page.
+    assert "momentum" in body["scenes"] and "consistency" not in body["scenes"]
+    assert "momentum" in body["carousel_pages"]
+    assert len(body["figures"]["months"]) == 12 and body["figures"]["busiest_month"] == 3
     assert "rhythm" in body["scenes"] and "rhythm" in body["carousel_pages"]
     assert body["carousel_pages"][0] == "letter"
     assert body["content"]["letter"][1] == "I recommend Goodness."
@@ -574,8 +578,8 @@ async def test_quiz_answers_are_kept_for_metrics(
     [
         {},
         {"last_scene_key": "nowhere"},
-        # A retired scene is never one a letter plays now.
-        {"last_scene_key": "momentum"},
+        # A dropped scene is never one a letter plays now.
+        {"last_scene_key": "stamps"},
         {"banner_dismissed": False},
         {"quiz_answer": {"scene_key": "reach", "answer": 3}},
         {"quiz_answer": {"scene_key": "rhythm", "answer": 8}},

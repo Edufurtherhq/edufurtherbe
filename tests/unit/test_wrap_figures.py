@@ -11,6 +11,7 @@ from app.domain.wrap_figures import (
     TopTopic,
     WrittenReview,
     canonical_bookings,
+    canonical_shares,
     comparison,
     goal_starts,
     minutes_quiz,
@@ -311,3 +312,28 @@ def test_at_most_four_picks_are_shown_and_a_pick_not_written_is_skipped() -> Non
 
 def test_no_review_worth_showing_shows_none() -> None:
     assert shown_reviews([_review("a", 1), _review("c", 5)]) == []
+
+
+def test_the_letter_s_topics_are_canonical_and_the_first_is_the_top_topic() -> None:
+    """Frontend, 15 Dec: school and program selection merge, so 2 + 1 beats
+    document preparation's 2 as one topic, and the page cannot disagree."""
+    rows = [
+        held(A, "2026-03-02T10:00:00+00:00", topics=("school-selection",)),
+        held(A, "2026-03-03T10:00:00+00:00", topics=("school-selection",)),
+        held(B, "2026-03-04T10:00:00+00:00", topics=("program-selection",)),
+        held(C, "2026-03-05T10:00:00+00:00", topics=("document-preparation",)),
+        held(C, "2026-03-06T10:00:00+00:00", topics=("document-preparation",)),
+    ]
+    t = tally(rows, LAGOS)
+
+    shares = canonical_shares(t)
+
+    assert [(s.slug, s.display_name, s.pct) for s in shares] == [
+        ("school-program-selection", "School and program selection", 60),
+        ("document-preparation", "Document preparation", 40),
+    ]
+    assert (top := top_topic(t)) is not None and shares[0].slug == top.key
+    # A tie follows the same tie-break as the top topic.
+    tied = canonical_shares(tally(TIED, LAGOS), {"scholarships-financial-aid": 3})
+    assert tied[0].slug == SCHOLARSHIPS.key
+    assert canonical_shares(tally([held(A, "2026-03-02T10:00:00+00:00")], LAGOS)) == []

@@ -55,7 +55,6 @@ from app.domain.wrap_figures import (
     rating,
     share_pct,
     tally,
-    topic_shares,
 )
 from app.infra.db.analytics_scope import counted_session
 from app.infra.db.models.mentoring import (
@@ -289,7 +288,6 @@ async def _figures(
     if not chosen:
         return []
     booked = await booked_topics(session, window, only)
-    names, order = await offerings(session)
     people = {
         row.id: row
         for row in (
@@ -331,7 +329,6 @@ async def _figures(
             # The handoff's copy makes no comparison with other mentors: no
             # top percent any more, and the share for an active mentor only.
             share=share_pct(minutes[mentor], everyone) if tier(mine) == "active" else None,
-            topics=topic_shares(mine, names, order),
             reviews=rating(int(count), mean),
             first_session_date=None if first is None else first.astimezone(zone).date(),
             written=await written_reviews(session, mentor, window, zone),
