@@ -32,13 +32,10 @@ def top_qualification(user: Any, name: str = "top_qualification") -> Any:
     """The one education entry that represents ``user``, as a lateral.
 
     **Highest level first, then the later end date, then the id.** Not
-    `is_most_recent`, which the schema offers and the data does not: the column
-    is blank on all 21 rows of the dev export, so `BOOLEANS[""]` makes it `False`
-    everywhere and a card keyed on it renders nothing for anybody. Legacy owned
-    that flag, had write paths for it, and still never set it — which is what a
-    stored value derived from *other rows* does. It is a property of the set, not
-    of the row, so anything that adds, edits or deletes a sibling invalidates it
-    (D56: derived at query time, never stored).
+    `is_most_recent`: a card names the person's top qualification, not their
+    latest, and the tick is blank on nearly every migrated profile (D98). The
+    tick orders the profile's education list instead (`list_education`, owner,
+    15 Dec).
 
     **The correlation is a parameter**, because the two callers point it at
     different people: a search card at the mentor it is describing, a review at

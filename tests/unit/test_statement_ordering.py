@@ -119,18 +119,14 @@ def test_search_ranks_before_it_breaks_the_tie() -> None:
     assert clause.index("ts_rank_cd") < clause.index(MENTOR_KEY)
 
 
-def test_education_sorts_by_when_a_degree_ended_not_when_it_started() -> None:
+def test_education_sorts_by_the_tick_then_when_a_degree_ended_not_when_it_started() -> None:
     """Which date leads is a product decision, and swapping them broke nothing.
 
-    The list moved off `is_most_recent` — blank on every migrated row, so it
-    decided nothing while reading as though it did — onto `date_end`, then
-    `date_start`, then the key. Reversing the first two leaves every test green
-    while silently changing what a profile shows first: a part-time master's
-    spanning a doctorate orders differently by start than by end.
-
-    Not reachable in today's data — no mentor has two entries whose orderings
-    disagree — which is exactly why prose was the only thing holding it.
+    The entry ticked `is_most_recent` leads (owner, 15 Dec), then `date_end`,
+    then `date_start`, then the key. Reversing the dates leaves every test
+    green while silently changing what a profile shows first: a part-time
+    master's spanning a doctorate orders differently by start than by end.
     """
     clause = order_by(_education_statement(uuid4()))
 
-    assert clause.index("date_end") < clause.index("date_start")
+    assert clause.index("is_most_recent") < clause.index("date_end") < clause.index("date_start")
