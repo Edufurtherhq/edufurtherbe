@@ -69,7 +69,7 @@ def test_a_founding_mentor_and_momentum_come_from_their_stamps() -> None:
         archetype=WORDSMITH_ARCHETYPE,
         stamps=[joining_badge(2024, 2026), activity_badge([0] * 7 + [1, 1, 1, 1, 2])],
     )
-    found = earned(MUHAMMAD, doc)
+    found = earned(replace(MUHAMMAD, busiest_month=12), doc)
 
     assert keys(found) == ["founding", "momentum", "recommend_named"]
     assert keys(earned(MUHAMMAD, replace(doc, stamps=[joining_badge(2025, 2026)])))[0] != (
@@ -259,3 +259,13 @@ def test_a_quoted_review_reads_as_one_line() -> None:
 
     found = [c for c in earned(figures, LIGHT) if c.key == "mentee_quote"]
     assert found[0].values == {"review_text": "Motivation. How to search. Guidance."}
+
+
+@pytest.mark.parametrize(("busiest", "says_it"), [(2, False), (7, False), (8, True), (12, True)])
+def test_momentum_needs_the_year_s_peak_in_its_last_months(busiest: int, says_it: bool) -> None:
+    # Owner, 15 Dec: "saved the strongest months for last" only when true. A
+    # Momentum Maker whose busiest month was February does not get it.
+    doc = replace(LIGHT, stamps=[activity_badge([3, 9, 0, 0, 0, 0, 0, 4, 4, 4, 4, 4])])
+    found = earned(replace(MUHAMMAD, busiest_month=busiest), doc)
+
+    assert ("momentum" in keys(found)) is says_it
