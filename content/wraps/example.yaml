@@ -7,17 +7,17 @@
 # Placeholders the backend fills: {first_name} {minutes} {sessions} {mentees}
 # {returning} {share_pct} {busiest_month} {favourite_day}
 # {favourite_day_pct} {active_months} {member_since_month_year}
-# {comparison_count} {comparison_unit} {rating} {profile_link}; and, in ps only, {goals.mentees}
+# {comparison_count} {comparison_unit} {students_noun} {rating} {profile_link}; and, in ps only, {goals.mentees}
 # {goals.hours} {goals.sessions}. {share_pct} and {rating} are
 # refused for a mentor who does not have that figure. Names only: no he/she/they.
 edition: mentor_2026
 content_version: 1
 
 defaults:                       # every mentor gets these unless their entry says otherwise
-  letter:                       # the name-only template; personal_line becomes paragraph 3
+  letter:                       # the name-only template; an optional personal_line becomes paragraph 3
     - To whom it may concern,
-    - It is my privilege to recommend {first_name}, who has mentored on EduFurther since {member_since_month_year}.
-    - "This year, {mentees} students working on their grad school applications came to {first_name}, and {first_name} gave them {minutes} minutes."
+    - It is our privilege to recommend {first_name}, who has mentored on EduFurther since {member_since_month_year}.
+    - "This year, {mentees} {students_noun} working on their grad school applications came to {first_name}. {first_name} gave them {minutes} minutes."
   ps: "P.S. In 2027, {first_name} plans to mentor {goals.mentees} students over {goals.sessions} sessions."
   carousel_post: |
     EduFurther wrote me a letter of recommendation for 2026. Swipe through it, one page at a time.
@@ -32,9 +32,11 @@ defaults:                       # every mentor gets these unless their entry say
   # (quiz max = minutes x 1.5; goals start at 2026 + 20%).
   goals_step: {mentees: 1, hours: 5, sessions: 1}
   # closings: the design's closing sentences, by key; the server adds the ones
-  # each mentor earns and keeps the body within 160 words (P.S. not counted).
-  # Keys: founding, put_into_words, momentum, five_star_quote, five_star_all,
-  # five_star_one, mentee_quote, share, anchor, recommend_named, recommend.
+  # each mentor earns and keeps the body within 140 words (P.S. not counted).
+  # Keys: founding, day_monday, day_midweek, day_friday, day_weekend, returning,
+  # put_into_words, momentum, five_star_quote, five_star_all, five_star_one,
+  # mentee_quote, share, anchor, recommend_named, recommend. founding extends
+  # paragraph 2; the day and returning sentences extend paragraph 3.
   # Only closings may use {review_text}, {one_in} and {archetype_name}.
   # closings:
   #   recommend_named: "We call {first_name} {archetype_name}, and we recommend {first_name} without reservation."
@@ -45,7 +47,7 @@ mentors:
     # No archetype or stamps: the backend computes both, in the designer's words.
     quote_review_ids: []          # up to 4 review ids from `report --quotes`, in the order you pick
     # carousel_quote_review_id:   # carousel page 7: one of quote_review_ids
-    personal_line: "{first_name}'s notes on statements of purpose became the draft three mentees took to their deadlines."  # third person, like the rest of the letter
+    # personal_line: "{first_name}'s notes on statements of purpose became the draft three mentees took to their deadlines."  # optional; third person, like the rest of the letter
 
 # platform:                       # the Platform wrap's words (Dec 28), shown as written
 #   wins: 8

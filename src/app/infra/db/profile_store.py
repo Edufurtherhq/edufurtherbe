@@ -90,13 +90,13 @@ def _education_statement(user_id: UUID) -> Select[Any]:
         .outerjoin(Country, Country.id == Institution.country_id)
         .outerjoin(DegreeLevel, DegreeLevel.id == EducationEntry.degree_level_id)
         .where(EducationEntry.user_id == user_id, EducationEntry.deleted_at.is_(None))
-        # **`is_most_recent` is deliberately not an ordering key**, though it was
-        # one until now. It is blank on all 21 dev-export rows (D98), so sorting
-        # by it was a no-op that read as a rule — and would have silently
-        # reordered every list the day anybody set it. `date_start` breaks the tie
-        # between two entries that ended in the same year, and `id` makes the
-        # order total so a page cannot shuffle between requests.
+        # **The entry the user ticked "most recent" leads** (owner, 15 Dec: the
+        # tick exists to show that degree first); with none ticked, which is
+        # nearly every migrated profile (D98), the newest by `date_end` leads.
+        # `date_start` breaks the tie between two entries that ended in the same
+        # year, and `id` makes the order total so a page cannot shuffle.
         .order_by(
+            EducationEntry.is_most_recent.desc(),
             EducationEntry.date_end.desc().nulls_last(),
             EducationEntry.date_start.desc().nulls_last(),
             EducationEntry.id.desc(),

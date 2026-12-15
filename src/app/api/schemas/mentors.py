@@ -230,8 +230,8 @@ class EducationRead(BaseModel):
     """One degree, as a public profile shows it.
 
     **An allowlist, and four of the columns the owner-facing query returns are
-    deliberately absent.** `is_most_recent` is blank on every migrated row and
-    means nothing (D98); `degree_category` is the raw legacy value the field
+    deliberately absent.** `is_most_recent` is the owner's own tick, shown here
+    only as the order (a ticked entry leads); `degree_category` is the raw legacy value the field
     mapping marks *migrate, then deprecate*; `study_program` holds degree names
     rather than subjects and is 8-of-21 populated; `degree_level_slug` is a code
     for filtering, not for rendering.

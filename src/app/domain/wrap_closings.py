@@ -1,6 +1,7 @@
 """The letter's closing sentences and its length (decision 379, owner 13 Dec).
 
-The design's letters end with sentences only some mentors earn. **The words
+The design's letters carry sentences only some mentors earn (owner, 13 and
+15 Dec: the design's letter is the template, filled from the figures). **The words
 are the PM's** (``closings`` in the content file, approved with the rest of
 the letter); **which apply is the server's**, from the figures and the
 computed doc, so nobody edits a result by hand. A sentence the file gives no
@@ -28,15 +29,18 @@ __all__ = [
     "CLOSING_KEYS",
     "CLOSING_PLACEHOLDERS",
     "QUOTE_MAX_CHARS",
+    "RETURNING_FROM",
     "Closing",
     "earned",
     "fitted",
     "words",
 ]
 
-#: The letter body's limit, P.S. excluded: the card is fixed-height (frontend
-#: PR #818, 19 lines in the 314px column).
-BODY_MAX_WORDS = 160
+#: The letter body's limit, P.S. excluded: what the fixed-height card holds
+#: (owner, 15 Dec: the Goodness card fits about 140 words in 19 lines).
+BODY_MAX_WORDS = 140
+#: "{returning} of them came back for more" needs at least this many.
+RETURNING_FROM = 3
 #: A review quoted in a closing is at most this long.
 QUOTE_MAX_CHARS = 160
 #: The topic whose busy mentors helped mentees "put into words" who they are.
@@ -45,6 +49,11 @@ WORDS_TOPIC = "document-preparation"
 #: Every closing the file may give words for, in reading order.
 CLOSING_KEYS = (
     "founding",
+    "day_monday",
+    "day_midweek",
+    "day_friday",
+    "day_weekend",
+    "returning",
     "put_into_words",
     "momentum",
     "five_star_quote",
@@ -59,10 +68,16 @@ CLOSING_KEYS = (
 #: The names only a closing may hold.
 CLOSING_PLACEHOLDERS = frozenset({"review_text", "one_in", "archetype_name"})
 
-#: Where each goes: 1 extends paragraph 2; the rest are new paragraphs after
-#: the PM's, in this order (the design's P4, P5 and the last).
+#: Where each goes: 1 and 2 extend the PM's second and third paragraphs; the
+#: rest are new paragraphs after the PM's, in this order (the design's P4, P5
+#: and the last).
 _PARAGRAPH = {
     "founding": 1,
+    "day_monday": 2,
+    "day_midweek": 2,
+    "day_friday": 2,
+    "day_weekend": 2,
+    "returning": 2,
     "put_into_words": 4,
     "momentum": 4,
     "five_star_quote": 4,
@@ -77,6 +92,11 @@ _PARAGRAPH = {
 #: Which goes first when the body runs over: lowest first (frontend, 13 Dec).
 _DROP = {
     "founding": 3,
+    "day_monday": 2,
+    "day_midweek": 2,
+    "day_friday": 2,
+    "day_weekend": 2,
+    "returning": 3,
     "put_into_words": 1,
     "momentum": 3,
     "five_star_quote": 5,
@@ -87,6 +107,13 @@ _DROP = {
     "anchor": 2,
     "recommend_named": 6,
     "recommend": 6,
+}
+#: The day stamp names the part of the week; its sentence says the same.
+_DAY = {
+    "week_opener": "day_monday",
+    "midweek_mvp": "day_midweek",
+    "friday_finisher": "day_friday",
+    "weekend_hero": "day_weekend",
 }
 _NUMBER_WORDS = ("", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten")
 
@@ -115,6 +142,11 @@ def _short(text: str) -> bool:
     return len(text) <= QUOTE_MAX_CHARS
 
 
+def _one_line(text: str) -> str:
+    """A review as one line: a quote sits inside a paragraph."""
+    return " ".join(text.split())
+
+
 def _review_lines(figures: LetterFigures) -> list[Closing]:
     """The five-star sentence from the all-ratings aggregate, never from the
     written reviews alone, and only when every rating is the top one (not a
@@ -123,12 +155,12 @@ def _review_lines(figures: LetterFigures) -> list[Closing]:
     if rating is not None and rating.all_top:
         if rating.count == 1:
             only = written[0] if len(written) == 1 and written[0].stars == 5.0 else None
-            if only is not None and _short(only.text):
-                return [Closing("five_star_quote", {"review_text": only.text})]
+            if only is not None and _short(_one_line(only.text)):
+                return [Closing("five_star_quote", {"review_text": _one_line(only.text)})]
             return [Closing("five_star_one")]
         return [Closing("five_star_all")]
-    if written and _short(written[0].text):
-        return [Closing("mentee_quote", {"review_text": written[0].text})]
+    if written and _short(_one_line(written[0].text)):
+        return [Closing("mentee_quote", {"review_text": _one_line(written[0].text)})]
     return []
 
 
@@ -148,18 +180,20 @@ def earned(figures: LetterFigures, doc: WrapDoc) -> list[Closing]:
     found: list[Closing] = []
     if "founding_mentor" in stamps:
         found.append(Closing("founding"))
+    found += [Closing(_DAY[key]) for key in _DAY if key in stamps]
+    if figures.returning >= RETURNING_FROM:
+        found.append(Closing("returning"))
     top = figures.top_topic
     if doc.tier == "active" and top is not None and top.key == WORDS_TOPIC:
         found.append(Closing("put_into_words"))
     if "momentum_maker" in stamps:
         found.append(Closing("momentum"))
     found += _review_lines(figures)
-    one_in = _one_in(figures.share_pct)
+    # The design's P5 is the active letter's, and its two sentences a pair.
+    one_in = _one_in(figures.share_pct) if doc.tier == "active" else None
     if one_in is not None:
-        found.append(Closing("share", {"one_in": one_in}))
+        found += [Closing("share", {"one_in": one_in}), Closing("anchor")]
     archetype = doc.archetype
-    if archetype is not None and archetype.key == "anchor":
-        found.append(Closing("anchor"))
     if archetype is not None:
         # "The Wordsmith" reads "We call Goodness the Wordsmith".
         name = archetype.name[0].lower() + archetype.name[1:]
@@ -170,13 +204,18 @@ def earned(figures: LetterFigures, doc: WrapDoc) -> list[Closing]:
 
 
 def fitted(
-    paragraphs: Sequence[str], sentences: Sequence[tuple[Closing, str]], limit: int
+    paragraphs: Sequence[str],
+    sentences: Sequence[tuple[Closing, str]],
+    limit: int,
+    *,
+    reserved: int = 0,
 ) -> list[str]:
-    """``paragraphs`` with the filled ``sentences`` placed, dropping closings
-    (lowest `Closing.drop` first, the later on a tie) until the whole body is
-    within ``limit`` words or none is left."""
+    """The PM's ``paragraphs`` with the filled ``sentences`` placed, dropping
+    closings (lowest `Closing.drop` first, the later on a tie) until the whole
+    body, ``reserved`` words of the caller's own included, is within ``limit``
+    words or none is left."""
     kept = list(sentences)
-    total = sum(words(p) for p in paragraphs) + sum(words(text) for _, text in kept)
+    total = reserved + sum(words(p) for p in paragraphs) + sum(words(t) for _, t in kept)
     while kept and total > limit:
         order = sorted(range(len(kept)), key=lambda i: (kept[i][0].drop, -i))
         _, text = kept.pop(order[0])
@@ -184,8 +223,8 @@ def fitted(
     body = list(paragraphs)
     extra: dict[int, list[str]] = {}
     for closing, text in kept:
-        if closing.paragraph == 1 and len(body) > 1:
-            body[1] = f"{body[1]} {text}"
+        if closing.paragraph in (1, 2) and len(body) > closing.paragraph:
+            body[closing.paragraph] = f"{body[closing.paragraph]} {text}"
         else:
             extra.setdefault(closing.paragraph, []).append(text)
     return body + [" ".join(extra[p]) for p in sorted(extra)]

@@ -209,7 +209,7 @@ def test_the_badges_carry_the_doc_s_words() -> None:
     assert midweek.line == (
         "Right in the middle of a busy week, you made time for someone else's future."
     )
-    assert midweek.name == "Midweek MVP"
+    assert midweek.name == "Midweek Ally"
 
 
 @pytest.mark.parametrize(

@@ -201,7 +201,9 @@ CONFLICT_RESPONSE: dict[int | str, dict[str, str]] = {
         "A name the catalogue carries **twice** is queued, never linked: "
         "`City University` is a real university in three countries, and the "
         "country of study is derived from whichever one is chosen.\n\n"
-        "`is_most_recent` clears the flag on the caller's other degrees."
+        "`is_most_recent` clears the flag on the caller's other degrees, and the "
+        "ticked degree leads the caller's education list, on their own profile and "
+        "the public one; with none ticked, the newest by end date leads."
     ),
     responses=WRITE_RESPONSES,
 )
