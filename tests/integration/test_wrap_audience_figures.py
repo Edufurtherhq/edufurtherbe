@@ -373,17 +373,18 @@ async def test_a_mentee_no_show_alone_does_not_make_a_letter_mentor(
 
 
 async def review(
-    engine: AsyncEngine, mentor: UUID, words: str, written: str, overall: int = 5
+    engine: AsyncEngine, mentor: UUID, words: str, written: str, overall: int = 5, nps: int = 9
 ) -> None:
     await sql(
         engine,
         "INSERT INTO reviews (reviewed_by, reviewed_for, communication_rating, "
         "knowledge_rating, practicality_rating, support_rating, valuable_rating, "
         "overall_rating, nps_recommend_score, public_review, created_at) "
-        "VALUES (:by, :for_, 3, 3, 3, 3, 3, :o, 9, :w, :at)",
+        "VALUES (:by, :for_, 3, 3, 3, 3, 3, :o, :nps, :w, :at)",
         by=await a_mentee(engine),
         for_=mentor,
         o=overall,
+        nps=nps,
         w=words,
         at=at(written),
     )
@@ -395,7 +396,9 @@ async def test_the_reviews_are_the_four_newest_worth_showing_with_the_reviewer_f
     mentor = await a_mentor(db_engine)
     await add_session(db_engine, mentor, starts_at=at("2022-04-04"))
     await review(db_engine, mentor, "First was a clear and kind session.", "2022-02-01")
-    await review(db_engine, mentor, "Second was a clear and kind session.", "2022-03-01", overall=4)
+    await review(
+        db_engine, mentor, "Second was a clear and kind session.", "2022-03-01", overall=4, nps=7
+    )
     await review(db_engine, mentor, "  ", "2022-09-01")
     await review(db_engine, mentor, "", "2022-10-01")
     await review(db_engine, mentor, " Third was a clear and kind session. ", "2022-05-01")
@@ -407,11 +410,13 @@ async def test_the_reviews_are_the_four_newest_worth_showing_with_the_reviewer_f
 
     # Each names its review, as a quote does; the API test matches one to its row.
     assert len({UUID(r.id) for r in reviews}) == 4
-    assert [(r.text, r.stars, r.written_on, r.mentee_first_name) for r in reviews] == [
-        ("Fourth was a clear and kind session.", 5.0, dt.date(2022, 6, 1), "Ada"),
-        ("Third was a clear and kind session.", 5.0, dt.date(2022, 5, 1), "Ada"),
-        ("Second was a clear and kind session.", 4.0, dt.date(2022, 3, 1), "Ada"),
-        ("First was a clear and kind session.", 5.0, dt.date(2022, 2, 1), "Ada"),
+    assert [
+        (r.text, r.stars, r.written_on, r.mentee_first_name, r.recommend_score) for r in reviews
+    ] == [
+        ("Fourth was a clear and kind session.", 5.0, dt.date(2022, 6, 1), "Ada", 9),
+        ("Third was a clear and kind session.", 5.0, dt.date(2022, 5, 1), "Ada", 9),
+        ("Second was a clear and kind session.", 4.0, dt.date(2022, 3, 1), "Ada", 7),
+        ("First was a clear and kind session.", 5.0, dt.date(2022, 2, 1), "Ada", 9),
     ]
 
 

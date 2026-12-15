@@ -519,9 +519,13 @@ def check_quiz(quiz: Mapping[str, int], minutes: int) -> None:
         raise FillError(f"the minutes quiz must include the real {minutes} minutes: {quiz}")
 
 
-def _comparison(stored: Mapping[str, Any], minutes: int) -> dict[str, Any]:
+def _comparison(stored: Mapping[str, Any], letter: LetterValues) -> dict[str, Any]:
     given = stored.get("unit_minutes")
-    compared = comparison(minutes, None if given is None else int(given))
+    compared = comparison(
+        letter.figures.minutes,
+        active=letter.doc.tier == "active",
+        unit=None if given is None else int(given),
+    )
     label = stored.get("unit_label") or UNIT_LABELS[compared.unit_minutes]
     return {"unit_label": label, "unit_minutes": compared.unit_minutes, "count": compared.count}
 
@@ -551,7 +555,7 @@ def letter_content(
     shows, which is always among them. `FillError` when the words name a hidden figure or
     the quiz is out of order."""
     f = letter.figures
-    compared = _comparison(stored.get("comparison", {}), f.minutes)
+    compared = _comparison(stored.get("comparison", {}), letter)
     values = _values(letter, compared["count"], None)
     closings = stored.get("closings", {})
     sentences = [
@@ -586,7 +590,7 @@ def over_limit(stored: Mapping[str, Any], letter: LetterValues) -> int | None:
     """The word count of the PM's own paragraphs when they run over
     `BODY_MAX_WORDS` by themselves, which no dropped closing can fix; else
     ``None``. `FillError` as `letter_content`."""
-    compared = _comparison(stored.get("comparison", {}), letter.figures.minutes)
+    compared = _comparison(stored.get("comparison", {}), letter)
     count = sum(words(p) for p in _paragraphs(stored, _values(letter, compared["count"], None)))
     return count if count > BODY_MAX_WORDS else None
 
@@ -610,5 +614,5 @@ def _served(review: str | None, quotes: Sequence[Mapping[str, Any]]) -> str | No
 
 def ps_line(stored: Mapping[str, Any], letter: LetterValues, goals: GoalValues) -> str:
     """The letter's P.S., once the mentor has set their 2027 goals."""
-    compared = _comparison(stored.get("comparison", {}), letter.figures.minutes)
+    compared = _comparison(stored.get("comparison", {}), letter)
     return fill(stored["ps"], _values(letter, compared["count"], goals))
