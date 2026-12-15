@@ -8,13 +8,18 @@ import pytest
 from tests.unit.test_wrap_content import LETTER, MENTOR, a_file, refused
 from tests.unit.test_wrap_scenes import ACTIVE, GOODNESS, LIGHT, MUHAMMAD, REVIEW
 
-from app.domain.wrap_badges import WORDSMITH_ARCHETYPE, activity_badge, joining_badge
-from app.domain.wrap_closings import BODY_MAX_WORDS, Closing, earned, fitted
+from app.domain.wrap_badges import WORDSMITH_ARCHETYPE, activity_badge, day_badge, joining_badge
+from app.domain.wrap_closings import BODY_MAX_WORDS, RETURNING_FROM, Closing, earned, fitted
 from app.domain.wrap_content import letter_content, over_limit, parse_file
 from app.domain.wrap_figures import Rating, rating
 
 CLOSINGS = {
     "founding": "That makes {first_name} one of our founding mentors.",
+    "day_monday": "Many of those minutes opened {first_name}'s week.",
+    "day_midweek": "Much of it came midweek.",
+    "day_friday": "Much of it came on a Friday.",
+    "day_weekend": "Much of it came at the weekend.",
+    "returning": "{returning} of them came back for more.",
     "put_into_words": "{first_name} helped them put into words who they are.",
     "momentum": "{first_name} saved the strongest months for last.",
     "five_star_quote": "The one review gave five stars: “{review_text}”",
@@ -42,9 +47,16 @@ def with_closings(**entry: Any) -> dict[str, Any]:
 def test_a_busy_anchor_with_every_rating_five_earns_its_closings_in_reading_order() -> None:
     found = earned(GOODNESS, ACTIVE)
 
-    assert keys(found) == ["put_into_words", "five_star_all", "share", "anchor", "recommend_named"]
-    assert found[2].values == {"one_in": "three"}  # 100 / 33.6 = 2.98
-    assert found[4].values == {"archetype_name": "the Anchor"}
+    assert keys(found) == [
+        "returning",
+        "put_into_words",
+        "five_star_all",
+        "share",
+        "anchor",
+        "recommend_named",
+    ]
+    assert found[3].values == {"one_in": "three"}  # 100 / 33.6 = 2.98
+    assert found[5].values == {"archetype_name": "the Anchor"}
 
 
 def test_a_light_year_with_no_review_and_no_archetype_still_gets_the_plain_recommendation() -> None:
@@ -100,10 +112,67 @@ def test_the_share_sentence_needs_one_in_two_or_more(
     assert found.get("share") == (None if one_in is None else {"one_in": one_in})
 
 
+@pytest.mark.parametrize(
+    ("weekdays", "key"),
+    [
+        ([9, 1, 1, 1, 1, 1, 1], "day_monday"),
+        ([1, 9, 1, 1, 1, 1, 1], "day_midweek"),
+        ([1, 1, 1, 9, 1, 1, 1], "day_midweek"),
+        ([1, 1, 1, 1, 9, 1, 1], "day_friday"),
+        ([1, 1, 1, 1, 1, 1, 9], "day_weekend"),
+        # A tie across two parts of the week earns no stamp, so no sentence.
+        ([9, 9, 1, 1, 1, 1, 1], None),
+    ],
+)
+def test_the_day_sentence_follows_the_day_stamp(weekdays: list[int], key: str | None) -> None:
+    stamp = day_badge(weekdays)
+    doc = replace(ACTIVE, stamps=[] if stamp is None else [stamp])
+
+    assert [k for k in keys(earned(GOODNESS, doc)) if k.startswith("day_")] == (
+        [] if key is None else [key]
+    )
+
+
+@pytest.mark.parametrize(
+    ("returning", "shown"), [(RETURNING_FROM - 1, False), (RETURNING_FROM, True)]
+)
+def test_the_returning_sentence_needs_three_who_came_back(returning: int, shown: bool) -> None:
+    found = keys(earned(replace(GOODNESS, returning=returning), ACTIVE))
+
+    assert ("returning" in found) is shown
+
+
+def test_share_and_anchor_are_an_active_mentor_s_pair() -> None:
+    assert {"share", "anchor"} <= set(keys(earned(GOODNESS, replace(ACTIVE, archetype=None))))
+    light = keys(earned(GOODNESS, LIGHT))
+    assert "share" not in light
+    assert "anchor" not in light
+    assert "anchor" not in keys(earned(replace(GOODNESS, share_pct=None), ACTIVE))
+
+
+def test_the_day_and_returning_sentences_extend_the_pm_s_third_paragraph() -> None:
+    doc = replace(ACTIVE, stamps=[day_badge([1, 9, 1, 1, 1, 1, 1])])
+    entry = with_closings()
+    entry.pop("personal_line")
+    letter = letter_content(entry, replace(LETTER, doc=doc), [])["letter"]
+
+    assert letter[2] == (
+        "Goodness gave 21 students 2,160 minutes. "
+        "Much of it came midweek. 6 of them came back for more."
+    )
+
+
+def test_extensions_land_on_the_pm_s_paragraph_not_the_personal_line() -> None:
+    letter = letter_content(with_closings(), LETTER, [])["letter"]
+
+    assert letter[2] == "Your notes became the draft three mentees took."
+    assert letter[3].endswith("6 of them came back for more.")
+
+
 def test_the_letter_appends_the_given_closings_as_the_design_s_paragraphs() -> None:
     content = letter_content(with_closings(), LETTER, [])
 
-    assert content["body_max_words"] == BODY_MAX_WORDS == 160
+    assert content["body_max_words"] == BODY_MAX_WORDS == 140
     assert content["letter"][4:] == [
         "Goodness helped them put into words who they are. "
         "Every review Goodness has received gave five stars.",
@@ -147,7 +216,7 @@ def test_closings_drop_lowest_first_to_keep_the_body_within_the_limit() -> None:
 
 
 def test_every_served_letter_stays_within_the_limit() -> None:
-    long_line = " ".join(["word"] * 120)  # 142 with the paragraphs; every closing won't fit
+    long_line = " ".join(["word"] * 100)  # 122 with the paragraphs; every closing won't fit
     content = letter_content(with_closings(personal_line=long_line), LETTER, [])
 
     assert sum(len(p.split()) for p in content["letter"]) <= BODY_MAX_WORDS
@@ -182,3 +251,11 @@ def test_a_bad_closing_is_refused(change: Any, problem: str) -> None:
 def test_all_top_is_the_unrounded_mean_being_five() -> None:
     assert rating(20, Decimal("4.95")) == Rating(5.0, 20, all_top=False)
     assert rating(3, Decimal("5.0000")) == Rating(5.0, 3, all_top=True)
+
+
+def test_a_quoted_review_reads_as_one_line() -> None:
+    review = replace(REVIEW, text="Motivation.\nHow to search.\n\n  Guidance.")
+    figures = replace(MUHAMMAD, rating=None, reviews=[review])
+
+    found = [c for c in earned(figures, LIGHT) if c.key == "mentee_quote"]
+    assert found[0].values == {"review_text": "Motivation. How to search. Guidance."}

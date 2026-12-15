@@ -290,7 +290,7 @@ _WEEK_OPENER = Badge(
 _MIDWEEK = Badge(
     "midweek_mvp",
     "day",
-    "Midweek MVP",
+    "Midweek Ally",
     f"Tue{DASH}Thu",
     "Right in the middle of a busy week, you made time for someone else's future.",
     "star",

@@ -168,7 +168,7 @@ async def test_the_letter_is_the_mentor_s_own_year_in_the_team_s_words(
     ]
     assert body["content"]["quotes"][0]["first_name"].startswith("Zeb")
     assert body["content"]["carousel_quote_review_id"] == review
-    assert body["content"]["body_max_words"] == 160
+    assert body["content"]["body_max_words"] == 140
     # Computed by the server (contract v2, 12 Dec).
     assert body["tier"] == "light"
     assert body["content"]["archetype"] is None
@@ -181,7 +181,7 @@ async def test_the_letter_is_the_mentor_s_own_year_in_the_team_s_words(
         "slot": 3,
         "key": "midweek_mvp",
         "category": "day",
-        "name": "Midweek MVP",
+        "name": "Midweek Ally",
         "sub": "Tue\u2013Thu",
         "caption_1": "Right in the middle of a busy week, you made time for someone else's future.",
         "caption_2": None,

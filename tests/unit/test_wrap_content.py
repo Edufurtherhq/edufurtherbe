@@ -344,7 +344,8 @@ def test_the_example_file_for_the_pm_parses() -> None:
 
     entry = parsed.mentors[UUID(int=0)]
     letter = letter_content(entry, LETTER, [])
-    assert letter["letter"][2].startswith("Goodness's notes on statements of purpose")
+    assert letter["letter"][1].startswith("It is our privilege to recommend Goodness")
+    assert letter["letter"][2].startswith("This year, 21 students working on")
 
 
 def test_the_platform_words_keep_the_period_and_journeys_line() -> None:
@@ -394,3 +395,14 @@ def test_a_clear_favourite_day_fills_its_name() -> None:
     raw["mentors"][0]["personal_line"] = "{favourite_day}, {favourite_day_pct}% of sessions."
 
     assert content(raw)["letter"][2] == "Wednesday, 33% of sessions."
+
+
+@pytest.mark.parametrize(("mentees", "noun"), [(1, "student"), (2, "students"), (21, "students")])
+def test_the_students_noun_agrees_with_the_mentee_count(mentees: int, noun: str) -> None:
+    raw = a_file()
+    raw["defaults"]["letter"][2] = "{mentees} {students_noun} came to {first_name}."
+    entry = parse_file(raw, edition="mentor_2026").mentors[MENTOR]
+    entry.pop("personal_line")
+    letter = replace(LETTER, figures=replace(LETTER.figures, mentees=mentees))
+
+    assert letter_content(entry, letter, [])["letter"][2] == f"{mentees} {noun} came to Goodness."
