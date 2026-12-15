@@ -22,7 +22,6 @@ from app.infra.db.demo_seed import DEMO_DOMAIN
 from app.infra.db.wrap_figures import (
     MentorWrap,
     audience_figures,
-    held_rows,
     mentor_figures,
     quote_candidates,
 )
@@ -298,28 +297,19 @@ async def test_quote_candidates_are_warm_published_reviews_of_a_quotable_length(
     ]
 
 
-async def test_a_session_the_mentee_missed_counts_when_the_mentor_attended(
+async def test_a_session_the_mentee_missed_counts_nowhere_in_the_letter(
     db_engine: AsyncEngine,
 ) -> None:
-    """Owner, 12 Dec: the mentor turned up, so it counts in sessions, months,
-    days, dates and all time; not in minutes, mentees or topics."""
+    """Owner, 15 Dec: completed sessions only, reversing 12 Dec. A no-show the
+    mentor attended adds no session, month, day, date or all-time count."""
     mentor = await a_mentor(db_engine)
     ada, bo = await a_mentee(db_engine), await a_mentee(db_engine)
     await add_session(db_engine, mentor, mentee=ada, minutes=60, starts_at=at("2022-03-02"))
-    waited = await add_session(
+    await add_session(
         db_engine, mentor, mentee=bo, minutes=45, status="no_show",
         mentee_attendance="no_show", starts_at=at("2022-04-05"),
     )  # fmt: skip
-    # Both missed it: not the mentor's showing up.
-    await add_session(
-        db_engine, mentor, mentee=bo, status="no_show", attendance="no_show",
-        mentee_attendance="no_show", starts_at=at("2022-05-04"),
-    )  # fmt: skip
-    # The mentor's row unrecorded: not known to have turned up.
-    await add_session(
-        db_engine, mentor, status="no_show", participant=False, starts_at=at("2022-06-01")
-    )
-    # Before the window, the mentor waiting: all time and the first date only.
+    # Before the window, the mentor waiting: not the first session either.
     await add_session(
         db_engine, mentor, status="no_show", mentee_attendance="no_show",
         starts_at=at("2021-11-03"),
@@ -327,20 +317,47 @@ async def test_a_session_the_mentee_missed_counts_when_the_mentor_attended(
 
     f = (await figures(db_engine))[mentor].figures
 
-    assert (f.sessions, f.no_show_sessions) == (2, 1)
-    assert (f.minutes, f.mentees, f.returning) == (60, 1, 0)
-    assert f.months[2] == 1 and f.months[3] == 1 and f.active_months == 2
-    assert f.session_dates == [dt.date(2022, 3, 2), dt.date(2022, 4, 5)]
-    assert (f.all_time.sessions, f.all_time.mentees) == (3, 1)
-    assert f.first_session_date == dt.date(2021, 11, 3)
+    assert (f.sessions, f.minutes, f.mentees, f.returning) == (1, 60, 1, 0)
+    assert f.months[2] == 1 and f.months[3] == 0 and f.active_months == 1
+    assert f.session_dates == [dt.date(2022, 3, 2)]
+    assert (f.all_time.sessions, f.all_time.mentees) == (1, 1)
+    assert f.first_session_date == dt.date(2022, 3, 2)
 
-    async with AsyncSession(db_engine) as session:
-        held_only = await held_rows(session, WINDOW, mentor)
-        with_absent = await held_rows(session, WINDOW, mentor, absent=True)
-    # The Platform wrap reads held sessions alone.
-    assert len(held_only[mentor]) == 1
-    assert [row.completed for row in with_absent[mentor]].count(False) == 1
-    assert waited is not None
+
+async def test_a_top_topic_tie_goes_to_the_topic_with_more_bookings(
+    db_engine: AsyncEngine,
+) -> None:
+    """Owner, 15 Dec: on a tie in completed sessions, more bookings of any
+    outcome win, a cancelled one included (Gbenga: Scholarships)."""
+    mentor = await a_mentor(db_engine)
+    legacy = {"Statement of Purpose": [], "Scholarship application": []}
+    for ids in legacy.values():
+        for day in (2, 3):
+            ids.append(await add_session(db_engine, mentor, starts_at=at(f"2022-03-0{day}")))
+    # The quiz order would pick Document preparation; a cancelled booking and
+    # a mentee no-show tip it to Scholarships, and neither counts as a session.
+    rows = legacy["Scholarship application"]
+    rows.append(
+        await add_session(db_engine, mentor, status="cancelled", starts_at=at("2022-03-04"))
+    )
+    rows.append(
+        await add_session(
+            db_engine, mentor, status="no_show", mentee_attendance="no_show",
+            starts_at=at("2022-03-05"),
+        )
+    )  # fmt: skip
+    for topic, ids in legacy.items():
+        await sql(
+            db_engine,
+            "UPDATE sessions SET session_type_id = NULL, topic = :t WHERE id = ANY(:ids)",
+            t=topic,
+            ids=ids,
+        )
+
+    top = (await figures(db_engine))[mentor].figures.top_topic
+
+    assert top is not None
+    assert (top.key, top.sessions) == ("scholarships-financial-aid", 2)
 
 
 async def test_a_mentee_no_show_alone_does_not_make_a_letter_mentor(
@@ -372,7 +389,7 @@ async def review(
     )
 
 
-async def test_the_reviews_are_the_three_newest_worth_showing_with_the_reviewer_first_name(
+async def test_the_reviews_are_the_four_newest_worth_showing_with_the_reviewer_first_name(
     db_engine: AsyncEngine,
 ) -> None:
     mentor = await a_mentor(db_engine)
@@ -389,11 +406,12 @@ async def test_the_reviews_are_the_three_newest_worth_showing_with_the_reviewer_
     reviews = (await figures(db_engine))[mentor].figures.reviews
 
     # Each names its review, as a quote does; the API test matches one to its row.
-    assert len({UUID(r.id) for r in reviews}) == 3
+    assert len({UUID(r.id) for r in reviews}) == 4
     assert [(r.text, r.stars, r.written_on, r.mentee_first_name) for r in reviews] == [
         ("Fourth was a clear and kind session.", 5.0, dt.date(2022, 6, 1), "Ada"),
         ("Third was a clear and kind session.", 5.0, dt.date(2022, 5, 1), "Ada"),
         ("Second was a clear and kind session.", 4.0, dt.date(2022, 3, 1), "Ada"),
+        ("First was a clear and kind session.", 5.0, dt.date(2022, 2, 1), "Ada"),
     ]
 
 

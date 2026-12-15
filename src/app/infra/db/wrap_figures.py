@@ -14,10 +14,10 @@ window's. A session's topics are its session type's live
 service offerings, or, for a legacy session with none, its free-text topic
 mapped through `SERVICE_OFFERINGS`; a session with neither has no topic.
 
-**A letter also counts the sessions the mentor turned up to and the mentee
-missed** (`mentee_absent()`, owner 12 Dec): in sessions, months, days and the
-badges, never in minutes, mentees, topics or reviews. The audience is still
-the mentors with a held session; the Platform wrap reads held sessions alone.
+**A letter counts completed sessions only** (owner, 15 Dec, reversing the
+12 Dec rule that counted the mentee no-shows the mentor attended): sessions,
+months, days, badges and all time alike. A booking of any outcome counts in
+one place, the top topic's tie-break (`booked_topics`).
 The tier and archetype (`domain.wrap_badges`) rank a mentor against every
 active letter mentor, so one mentor's letter reads the whole window's rows.
 
@@ -37,7 +37,7 @@ from typing import Any
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.enums import MentorStatusType
@@ -49,6 +49,7 @@ from app.domain.wrap_figures import (
     Held,
     LetterFigures,
     WrittenReview,
+    canonical_bookings,
     letter_figures,
     months_between,
     rating,
@@ -69,17 +70,13 @@ from app.infra.db.offerings import live_offering
 from app.infra.db.predicates import LIVE, during
 from app.infra.db.review_authors import with_author
 from app.infra.db.review_stats import published, review_value, window_summary
-from app.infra.db.session_stats import (
-    completed,
-    counted_minutes,
-    held,
-    mentee_absent,
-)
+from app.infra.db.session_stats import counted_minutes, held
 
 __all__ = [
     "MentorWrap",
     "QuoteCandidate",
     "audience_figures",
+    "booked_topics",
     "counted",
     "held_rows",
     "mentor_figures",
@@ -131,22 +128,33 @@ def zone_of(name: str | None) -> tuple[ZoneInfo, bool]:
         return UTC, True
 
 
-def counted(window: Window | None, *, absent: bool = False) -> tuple[Any, ...]:
+def counted(window: Window | None) -> tuple[Any, ...]:
     """The one filter for a letter mentor's sessions: held in the window (all
-    time for ``None``), between counted people, the mentor not deleted; with
-    ``absent``, the mentee's no-shows the mentor attended too."""
-    mine = held(Session.mentor_id, window)
-    if absent:
-        mine = or_(mine, and_(during(Session.starts_at, window), mentee_absent()))
-    return (mine, counted_session(), LIVE)
+    time for ``None``), between counted people, the mentor not deleted."""
+    return (held(Session.mentor_id, window), counted_session(), LIVE)
 
 
 async def held_rows(
-    session: AsyncSession, window: Window, only: UUID | None = None, *, absent: bool = False
+    session: AsyncSession, window: Window, only: UUID | None = None
 ) -> dict[UUID, list[Held]]:
     """Every held session in the window, by mentor, with its topics; with
-    ``only``, that mentor's alone; with ``absent``, the mentee no-shows the
-    mentor attended as well (`Held.completed` false)."""
+    ``only``, that mentor's alone."""
+    return await _rows(session, counted(window), only)
+
+
+async def booked_topics(
+    session: AsyncSession, window: Window, only: UUID | None = None
+) -> dict[UUID, dict[str, int]]:
+    """Bookings per canonical topic, by mentor: every session in the window of
+    any outcome, between counted people (owner, 15 Dec: the top topic's tie-break)."""
+    booked = (during(Session.starts_at, window), counted_session(), LIVE)
+    rows = await _rows(session, booked, only)
+    return {mentor: canonical_bookings(r.topics for r in mine) for mentor, mine in rows.items()}
+
+
+async def _rows(
+    session: AsyncSession, chosen: tuple[Any, ...], only: UUID | None
+) -> dict[UUID, list[Held]]:
     mine = () if only is None else (Session.mentor_id == only,)
     rows = (
         await session.execute(
@@ -157,10 +165,9 @@ async def held_rows(
                 counted_minutes(),
                 Session.session_type_id,
                 Session.topic,
-                completed(),
             )
             .join(User, User.id == Session.mentor_id)
-            .where(*counted(window, absent=absent), *mine)
+            .where(*chosen, *mine)
         )
     ).all()
     types = {row.session_type_id for row in rows if row.session_type_id is not None}
@@ -174,12 +181,11 @@ async def held_rows(
         for type_id, slug in offered.all():
             covers[type_id].append(slug)
     by_mentor: dict[UUID, list[Held]] = defaultdict(list)
-    for mentor_id, mentee_id, starts_at, minutes, type_id, topic, done in rows:
+    for mentor_id, mentee_id, starts_at, minutes, type_id, topic in rows:
         topics = tuple(covers.get(type_id, ()))
         if not topics and (legacy := legacy_offering(topic)) is not None:
             topics = (legacy,)
-        held_row = Held(mentee_id, starts_at, int(minutes or 0), topics, completed=bool(done))
-        by_mentor[mentor_id].append(held_row)
+        by_mentor[mentor_id].append(Held(mentee_id, starts_at, int(minutes or 0), topics))
     return by_mentor
 
 
@@ -218,21 +224,15 @@ async def mentor_figures(
 
 
 async def _all_time(session: AsyncSession, mentor: UUID) -> tuple[int, int, dt.datetime | None]:
-    """All time, between counted people as the window is: sessions (`held()`
-    plus the mentee no-shows the mentor attended), distinct mentees of the
-    held ones, and the start of the first of either."""
-    gave = held(mentor, None)
+    """All time, between counted people as the window is: `held()` sessions,
+    their distinct mentees, and the start of the first."""
     sessions, mentees, first = (
         await session.execute(
             select(
                 func.count(),
-                func.count(func.distinct(Session.mentee_id)).filter(gave),
+                func.count(func.distinct(Session.mentee_id)),
                 func.min(Session.starts_at),
-            ).where(
-                Session.mentor_id == mentor,
-                or_(gave, mentee_absent()),
-                counted_session(),
-            )
+            ).where(held(mentor, None), counted_session())
         )
     ).one()
     return int(sessions), int(mentees), first
@@ -284,12 +284,11 @@ async def written_reviews(
 async def _figures(
     session: AsyncSession, window: Window, *, year: int, now: dt.datetime, only: UUID | None
 ) -> list[MentorWrap]:
-    every = await held_rows(session, window, absent=True)
-    # The audience is the mentors who held a session; a no-show alone is not one.
-    by_mentor = {m: rows for m, rows in every.items() if any(row.completed for row in rows)}
+    by_mentor = await held_rows(session, window)
     chosen = [m for m in by_mentor if only is None or m == only]
     if not chosen:
         return []
+    booked = await booked_topics(session, window, only)
     names, order = await offerings(session)
     people = {
         row.id: row
@@ -336,6 +335,7 @@ async def _figures(
             reviews=rating(int(count), mean),
             first_session_date=None if first is None else first.astimezone(zone).date(),
             written=await written_reviews(session, mentor, window, zone),
+            booked=booked.get(mentor),
         )
         doc = wrap_doc(
             mine,

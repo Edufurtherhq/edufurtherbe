@@ -7,10 +7,8 @@ this module; the PM's content file no longer carries an archetype or stamps.
 Being live, an archetype or badge can change after a mentor has seen it: the
 owner chose that over freezing the year.
 
-Counts come from `wrap_figures.Tally`, so "sessions" here are every session
-the mentor turned up for, the mentee's no-shows included, and mentees,
-returning mentees, minutes and topics are completed sessions only (owner,
-12 Dec).
+Counts come from `wrap_figures.Tally`: completed sessions only (owner,
+15 Dec), for every count and stamp here.
 """
 
 from __future__ import annotations

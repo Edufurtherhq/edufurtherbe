@@ -609,7 +609,8 @@ async def test_report_shows_each_mentor_s_final_scenes(
     )
     # Tier, archetype, the joining and activity badges (one session is no
     # favourite day, so no rhythm scene and no day badge); the words fill.
-    assert row.endswith(",0,light,,founding_mentor,first_light," + UNTOUCHED + ",")
+    # All time 1 session, 1 mentee, 2 months; no no-show column since 15 Dec.
+    assert row.endswith(",1,1,2,light,,founding_mentor,first_light," + UNTOUCHED + ",")
 
 
 async def test_report_names_stored_words_the_live_figures_no_longer_fill(
