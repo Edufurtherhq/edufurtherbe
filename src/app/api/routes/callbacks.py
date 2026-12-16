@@ -266,8 +266,8 @@ EMAILIT_RESPONSES: dict[int | str, dict[str, str]] = {
     status.HTTP_502_BAD_GATEWAY: {
         "description": (
             "Emailit failed in a way that may pass (an outage, our key, its rate "
-            "limit): Emailit retries the whole delivery, and turning marketing off "
-            "again changes nothing."
+            "limit): the failed choice is not recorded, and Emailit retries the "
+            "whole delivery; choices already applied are not sent again."
         )
     },
 }
@@ -276,16 +276,18 @@ EMAILIT_RESPONSES: dict[int | str, dict[str, str]] = {
 @router.post(
     "/emailit",
     response_model=MarketingChoicesRead,
-    summary="Apply an Emailit unsubscribe to all marketing email",
+    summary="Apply an Emailit unsubscribe or resubscribe to all marketing email",
     description=(
-        "**Called by Emailit, never by a person** (decision 381). Authenticated by "
-        "`X-Emailit-Signature`, an HMAC-SHA256 over `{X-Emailit-Timestamp}.{raw body}`, "
-        "verified before anything is read.\n\n"
+        "**Called by Emailit, never by a person** (decisions 381 and 382). "
+        "Authenticated by `X-Emailit-Signature`, an HMAC-SHA256 over "
+        "`{X-Emailit-Timestamp}.{raw body}`, verified before anything is read.\n\n"
         "The body is Emailit's batch of events. Each `email.unsubscribed` turns "
         "that person's workspace-wide marketing status off, so one unsubscribe "
-        "stops every campaign and series. Nothing turns it back on: "
-        "`email.resubscribed` is counted and left alone. Transactional email is "
-        "never affected. Every other event is acknowledged and ignored."
+        "stops every campaign and series; each `email.resubscribed` turns it back "
+        "on. **Only the latest choice for an address is applied**, by the time "
+        "Emailit gives it, so a replayed or older event changes nothing; a "
+        "resubscribe with no readable time is never applied. Transactional email "
+        "is never affected. Every other event is acknowledged and ignored."
     ),
     responses=EMAILIT_RESPONSES,
 )

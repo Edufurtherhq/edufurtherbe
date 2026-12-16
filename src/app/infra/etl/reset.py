@@ -121,6 +121,8 @@ CLEAR: frozenset[str] = frozenset(
         "intake_submissions",
         "invite_link_retired_codes",
         "invite_links",
+        # Each address's latest marketing email choice (decision 382).
+        "marketing_choices",
         "mentee_goal_countries",
         "mentee_goal_needs",
         "mentee_goal_schools",

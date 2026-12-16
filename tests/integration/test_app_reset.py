@@ -149,6 +149,8 @@ _ACTIVITY = (
     "INSERT INTO user_dismissed_notices (user_id, notice_key) VALUES (:mentee, 'whats-new:x')",
     "INSERT INTO thank_you_video_invites (campaign, mentee_id, mentor_id, token_hash, expires_at) "
     "VALUES ('thank-you-2026', :mentee, :mentor, sha256('t'::bytea), now() + interval '30 days')",
+    "INSERT INTO marketing_choices (address_hash, choice, chosen_at) "
+    "VALUES (sha256('a@x.org'::bytea), 'unsubscribed', now())",
     "INSERT INTO feature_interest (user_id, feature) VALUES (:mentee, 'payments')",
     "INSERT INTO writing_assist_requests (user_id, field) VALUES (:mentee, 'mentee_bio')",
     "INSERT INTO notification_channel_preferences (user_id, notification_type) "

@@ -57,6 +57,7 @@ from app.infra.clients.emailit_audiences import AudiencesPort
 from app.infra.clients.loops_contacts import ContactsError
 from app.infra.clients.video_host import VideoHostPort
 from app.infra.db.invite_links import forget_invite_link
+from app.infra.db.marketing_choices import forget_choice
 from app.infra.db.models.availability import (
     AvailabilityException,
     AvailabilityRule,
@@ -360,6 +361,8 @@ async def purge_due_accounts(
                     if contacts is not None:
                         await asyncio.to_thread(contacts.delete, address)
                     await asyncio.to_thread(audiences.delete_contact, address)
+                    # The address's marketing choice goes with its contact (decision 382).
+                    await forget_choice(session, address)
                 for asset_id in await lock_clip_assets(session, user_id):
                     await asyncio.to_thread(video_host.delete_asset, asset_id)
                 if analytics is not None:

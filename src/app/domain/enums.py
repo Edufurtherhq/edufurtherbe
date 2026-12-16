@@ -1161,3 +1161,11 @@ class WrapAudience(StrEnum):
 
     HELD_SESSION = "held_session"
     APPROVED_MENTOR = "approved_mentor"
+
+
+class MarketingChoice(StrEnum):
+    """A person's last marketing email choice in Emailit (decision 382):
+    ``unsubscribed`` stopped all marketing; ``resubscribed`` asked for it back."""
+
+    UNSUBSCRIBED = "unsubscribed"
+    RESUBSCRIBED = "resubscribed"

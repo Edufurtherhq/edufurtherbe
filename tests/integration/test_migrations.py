@@ -238,6 +238,8 @@ EXPECTED_TABLES = [
     "mentor_wrap_content",
     "mentor_wrap_state",
     "mentor_wrap_overrides",
+    # Each address's latest marketing email choice (decision 382).
+    "marketing_choices",
 ]
 
 # **No enum types at head, and that is settled decision #100 completed.**

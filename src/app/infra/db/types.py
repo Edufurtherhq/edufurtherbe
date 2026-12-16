@@ -65,6 +65,7 @@ from app.domain.enums import (
     LinkVia,
     ListingStatus,
     LookupStatus,
+    MarketingChoice,
     MeetingProvider,
     MentorStatusType,
     MessageType,
@@ -289,6 +290,8 @@ TEXT_CHECK_ENUMS: dict[type[StrEnum], frozenset[str]] = {
     WrapKind: frozenset({"ck_wrap_editions_kind_is_known"}),
     WrapStatus: frozenset({"ck_wrap_editions_status_is_known"}),
     WrapAudience: frozenset({"ck_wrap_editions_audience_rule_is_known"}),
+    # Each address's latest marketing email choice (decision 382).
+    MarketingChoice: frozenset({"ck_marketing_choices_choice_is_known"}),
 }
 
 # Vocabularies with no single database column to constrain, and why.

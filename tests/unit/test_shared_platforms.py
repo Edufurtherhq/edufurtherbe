@@ -183,6 +183,7 @@ def test_staging_sends_emailit_nothing_about_an_unlisted_address(
     assert port.standing(STRANGER, AUDIENCE) is None
     assert port.remove_from_audience(STRANGER, AUDIENCE) is False
     assert port.stop_marketing(STRANGER) is False
+    assert port.resume_marketing(STRANGER) is False
     assert seen == []
     assert port.configured is True
     skipped = [r for r in caplog.records if r.getMessage() == "shared platform call skipped"]
@@ -199,8 +200,10 @@ def test_staging_still_reaches_a_listed_address(seen: list[httpx.Request]) -> No
     port.add_tags(LISTED.upper(), ["video-received"])
     port.delete_contact(LISTED)
     tagged = port.tag_contact(LISTED, ["video-received"])
+    resumed = port.resume_marketing(LISTED)
 
-    assert [r.method for r in seen] == ["POST", "DELETE", "GET", "POST"]
+    assert [r.method for r in seen] == ["POST", "DELETE", "GET", "POST", "POST"]
+    assert resumed is True
     assert tagged is AudienceOutcome.ADDED
     assert "owner.test%40edufurther.example" in str(seen[0].url)
 
