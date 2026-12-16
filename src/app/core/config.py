@@ -696,6 +696,13 @@ class Settings(BaseSettings):
     emailit_lifecycle_from: AwareDatetime | None = Field(
         default=None, validation_alias=env_key("emailit_lifecycle_from")
     )
+    #: Verifies Emailit's webhook deliveries (decision 381): the full
+    #: ``whsec_`` string Emailit shows once. Unset refuses every delivery. **The
+    #: lifecycle series cannot start without it** (`member_sync_gaps`): it is
+    #: how one unsubscribe stops all marketing.
+    emailit_webhook_secret: SecretStr | None = Field(
+        default=None, validation_alias=env_key("emailit_webhook_secret")
+    )
     #: **Outside production, the only addresses a shared platform is sent**
     #: (decision 378): Emailit and Loops are one workspace and one team for
     #: staging and production, so anyone else is skipped, never sent. Exact
@@ -1224,6 +1231,7 @@ class Settings(BaseSettings):
         "emailit_member_audience_complete_id",
         "emailit_member_audience_incomplete_id",
         "emailit_lifecycle_from",
+        "emailit_webhook_secret",
         "thank_you_team_playback_id",
         "thank_you_audience_id",
         "thank_you_expires_on",
@@ -1477,6 +1485,7 @@ MEMBER_SYNC_REQUIRED = (
 
 def member_sync_gaps(settings: Settings) -> list[str]:
     """Why the member sync, switched on, cannot run; empty when off or ready.
+    Lifecycle tags (`emailit_lifecycle_from`) also need the webhook secret.
 
     **Checked by the web app at startup in every environment**, as analytics
     is: on but unconfigured would queue every member and send none. One
@@ -1485,6 +1494,9 @@ def member_sync_gaps(settings: Settings) -> list[str]:
     if not settings.emailit_member_sync_enabled:
         return []
     gaps = _unset(settings, MEMBER_SYNC_REQUIRED)
+    # One unsubscribe must stop every series before any series can start.
+    if settings.emailit_lifecycle_from is not None:
+        gaps += _unset(settings, ("emailit_webhook_secret",))
     complete = settings.emailit_member_audience_complete_id
     if complete and complete == settings.emailit_member_audience_incomplete_id:
         gaps.append(

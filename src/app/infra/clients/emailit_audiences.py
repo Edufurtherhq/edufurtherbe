@@ -146,6 +146,8 @@ class AudiencesPort(Protocol):
 
     def delete_contact(self, email: str) -> None: ...
 
+    def set_marketing(self, email: str, *, subscribed: bool) -> bool: ...
+
 
 class NullAudiences:
     """Sends nothing. The default, with no key configured."""
@@ -194,6 +196,10 @@ class NullAudiences:
 
     def delete_contact(self, email: str) -> None:
         del email
+
+    def set_marketing(self, email: str, *, subscribed: bool) -> bool:
+        del email, subscribed
+        return False
 
 
 class EmailitAudiences:
@@ -397,6 +403,16 @@ class EmailitAudiences:
         done**, so a purge retried after a partial run finishes."""
         self._send("DELETE", _contact(normalise_email(email)), allow=(404,))
 
+    def set_marketing(self, email: str, *, subscribed: bool) -> bool:
+        """Turn the contact's workspace-wide marketing status on or off
+        (decision 381): off stops every campaign and marketing automation
+        email, never a transactional one. ``False`` when Emailit holds no
+        contact for the address; setting it twice is the same as once."""
+        found = self._send(
+            "POST", _contact(normalise_email(email)), {"unsubscribed": not subscribed}, allow=(404,)
+        )
+        return found.status_code != httpx.codes.NOT_FOUND
+
     def _restore_opt_out(self, audience_id: str, email: str) -> None:
         """Set ``subscribed: false`` again, up to `RESTORE_ATTEMPTS` times."""
         for attempt in range(1, RESTORE_ATTEMPTS + 1):
@@ -551,6 +567,11 @@ class GuardedAudiences:
     def delete_contact(self, email: str) -> None:
         if self._passes(email, "delete_contact"):
             self._inner.delete_contact(email)
+
+    def set_marketing(self, email: str, *, subscribed: bool) -> bool:
+        if self._passes(email, "set_marketing"):
+            return self._inner.set_marketing(email, subscribed=subscribed)
+        return False
 
 
 def audiences_for(settings: Settings) -> AudiencesPort:

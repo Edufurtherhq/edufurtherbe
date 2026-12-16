@@ -389,6 +389,39 @@ def test_a_refused_delete_raises() -> None:
         client.delete_contact(EMAIL)
 
 
+def test_marketing_is_turned_off_by_email() -> None:
+    """Decision 381: the workspace-wide marketing status, not an audience."""
+    seen: list[httpx.Request] = []
+    client = emailit({("POST", f"/v2/contacts/{ENCODED}"): httpx.Response(200, json={})}, seen)
+
+    held = client.set_marketing("Goodness@Example.test", subscribed=False)
+
+    [request] = seen
+    assert held is True
+    assert json.loads(request.content) == {"unsubscribed": True}
+
+
+def test_marketing_is_turned_back_on() -> None:
+    seen: list[httpx.Request] = []
+    client = emailit({("POST", f"/v2/contacts/{ENCODED}"): httpx.Response(200, json={})}, seen)
+
+    assert client.set_marketing(EMAIL, subscribed=True) is True
+    assert json.loads(seen[0].content) == {"unsubscribed": False}
+
+
+def test_marketing_for_an_address_emailit_lacks_is_not_held() -> None:
+    client = emailit({("POST", f"/v2/contacts/{ENCODED}"): NOT_FOUND}, [])
+
+    assert client.set_marketing(EMAIL, subscribed=False) is False
+
+
+def test_a_refused_marketing_change_raises() -> None:
+    client = emailit({("POST", f"/v2/contacts/{ENCODED}"): httpx.Response(500, json={})}, [])
+
+    with pytest.raises(EmailitError, match="500"):
+        client.set_marketing(EMAIL, subscribed=False)
+
+
 # --- tags ------------------------------------------------------------------
 
 

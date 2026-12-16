@@ -32,9 +32,11 @@ from app.api.deps import (
     PushMessageCallbackDep,
     ReminderCallbackDep,
 )
+from app.api.deps.emailit_webhooks import EmailitCallbackDep
 from app.api.deps.thank_you_videos import VideoHostCallbackDep
 from app.api.schemas.jobs import (
     BioDraftRead,
+    MarketingChoicesRead,
     MessageEmailRead,
     PresenceRecordedRead,
     PushMessageRead,
@@ -251,3 +253,40 @@ MUX_RESPONSES: dict[int | str, dict[str, str]] = {
 )
 async def record_video_event(recorded: VideoHostCallbackDep) -> VideoEventRead:
     return VideoEventRead(recorded=recorded)
+
+
+EMAILIT_RESPONSES: dict[int | str, dict[str, str]] = {
+    status.HTTP_401_UNAUTHORIZED: {
+        "description": (
+            "`X-Emailit-Signature` or `X-Emailit-Timestamp` is absent or malformed, the "
+            "signature does not match `{timestamp}.{body}` under our secret, the timestamp "
+            "is outside five minutes, or no secret is configured: every delivery is refused."
+        )
+    },
+    status.HTTP_502_BAD_GATEWAY: {
+        "description": (
+            "Setting a marketing status at Emailit failed: Emailit retries the whole "
+            "delivery, and setting a status again changes nothing."
+        )
+    },
+}
+
+
+@router.post(
+    "/emailit",
+    response_model=MarketingChoicesRead,
+    summary="Apply an Emailit unsubscribe or resubscribe to all marketing email",
+    description=(
+        "**Called by Emailit, never by a person** (decision 381). Authenticated by "
+        "`X-Emailit-Signature`, an HMAC-SHA256 over `{X-Emailit-Timestamp}.{raw body}`, "
+        "verified before anything is read.\n\n"
+        "The body is Emailit's batch of events. For each person, the last "
+        "`email.unsubscribed` or `email.resubscribed` sets their workspace-wide "
+        "marketing status off or on, so one unsubscribe stops every campaign and "
+        "series. Transactional email is never affected. Every other event is "
+        "acknowledged and ignored."
+    ),
+    responses=EMAILIT_RESPONSES,
+)
+async def apply_marketing_choices(applied: EmailitCallbackDep) -> MarketingChoicesRead:
+    return MarketingChoicesRead(applied=applied)
