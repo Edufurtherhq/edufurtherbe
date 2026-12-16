@@ -7,9 +7,10 @@
 # Placeholders the backend fills: {first_name} {minutes} {sessions} {mentees}
 # {returning} {share_pct} {busiest_month} {favourite_day}
 # {favourite_day_pct} {active_months} {member_since_month_year}
-# {comparison_count} {comparison_unit} {students_noun} {rating} {profile_link}; and, in ps only, {goals.mentees}
-# {goals.hours} {goals.sessions}. {share_pct} and {rating} are
-# refused for a mentor who does not have that figure. Names only: no he/she/they.
+# {comparison_count} {comparison_unit} {students_noun} {sessions_noun} {rating} {profile_link};
+# and, in ps only, {goals.mentees} {goals.hours} {goals.sessions} {goals.students_noun}
+# {goals.sessions_noun}. A *_noun is singular at 1: "1 student", "2 students".
+# {share_pct} and {rating} are refused for a mentor who does not have that figure. Names only: no he/she/they.
 edition: mentor_2026
 content_version: 1
 
