@@ -29,12 +29,19 @@ from tests.integration.factories import (
     token_for,
 )
 
+from app.core.config import Settings
 from app.domain.attendance import JOIN_CLOSES, outcome
 from app.domain.enums import SessionStatus
 from app.infra.db.session_writer import settle_attendance
 from conftest import A_REASON, add_user, api_token, bearer, default_ladder, fund
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
+
+
+#: Settings with every outbound sync off.
+QUIET = Settings(_env_file=None)
+#: The Emailit member sync on: only its switch decides what is queued.
+SYNCING = Settings(_env_file=None, emailit_member_sync_enabled=True)
 
 
 async def a_confirmed_session(
@@ -131,7 +138,7 @@ async def settle(engine: AsyncEngine) -> int:
     """Run the sweep the way the script does — its own session, then commit."""
     async with async_sessionmaker(engine, expire_on_commit=False)() as session:
         settled = await settle_attendance(
-            session, now=dt.datetime.now(dt.UTC), ladder=default_ladder()
+            session, now=dt.datetime.now(dt.UTC), ladder=default_ladder(), settings=QUIET
         )
         await session.commit()
     return settled
@@ -822,3 +829,30 @@ async def test_the_lead_is_read_from_configuration(
     starts_at = dt.datetime.fromisoformat(seen["starts_at"])
     assert dt.datetime.fromisoformat(seen["join_opens_at"]) == starts_at - dt.timedelta(minutes=3)
     assert joined.status_code == 409, joined.text
+
+
+async def test_settling_queues_a_sync_of_both_parties(
+    api_client: httpx.AsyncClient, db_engine: AsyncEngine
+) -> None:
+    """Attended and missed are lifecycle milestones (decision 380), so each
+    party's Emailit contact follows the settlement."""
+    booking = await a_confirmed_session(
+        db_engine, api_client, "at-sync", starts_in=-dt.timedelta(hours=1)
+    )
+
+    async with async_sessionmaker(db_engine, expire_on_commit=False)() as session:
+        await settle_attendance(
+            session, now=dt.datetime.now(dt.UTC), ladder=default_ladder(), settings=SYNCING
+        )
+        await session.commit()
+
+    async with db_engine.connect() as conn:
+        queued = await conn.scalar(
+            text(
+                "SELECT count(DISTINCT o.entity_id) FROM outbox_events o "
+                "JOIN sessions s ON o.entity_id IN (s.mentor_id, s.mentee_id) "
+                "WHERE s.id = :i AND o.destination = 'emailit_member'"
+            ),
+            {"i": booking["id"]},
+        )
+    assert queued == 2

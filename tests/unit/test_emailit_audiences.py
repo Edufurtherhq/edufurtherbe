@@ -17,7 +17,7 @@ from pydantic import SecretStr
 
 from app.core.config import Settings
 from app.core.errors import UpstreamError
-from app.domain.member_sync import ObservedSubscriber
+from app.domain.member_sync import ObservedContact, ObservedSubscriber
 from app.infra.clients.emailit import EmailitApi
 from app.infra.clients.emailit_audiences import (
     AudienceContact,
@@ -758,12 +758,16 @@ def test_an_audience_is_listed_page_by_page() -> None:
     assert len(seen) == 2
 
 
-def test_contact_roles_are_listed_page_by_page() -> None:
-    """The role lives on the contact: the subscriber list sends its custom
-    fields empty (production, 2026-12-16), so `contact_roles` reads it here."""
+def test_contacts_are_listed_page_by_page() -> None:
+    """The role and tags live on the contact: the subscriber list sends its
+    custom fields empty (production, 2026-12-16), so `listed_contacts` reads them."""
     seen: list[httpx.Request] = []
     pages = "/v2/contacts?page="
-    first = {"email": "Goodness@Example.TEST", "custom_fields": {"role": "mentee"}}
+    first = {
+        "email": "Goodness@Example.TEST",
+        "custom_fields": {"role": "mentee"},
+        "tags": ["role-mentee", {"name": "onboarding-started"}, "", 7],
+    }
     second = {"email": "b@example.test", "custom_fields": None}
     third = {"email": "c@example.test", "custom_fields": {"role": ""}}
     client = emailit(
@@ -774,9 +778,13 @@ def test_contact_roles_are_listed_page_by_page() -> None:
         seen,
     )
 
-    found = list(client.contact_roles())
+    found = list(client.listed_contacts())
 
-    assert found == [(EMAIL, "mentee"), ("b@example.test", None), ("c@example.test", None)]
+    assert found == [
+        (EMAIL, ObservedContact("mentee", frozenset({"role-mentee", "onboarding-started"}))),
+        ("b@example.test", ObservedContact(None)),
+        ("c@example.test", ObservedContact(None)),
+    ]
     assert len(seen) == 2
 
 
@@ -790,7 +798,7 @@ def test_a_contact_pager_that_never_ends_is_refused(monkeypatch: pytest.MonkeyPa
     )
 
     with pytest.raises(EmailitError, match="more than 2 pages"):
-        list(client.contact_roles())
+        list(client.listed_contacts())
 
 
 def test_a_pager_that_never_ends_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:

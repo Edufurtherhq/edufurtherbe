@@ -26,6 +26,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from tests.integration.factories import add_session_type, make_public_mentor
 
+from app.core.config import Settings
 from app.domain.attendance import JOIN_CLOSES
 from app.domain.notifications import (
     REVIEW_REMINDER_AFTER,
@@ -95,7 +96,11 @@ class World:
         factory = async_sessionmaker(self.engine, expire_on_commit=False)
         async with factory() as db:
             settled = await settle_attendance(
-                db, now=dt.datetime.now(dt.UTC) + JOIN_CLOSES, ladder=default_ladder(), **kwargs
+                db,
+                now=dt.datetime.now(dt.UTC) + JOIN_CLOSES,
+                ladder=default_ladder(),
+                settings=QUIET,
+                **kwargs,
             )
             await db.commit()
         return settled
@@ -138,6 +143,10 @@ class World:
                 ),
                 {"s": session_id},
             )
+
+
+#: Settings with every outbound sync off.
+QUIET = Settings(_env_file=None)
 
 
 @pytest_asyncio.fixture
@@ -369,7 +378,7 @@ async def test_the_request_and_the_settlement_share_a_transaction(
 
     async with factory() as db:
         await settle_attendance(
-            db, now=dt.datetime.now(dt.UTC) + JOIN_CLOSES, ladder=default_ladder()
+            db, now=dt.datetime.now(dt.UTC) + JOIN_CLOSES, ladder=default_ladder(), settings=QUIET
         )
         await db.rollback()
 

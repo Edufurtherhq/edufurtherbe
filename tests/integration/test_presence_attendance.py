@@ -39,6 +39,10 @@ from conftest import default_ladder
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
 
+#: Settings with every outbound sync off.
+QUIET = Settings(_env_file=None)
+
+
 def join_url(session: dict[str, Any]) -> str:
     return f"/api/v1/sessions/{session['id']}/join"
 
@@ -356,6 +360,7 @@ async def confirm_then_settle(engine: AsyncEngine, records: Records) -> None:
             session,
             now=now,
             ladder=default_ladder(),
+            settings=QUIET,
             unverified=check.waiting,
             unread=check.unread,
         )
@@ -671,6 +676,7 @@ async def test_once_the_read_budget_is_spent_the_rest_wait_for_the_next_run(
             session,
             now=now,
             ladder=default_ladder(),
+            settings=QUIET,
             unverified=check.waiting,
             unread=check.unread,
         )
@@ -702,6 +708,7 @@ async def test_a_stale_session_skipped_for_time_still_waits_for_a_real_read(
             session_,
             now=now,
             ladder=default_ladder(),
+            settings=QUIET,
             unverified=check.waiting,
             unread=check.unread,
         )
@@ -730,6 +737,7 @@ async def test_records_are_not_read_until_daily_has_had_time_to_write_them(
             session_,
             now=now,
             ladder=default_ladder(),
+            settings=QUIET,
             unverified=check.waiting,
             unread=check.unread,
         )

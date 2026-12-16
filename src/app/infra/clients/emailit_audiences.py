@@ -42,7 +42,7 @@ import httpx
 
 from app.core.config import Settings
 from app.domain.emails import normalise_email
-from app.domain.member_sync import ROLE_FIELD, ObservedSubscriber
+from app.domain.member_sync import ROLE_FIELD, ObservedContact, ObservedSubscriber
 from app.infra.clients.emailit import EmailitApi, EmailitError, emailit_api
 from app.infra.clients.shared_platforms import Reach, recipient_guard, withheld
 from app.infra.http.retry import backoff_for, doubling_backoff
@@ -142,7 +142,7 @@ class AudiencesPort(Protocol):
 
     def subscribers(self, audience_id: str) -> Iterator[tuple[str, ObservedSubscriber]]: ...
 
-    def contact_roles(self) -> Iterator[tuple[str, str | None]]: ...
+    def listed_contacts(self) -> Iterator[tuple[str, ObservedContact]]: ...
 
     def delete_contact(self, email: str) -> None: ...
 
@@ -189,7 +189,7 @@ class NullAudiences:
         del audience_id
         return iter(())
 
-    def contact_roles(self) -> Iterator[tuple[str, str | None]]:
+    def listed_contacts(self) -> Iterator[tuple[str, ObservedContact]]:
         return iter(())
 
     def delete_contact(self, email: str) -> None:
@@ -371,12 +371,14 @@ class EmailitAudiences:
         for email, item in self._listed(f"/audiences/{_segment(audience_id)}/subscribers"):
             yield email, _observed(audience_id, item)
 
-    def contact_roles(self) -> Iterator[tuple[str, str | None]]:
-        """Every contact's role, by address. **The subscriber list sends its
-        custom fields empty** though the contact holds them (production,
-        2026-12-16), so a role is read here, never from `subscribers`."""
+    def listed_contacts(self) -> Iterator[tuple[str, ObservedContact]]:
+        """Every contact's role and tags, by address. **The subscriber list
+        sends its custom fields empty** though the contact holds them
+        (production, 2026-12-16), so both are read here, never from
+        `subscribers`. Tags come as a list of names (production, 100 of
+        100 contacts, 2026-12-16)."""
         for email, item in self._listed("/contacts"):
-            yield email, _role(item)
+            yield email, ObservedContact(role=_role(item), tags=_tags(item))
 
     def _listed(self, path: str) -> Iterator[tuple[str, Mapping[str, Any]]]:
         """Every item of a paged list, by address, until no next page."""
@@ -457,6 +459,17 @@ def _role(item: Mapping[str, Any]) -> str | None:
     return _text(fields.get(ROLE_FIELD)) if isinstance(fields, dict) else None
 
 
+def _tags(item: Mapping[str, Any]) -> frozenset[str]:
+    """A contact's tag names, whether Emailit lists them as names or as
+    objects with a ``name``."""
+    found = item.get("tags")
+    names = (
+        each.get("name") if isinstance(each, Mapping) else each
+        for each in (found if isinstance(found, list) else ())
+    )
+    return frozenset(name for name in names if isinstance(name, str) and name)
+
+
 def _observed(audience_id: str, item: Mapping[str, Any]) -> ObservedSubscriber:
     return ObservedSubscriber(
         audience=audience_id,
@@ -532,8 +545,8 @@ class GuardedAudiences:
     def subscribers(self, audience_id: str) -> Iterator[tuple[str, ObservedSubscriber]]:
         return (item for item in self._inner.subscribers(audience_id) if self._reaches(item[0]))
 
-    def contact_roles(self) -> Iterator[tuple[str, str | None]]:
-        return (item for item in self._inner.contact_roles() if self._reaches(item[0]))
+    def listed_contacts(self) -> Iterator[tuple[str, ObservedContact]]:
+        return (item for item in self._inner.listed_contacts() if self._reaches(item[0]))
 
     def delete_contact(self, email: str) -> None:
         if self._passes(email, "delete_contact"):

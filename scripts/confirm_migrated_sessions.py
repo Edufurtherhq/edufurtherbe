@@ -56,6 +56,7 @@ def follow_ups_for(settings: Settings) -> FollowUps:
         scheduler=scheduler_for(settings),
         callback_url=callback_destination(settings.public_base_url, REMINDER_CALLBACK_PATH),
         app_base_url=settings.app_base_url or "",
+        member_sync=settings,
     )
 
 

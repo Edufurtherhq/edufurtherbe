@@ -32,6 +32,7 @@ from tests.integration.test_referral_unlock_attended import (
     qualify_an_invitee,
 )
 
+from app.core.config import Settings
 from app.domain.analytics_events import GEOIP_DISABLE, AnalyticsEvent
 from app.domain.enums import MentorStatusType
 from app.infra.db import chunks
@@ -47,6 +48,10 @@ pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 # The real clock, as the factories time their sessions: a fixed date here
 # stopped settling anything once the calendar passed it (21 Nov 2026).
 AT = dt.datetime.now(dt.UTC).replace(microsecond=0)
+
+
+#: Settings with every outbound sync off.
+QUIET = Settings(_env_file=None)
 
 
 async def events(engine: AsyncEngine, event: str | None = None) -> list[dict[str, Any]]:
@@ -218,7 +223,9 @@ async def test_settlement_reports_each_outcome_about_its_mentee(db_engine: Async
         )
 
     async with async_sessionmaker(db_engine)() as session:
-        assert await settle_attendance(session, now=AT, ladder=default_ladder()) == 2
+        assert (
+            await settle_attendance(session, now=AT, ladder=default_ladder(), settings=QUIET) == 2
+        )
         await session.commit()
 
     (completed,) = await events(db_engine, "session_completed")
@@ -255,7 +262,9 @@ async def test_an_internal_mentors_completion_is_the_mentees_only(db_engine: Asy
         )
 
     async with async_sessionmaker(db_engine)() as session:
-        assert await settle_attendance(session, now=AT, ladder=default_ladder()) == 1
+        assert (
+            await settle_attendance(session, now=AT, ladder=default_ladder(), settings=QUIET) == 1
+        )
         await session.commit()
 
     assert [p["properties"] for p in await events(db_engine, "session_completed")] == [
@@ -481,7 +490,9 @@ async def test_a_deleted_mentors_completion_is_the_mentees_only(db_engine: Async
         await conn.execute(text("UPDATE users SET deleted_at = now() WHERE id = :u"), {"u": mentor})
 
     async with async_sessionmaker(db_engine)() as session:
-        assert await settle_attendance(session, now=AT, ladder=default_ladder()) == 1
+        assert (
+            await settle_attendance(session, now=AT, ladder=default_ladder(), settings=QUIET) == 1
+        )
         await session.commit()
 
     assert [p["properties"] for p in await events(db_engine, "session_completed")] == [

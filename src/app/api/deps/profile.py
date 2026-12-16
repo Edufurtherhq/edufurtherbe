@@ -370,7 +370,7 @@ OwnOnboardingDep = Annotated[Any, Depends(own_onboarding)]
 
 
 async def recorded_onboarding_step(
-    payload: OnboardingStepWrite, user: CurrentUserDep, session: SessionDep
+    payload: OnboardingStepWrite, user: CurrentUserDep, session: SessionDep, request: Request
 ) -> Any:
     """Save the caller's ``last_step`` and commit (decision 260).
 
@@ -378,6 +378,9 @@ async def recorded_onboarding_step(
     names their id and no other.
     """
     row = await record_last_step(session, user["id"], payload.last_step)
+    # Onboarding started is a lifecycle milestone (decision 380). A pending
+    # sync is not queued twice, so a step saved again costs one lookup.
+    await enqueue_member_sync(session, (user["id"],), settings=_configured(request))
     await session.commit()
     return row
 
@@ -385,10 +388,14 @@ async def recorded_onboarding_step(
 RecordedOnboardingStepDep = Annotated[Any, Depends(recorded_onboarding_step)]
 
 
-async def submitted_application(user: CurrentUserDep, session: SessionDep) -> SubmittedApplication:
+async def submitted_application(
+    user: CurrentUserDep, session: SessionDep, request: Request
+) -> SubmittedApplication:
     """Submit the caller's mentor application; the commit is here, so the
-    submission and the admins' alert are one transaction."""
+    submission, the admins' alert and the contact's sync (a lifecycle
+    milestone, decision 380) are one transaction."""
     result = await submit_application(session, user["id"])
+    await enqueue_member_sync(session, (user["id"],), settings=_configured(request))
     await session.commit()
     return result
 

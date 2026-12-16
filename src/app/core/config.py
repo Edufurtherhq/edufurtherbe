@@ -35,7 +35,15 @@ from urllib.parse import urlsplit
 
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
-from pydantic import EmailStr, Field, SecretStr, ValidationInfo, field_validator, model_validator
+from pydantic import (
+    AwareDatetime,
+    EmailStr,
+    Field,
+    SecretStr,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 ENV_PREFIX = "EDUFURTHER_"
@@ -681,6 +689,13 @@ class Settings(BaseSettings):
     emailit_member_audience_incomplete_id: str | None = Field(
         default=None, validation_alias=env_key("emailit_member_audience_incomplete_id")
     )
+    #: **When lifecycle emails start** (decision 380): members whose account
+    #: was created at or after this moment carry milestone tags, which start
+    #: Emailit's series; earlier members never do. **Unset is off.** An ISO
+    #: timestamp with its offset (``2027-01-05T00:00:00+01:00``).
+    emailit_lifecycle_from: AwareDatetime | None = Field(
+        default=None, validation_alias=env_key("emailit_lifecycle_from")
+    )
     #: **Outside production, the only addresses a shared platform is sent**
     #: (decision 378): Emailit and Loops are one workspace and one team for
     #: staging and production, so anyone else is skipped, never sent. Exact
@@ -1208,6 +1223,7 @@ class Settings(BaseSettings):
         "emailit_api_base",
         "emailit_member_audience_complete_id",
         "emailit_member_audience_incomplete_id",
+        "emailit_lifecycle_from",
         "thank_you_team_playback_id",
         "thank_you_audience_id",
         "thank_you_expires_on",

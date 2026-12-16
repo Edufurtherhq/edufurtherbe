@@ -297,6 +297,7 @@ class RuntimeJobs:
                     session,
                     now=now,
                     ladder=credit_ladder(self.settings),
+                    settings=self.settings,
                     unverified=check.waiting,
                     unread=check.unread,
                 )

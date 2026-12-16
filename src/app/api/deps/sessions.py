@@ -294,6 +294,7 @@ def _follow_ups(request: Request) -> FollowUps:
         scheduler=_scheduler(request),
         callback_url=_reminder_callback_url(request),
         app_base_url=_configured(request).app_base_url or "",
+        member_sync=_configured(request),
     )
 
 

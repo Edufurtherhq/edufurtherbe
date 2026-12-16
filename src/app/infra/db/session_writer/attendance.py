@@ -16,6 +16,7 @@ from sqlalchemy import and_, case, func, insert, or_, select, text, true, update
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import Settings
 from app.core.errors import ConflictError, JoinWindowClosedError, NotFoundError
 from app.domain.analytics_events import SETTLED_EVENTS, session_properties
 from app.domain.attendance import (
@@ -47,6 +48,7 @@ from app.domain.refunds import no_show_refund
 from app.infra.clients.daily_presence import Departure, Sighting
 from app.infra.clients.meetings import RoomsPort, VenueUnavailableError
 from app.infra.db.credit_writer import refund_credit
+from app.infra.db.member_sync import enqueue_member_sync
 from app.infra.db.models.sessions import (
     Session,
     SessionEvent,
@@ -296,6 +298,7 @@ async def settle_attendance(
     *,
     now: dt.datetime,
     ladder: CreditLadder,
+    settings: Settings,
     unverified: frozenset[UUID] = frozenset(),
     unread: frozenset[UUID] = frozenset(),
 ) -> int:
@@ -539,6 +542,13 @@ async def settle_attendance(
         ladder=ladder,
         now=now,
         tell=True,
+    )
+    # 6. **Both parties' Emailit contacts follow** (decision 380): attended
+    #    and missed are lifecycle milestones, read at sync time.
+    await enqueue_member_sync(
+        session,
+        {party for row in settled for party in (row["mentee_id"], row["mentor_id"])},
+        settings=settings,
     )
 
     return len(settled)
