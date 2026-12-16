@@ -31,13 +31,14 @@ same run, against empty audiences, is the backfill.
 from __future__ import annotations
 
 import asyncio
+import datetime as dt
 import logging
 from collections.abc import Collection, Iterator, Sequence
 from dataclasses import replace
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import Uuid, and_, column, exists, literal, or_, select, true, values
+from sqlalchemy import Uuid, and_, column, exists, false, literal, or_, select, true, values
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 from sqlalchemy.orm import aliased
@@ -50,6 +51,8 @@ from app.domain.member_sync import (
     MemberAudiences,
     MemberContact,
     MemberFacts,
+    Milestone,
+    ObservedContact,
     ObservedSubscriber,
     drifted,
     member_contact,
@@ -62,13 +65,16 @@ from app.infra.db.analytics_scope import sendable
 from app.infra.db.chunks import chunked
 from app.infra.db.models.mentoring import MentorProfile
 from app.infra.db.models.platform import OutboxEvent
-from app.infra.db.models.user import User
+from app.infra.db.models.sessions import Session
+from app.infra.db.models.user import User, UserOnboarding
 from app.infra.db.predicates import (
     application_approved,
+    application_submitted,
     has_mentee_goal,
     live,
     onboarded,
 )
+from app.infra.db.session_stats import attended_by, missed_by
 
 __all__ = [
     "MEMBER_SYNC_EVENT",
@@ -127,7 +133,9 @@ def member_audiences(settings: Settings) -> MemberAudiences | None:
         return None
     if not (complete and incomplete):  # pragma: no cover - `member_sync_gaps` decided
         return None
-    return MemberAudiences(complete=complete, incomplete=incomplete)
+    return MemberAudiences(
+        complete=complete, incomplete=incomplete, lifecycle_from=settings.emailit_lifecycle_from
+    )
 
 
 async def enqueue_member_sync(
@@ -182,6 +190,8 @@ async def _enqueue_chunk(session: AsyncSession | AsyncConnection, chunk: Sequenc
 
 #: Another live account holding the same address.
 _OTHER = aliased(User)
+#: An approved mentor (a role fact and a milestone): one expression for both.
+_APPROVED = exists().where(MentorProfile.user_id == User.id, *application_approved())
 
 
 def _mirrorable() -> list[Any]:
@@ -193,12 +203,43 @@ def _mirrorable() -> list[Any]:
     return [~erased, or_(live(User), ~shared)]
 
 
+def _milestones() -> dict[Milestone, Any]:
+    """Each lifecycle milestone as a predicate on the enclosing ``users`` row,
+    from the predicates every other reader uses (decision 380)."""
+
+    def by_either(recorded: Any) -> Any:
+        # The party is the session's own column, as `missed_by` asks: it
+        # correlates to `sessions` only, so `User.id` would match anyone.
+        return exists().where(
+            or_(
+                and_(Session.mentee_id == User.id, recorded(Session.mentee_id)),
+                and_(Session.mentor_id == User.id, recorded(Session.mentor_id)),
+            )
+        )
+
+    return {
+        Milestone.ONBOARDING_STARTED: exists().where(UserOnboarding.user_id == User.id),
+        Milestone.MENTOR_APPLIED: exists().where(
+            MentorProfile.user_id == User.id, application_submitted()
+        ),
+        Milestone.MENTOR_APPROVED: _APPROVED,
+        Milestone.FIRST_SESSION_BOOKED: exists().where(Session.mentee_id == User.id),
+        Milestone.SESSION_ATTENDED: by_either(attended_by),
+        Milestone.SESSION_MISSED: by_either(missed_by),
+    }
+
+
 async def member_facts(
-    session: AsyncSession, user_ids: Collection[UUID] | None = None
+    session: AsyncSession,
+    user_ids: Collection[UUID] | None = None,
+    *,
+    lifecycle_from: dt.datetime | None = None,
 ) -> dict[UUID, MemberFacts]:
     """What the sync needs of each member in ``user_ids`` (every member when
-    ``None``), by id, in one statement. Names are escaped for Emailit."""
-    approved = exists().where(MentorProfile.user_id == User.id, *application_approved())
+    ``None``), by id, in one statement. Names are escaped for Emailit.
+    ``lifecycle_from`` is when lifecycle tags start (`MemberAudiences`)."""
+    milestones = _milestones()
+    lifecycle = User.created_at >= lifecycle_from if lifecycle_from is not None else false()
     rows = await session.execute(
         select(
             User.id,
@@ -208,8 +249,10 @@ async def member_facts(
             User.primary_role,
             sendable(User).label("sendable"),
             onboarded(User.id).label("onboarded"),
-            approved.label("approved_mentor"),
+            _APPROVED.label("approved_mentor"),
             has_mentee_goal(User.id).label("has_mentee_goal"),
+            lifecycle.label("lifecycle"),
+            *(reached.label(milestone.name) for milestone, reached in milestones.items()),
         )
         .where(*_mirrorable(), User.id.in_(list(user_ids)) if user_ids is not None else true())
         .order_by(User.id)
@@ -232,6 +275,8 @@ async def member_facts(
             approved_mentor=bool(row.approved_mentor),
             has_mentee_goal=bool(row.has_mentee_goal),
             primary_role=PrimaryRole(row.primary_role),
+            lifecycle=bool(row.lifecycle),
+            milestones=frozenset(m for m in milestones if getattr(row, m.name)),
         )
     return found
 
@@ -290,7 +335,9 @@ async def sync_member(
     targets: MemberAudiences,
 ) -> str:
     """Bring one member's contact up to date from the database as it is now."""
-    facts = (await member_facts(session, (user_id,))).get(user_id)
+    facts = (await member_facts(session, (user_id,), lifecycle_from=targets.lifecycle_from)).get(
+        user_id
+    )
     if facts is None:
         return SyncOutcome.SKIPPED
     contact = member_contact(facts, targets)
@@ -301,14 +348,17 @@ def _observed(
     audiences: AudiencesPort, targets: MemberAudiences
 ) -> dict[str, dict[str, ObservedSubscriber]]:
     """Both audiences' memberships, by address then audience, each with the
-    role its **contact** holds: the subscriber list sends custom fields empty,
+    role and tags its **contact** holds: the subscriber list sends custom fields empty,
     which read as a missing role made nearly every member drift (2026-12-16)."""
-    roles = dict(audiences.contact_roles())
+    contacts = dict(audiences.listed_contacts())
     found: dict[str, dict[str, ObservedSubscriber]] = {}
     for audience in (targets.complete, targets.incomplete):
         listed: Iterator[tuple[str, ObservedSubscriber]] = audiences.subscribers(audience)
         for email, subscriber in listed:
-            found.setdefault(email, {})[audience] = replace(subscriber, role=roles.get(email))
+            held = contacts.get(email, ObservedContact(role=None))
+            found.setdefault(email, {})[audience] = replace(
+                subscriber, role=held.role, tags=held.tags
+            )
     return found
 
 
@@ -357,7 +407,7 @@ async def reconcile_members(
     audiences are this environment's, so a person looks).
     """
     observed = await asyncio.to_thread(_observed, audiences, targets)
-    facts = await member_facts(session)
+    facts = await member_facts(session, lifecycle_from=targets.lifecycle_from)
     settled = await _settled(session, recipient_guard(settings))
     stale: list[UUID] = []
     for user_id, member in facts.items():

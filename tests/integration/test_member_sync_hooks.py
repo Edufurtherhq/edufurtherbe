@@ -1,6 +1,7 @@
 """What queues an Emailit member sync from a request (decision 377): a name or
-role saved, a goal saved, a self-deletion. Each in the request's transaction,
-so nothing waits on Emailit."""
+role saved, a goal saved, a self-deletion; and each lifecycle milestone
+(decision 380): an onboarding step, an application submitted, a booking.
+Each in the request's transaction, so nothing waits on Emailit."""
 
 from __future__ import annotations
 
@@ -14,9 +15,12 @@ import pytest_asyncio
 from pydantic import SecretStr
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
+from tests.integration.application_factories import make_applicant
+from tests.integration.factories import token_for
+from tests.integration.test_api_booking import a_bookable_offering, body, first_slot
 
 from app.core.config import Settings
-from conftest import add_user, api_token, bearer, build_api_app, client_for
+from conftest import add_user, api_token, bearer, build_api_app, client_for, fund
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
@@ -119,3 +123,50 @@ async def test_starting_a_mentor_application_queues_a_sync(
 
     assert response.status_code == 201, response.text
     assert await queued(db_engine, user_id) == 1
+
+
+async def test_saving_an_onboarding_step_queues_a_sync(
+    db_engine: AsyncEngine, client: httpx.AsyncClient
+) -> None:
+    user_id, headers = await signed_in(db_engine)
+
+    response = await client.put(
+        "/api/v1/me/onboarding", json={"last_step": "plans"}, headers=headers
+    )
+
+    assert response.status_code == 200, response.text
+    assert await queued(db_engine, user_id) == 1
+
+
+async def test_submitting_an_application_queues_a_sync(
+    db_engine: AsyncEngine, client: httpx.AsyncClient
+) -> None:
+    mentor = await make_applicant(db_engine, "hook-submit")
+
+    response = await client.post(
+        "/api/v1/me/mentor-application/submit",
+        headers=bearer(await token_for(db_engine, mentor)),
+    )
+
+    assert response.status_code == 200, response.text
+    assert await queued(db_engine, mentor) == 1
+
+
+async def test_booking_queues_a_sync(db_engine: AsyncEngine, client: httpx.AsyncClient) -> None:
+    mentor, session_type = await a_bookable_offering(db_engine, "hook-book")
+    auth_id = uuid4()
+    async with db_engine.begin() as conn:
+        mentee = await add_user(
+            conn, f"hook-book-{auth_id}@example.test", auth_id=auth_id, primary_role="mentee"
+        )
+        await fund(conn, mentee)
+    at = await first_slot(client, mentor, session_type)
+
+    response = await client.post(
+        "/api/v1/sessions",
+        json=body(session_type, at),
+        headers=bearer(api_token(auth_id)) | {"Idempotency-Key": "hook-book"},
+    )
+
+    assert response.status_code == 201, response.text
+    assert await queued(db_engine, mentee) == 1

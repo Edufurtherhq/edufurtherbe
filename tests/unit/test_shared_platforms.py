@@ -224,7 +224,7 @@ def test_staging_lists_only_listed_subscribers(monkeypatch: pytest.MonkeyPatch) 
     assert listed == [LISTED]
 
 
-def test_staging_lists_only_listed_contact_roles(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_staging_lists_only_listed_contacts(monkeypatch: pytest.MonkeyPatch) -> None:
     page = {
         "data": [
             {"email": STRANGER, "custom_fields": {"role": "mentee"}},
@@ -239,9 +239,9 @@ def test_staging_lists_only_listed_contact_roles(monkeypatch: pytest.MonkeyPatch
 
     monkeypatch.setattr(emailit, "shared", client)
 
-    listed = list(audiences_for(settings("staging")).contact_roles())
+    listed = [email for email, _ in audiences_for(settings("staging")).listed_contacts()]
 
-    assert listed == [(LISTED, "mentor")]
+    assert listed == [LISTED]
 
 
 def test_production_reaches_any_address(seen: list[httpx.Request]) -> None:
