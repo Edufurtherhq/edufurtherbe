@@ -899,8 +899,10 @@ edit only that. Duplicated facts drift, and the copy you forget becomes wrong.
 
 ### Plans, handoffs and strategy: two Claude Docs (owner, 2026-12-16)
 
-Owner-facing write-ups live in **two Claude Docs**, never in a new artifact,
-so the owner's account doesn't fill up with one-off pages. This applies to
+Owner-facing write-ups live in **two Claude Docs**, so the owner's account
+doesn't fill up with one-off pages. **A separate artifact** is allowed only
+when the work needs one (an interactive tool, a dashboard, a page with its own
+data) **and the owner has agreed**. Its link then goes in the build's tab. This applies to
 backend and frontend sessions alike:
 
 | Doc | Holds | Link |
@@ -910,8 +912,10 @@ backend and frontend sessions alike:
 
 - **Before you write, read the doc's Overview tab.** If the build already has a tab, add to it. Never start a second one.
 - **New build:** add a top-level tab named for the build, plus one Overview row with its link. Each PR, plan or handoff is a sub-tab, named for what it holds (for example "PR 1 · Member sync fix").
+- **Announce?** Every build tab says whether the build is worth a member announcement: `Announce: mentees`, `mentors`, `everyone` or `no`, with one line on what changed for them. Decide this during the build, not after. The twice-monthly announcement drafts read only builds marked for announcement that have reached production.
 - **As you go:** tick checklist items when they are done, and put the answer in a paragraph under each one. Note the date and the PR number when something ships.
 - **An existing artifact** that isn't moved in stays where it is, linked from the Overview. Delete an old artifact only once its content has moved over and been checked.
+- **Emailit carries two kinds of email; keep them apart.** Marketing (lifecycle series, announcements, campaigns) is sent by Emailit automations or campaigns from a person or `team@`, with Emailit's one-click unsubscribe. Transactional email (credits, messages, account) is sent by the backend through the API from `hello@`, with no unsubscribe. Never send marketing through the API path, and never put transactional email in an automation.
 - This doc is **not** the source of truth for code facts. The repo, its ADRs and this file still win. The builds doc tracks plans and progress.
 
 ## Enforcement blind spots
