@@ -441,6 +441,30 @@ def observed(email: str, audience: str, **values: Any) -> tuple[str, ObservedSub
     return email, ObservedSubscriber(audience, **(found | values))
 
 
+async def test_the_reconcile_reads_the_role_from_the_contact(db_engine: AsyncEngine) -> None:
+    """Emailit's subscriber list sends ``custom_fields: {}`` though the contact
+    holds the role (production, 2026-12-16); the role comes from the contact."""
+    in_step, in_step_email = await member(db_engine, onboarded=True)
+    wrong, wrong_email = await member(db_engine, onboarded=True)
+    audiences = FakeAudiences(
+        listed={
+            "aud_done": [
+                observed(in_step_email, "aud_done", role=None),
+                observed(wrong_email, "aud_done", role=None),
+            ]
+        },
+        roles={in_step_email: "mentee", wrong_email: "mentor"},
+    )
+
+    async with factory(db_engine)() as session:
+        counts = await reconcile_members(session, audiences=audiences, targets=TARGETS, settings=ON)
+        await session.commit()
+
+    assert await rows_of(db_engine, in_step) == []
+    assert len(await rows_of(db_engine, wrong)) == 1
+    assert counts["drifted"] == 1
+
+
 async def test_the_reconcile_queues_only_who_drifted(db_engine: AsyncEngine) -> None:
     in_step, in_step_email = await member(db_engine, onboarded=True)
     renamed, renamed_email = await member(db_engine, onboarded=True)

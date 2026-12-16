@@ -758,6 +758,41 @@ def test_an_audience_is_listed_page_by_page() -> None:
     assert len(seen) == 2
 
 
+def test_contact_roles_are_listed_page_by_page() -> None:
+    """The role lives on the contact: the subscriber list sends its custom
+    fields empty (production, 2026-12-16), so `contact_roles` reads it here."""
+    seen: list[httpx.Request] = []
+    pages = "/v2/contacts?page="
+    first = {"email": "Goodness@Example.TEST", "custom_fields": {"role": "mentee"}}
+    second = {"email": "b@example.test", "custom_fields": None}
+    third = {"email": "c@example.test", "custom_fields": {"role": ""}}
+    client = emailit(
+        {
+            ("GET", f"{pages}1&limit=100"): listed(first, next_page="/v2/next"),
+            ("GET", f"{pages}2&limit=100"): listed(second, third),
+        },
+        seen,
+    )
+
+    found = list(client.contact_roles())
+
+    assert found == [(EMAIL, "mentee"), ("b@example.test", None), ("c@example.test", None)]
+    assert len(seen) == 2
+
+
+def test_a_contact_pager_that_never_ends_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.infra.clients import emailit_audiences
+
+    monkeypatch.setattr(emailit_audiences, "MAX_PAGES", 2)
+    client = emailit(
+        {("GET", f"/v2/contacts?page={n}&limit=100"): listed(next_page="/v2/next") for n in (1, 2)},
+        [],
+    )
+
+    with pytest.raises(EmailitError, match="more than 2 pages"):
+        list(client.contact_roles())
+
+
 def test_a_pager_that_never_ends_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.infra.clients import emailit_audiences
 

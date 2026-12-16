@@ -20,7 +20,9 @@ class FakeAudiences:
         what `subscribers` lists, by audience; ``standings`` what `standing`
     answers, by ``(email, audience)`` (``None``, not a member, otherwise);
     ``missing`` the addresses `tag_contact` and `untag_contact` find no
-    contact for."""
+    contact for; ``roles`` what `contact_roles` lists, by address (by default
+    each ``listed`` membership's role, so a test that sets only ``listed``
+    reads the same role from both)."""
 
     configured = True
 
@@ -35,6 +37,7 @@ class FakeAudiences:
         listed: Mapping[str, Sequence[tuple[str, ObservedSubscriber]]] | None = None,
         standings: Mapping[tuple[str, str], AudienceOutcome] | None = None,
         missing: Sequence[str] = (),
+        roles: Mapping[str, str | None] | None = None,
     ) -> None:
         self.contacts: list[AudienceContact] = []
         self.added: list[tuple[str, str]] = []
@@ -53,6 +56,7 @@ class FakeAudiences:
         self.error = error or EmailitError("emailit POST failed with 500")
         self.outcome = outcome
         self.missing = set(missing)
+        self.roles = dict(roles) if roles is not None else None
 
     def _check(self, method: str, email: str) -> None:
         self.calls.append(method)
@@ -118,6 +122,16 @@ class FakeAudiences:
         if self.fail_all:
             raise self.error
         return iter(self.listed.get(audience_id, ()))
+
+    def contact_roles(self) -> Iterator[tuple[str, str | None]]:
+        self.calls.append("contact_roles")
+        if self.fail_all:
+            raise self.error
+        if self.roles is not None:
+            return iter(self.roles.items())
+        return iter(
+            {email: found.role for each in self.listed.values() for email, found in each}.items()
+        )
 
 
 def template_response(found: Mapping[str, Any] | None) -> httpx.Response:
