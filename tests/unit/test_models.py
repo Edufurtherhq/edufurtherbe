@@ -169,6 +169,8 @@ EXPECTED_MODELS = {
     "MentorWrapContent",
     "MentorWrapState",
     "MentorWrapOverride",
+    # Each address's latest marketing email choice (decision 382).
+    "MarketingChoiceRecord",
 }
 
 TIMESTAMP_COLUMNS = ("created_at", "updated_at")

@@ -1,15 +1,16 @@
-"""Emailit's webhook: one unsubscribe stops all marketing (decision 381).
+"""Emailit's webhook: one unsubscribe stops all marketing (decision 381), and
+a resubscribe the person made turns it back on (decision 382).
 
-**Verified before anything is read**, against the raw body. Each unsubscribe
-turns that person's Emailit marketing status off; nothing turns it back on
-(`domain.marketing_consent`). **No queue of our own**: turning it off twice is
-the same as once, so a failure that may pass answers 502 and Emailit's own
-retries (eleven over about three days, same event ids) are the queue.
+**Verified before anything is read**, against the raw body. Only the latest
+choice for an address is applied (`infra.db.marketing_choices`). **No queue of
+our own**: a failure that may pass answers 502, its choice is not recorded, and
+Emailit's own retries (eleven over about three days, same event ids) are the
+queue.
 """
 
 from __future__ import annotations
 
-import asyncio
+import datetime as dt
 import json
 import logging
 import time
@@ -17,7 +18,7 @@ from typing import Annotated
 
 from fastapi import Depends, Request
 
-from app.api.deps.core import _configured
+from app.api.deps.core import SessionDep, _configured
 from app.api.deps.thank_you_videos import audiences
 from app.core.errors import AuthenticationError
 from app.domain.marketing_consent import read_marketing_events
@@ -28,15 +29,16 @@ from app.infra.clients.emailit_webhooks import (
     verify_emailit_signature,
 )
 from app.infra.clients.scheduler import UntrustedCallbackError
+from app.infra.db.marketing_choices import apply_choices
 
 __all__ = ["EmailitCallbackDep", "emailit_callback"]
 
 logger = logging.getLogger(__name__)
 
 
-async def emailit_callback(request: Request) -> int:
-    """Verify the delivery, then turn marketing off for each unsubscribe.
-    Returns how many people's marketing was turned off."""
+async def emailit_callback(request: Request, session: SessionDep) -> int:
+    """Verify the delivery, then apply each choice that is the latest for its
+    address. Returns how many people's marketing was turned off or on."""
     secret = _configured(request).emailit_webhook_secret
     body = await request.body()
     try:
@@ -55,21 +57,23 @@ async def emailit_callback(request: Request) -> int:
         events = None  # verified but unreadable: nothing to act on, never retried
     read = read_marketing_events(events)
     provider: AudiencesPort = audiences(request)
-    stopped = 0
-    for email in read.unsubscribed:
-        stopped += await asyncio.to_thread(provider.stop_marketing, email)
+    applied = await apply_choices(session, provider, read.choices, now=dt.datetime.now(dt.UTC))
+    # Counts only, never an address.
     logger.info(
-        "emailit unsubscribes applied",
+        "emailit marketing choices applied",
         extra={
-            "unsubscribed": len(read.unsubscribed),
-            "stopped": stopped,
-            "resubscribed_left_alone": read.resubscribed,
+            "choices": len(read.choices),
+            "stopped": applied.stopped,
+            "resumed": applied.resumed,
+            "outdated": applied.outdated,
+            "untimed_resubscribes": applied.untimed,
         },
     )
     if read.unreadable:
-        # Counts only, never an address: the payload is not what we expect.
-        logger.warning("emailit unsubscribes unreadable", extra={"unreadable": read.unreadable})
-    return stopped
+        logger.warning(
+            "emailit marketing choices unreadable", extra={"unreadable": read.unreadable}
+        )
+    return applied.stopped + applied.resumed
 
 
 EmailitCallbackDep = Annotated[int, Depends(emailit_callback)]

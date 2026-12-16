@@ -66,8 +66,8 @@ class RuntimeJobRead(BaseModel):
 
 
 class MarketingChoicesRead(BaseModel):
-    """An Emailit webhook delivery was handled (decision 381)."""
+    """An Emailit webhook delivery was handled (decisions 381 and 382)."""
 
     applied: int = Field(
-        description="How many people's marketing email was turned off by this delivery."
+        description="How many people's marketing email was turned off or back on by this delivery."
     )

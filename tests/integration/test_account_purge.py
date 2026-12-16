@@ -144,6 +144,8 @@ async def a_full_account(engine: AsyncEngine, tag: str) -> tuple[UUID, UUID]:
                 text(statement),
                 {"u": user, "a": AVATAR if "avatar_url" in statement else str(user)},
             )
+        # Their last marketing email choice, by address (decision 382).
+        await conn.execute(text(CHOICE), {"email": f"purge-{tag}@example.test"})
         # Their year-end letter, as if they mentored too (decision 379).
         edition = await add_wrap_edition(conn)
         for statement in WRAP_ROWS.values():
@@ -152,6 +154,23 @@ async def a_full_account(engine: AsyncEngine, tag: str) -> tuple[UUID, UUID]:
         mentor = await add_user(conn, f"purge-mentor-{tag}@example.test", primary_role="mentor")
         await conn.execute(text(INVITE), {"mentee": user, "mentor": mentor, "seed": str(user)})
     return user, auth
+
+
+#: A marketing email choice, held by the hash of the address (decision 382).
+CHOICE = (
+    "INSERT INTO marketing_choices (address_hash, choice, chosen_at) "
+    "VALUES (sha256(convert_to(:email, 'UTF8')), 'unsubscribed', now())"
+)
+
+
+async def choices_for(engine: AsyncEngine, email: str) -> int:
+    row = await one(
+        engine,
+        "SELECT count(*) AS n FROM marketing_choices "
+        "WHERE address_hash = sha256(convert_to(:e, 'UTF8'))",
+        e=email,
+    )
+    return int(row["n"])
 
 
 #: A thank-you video invite between two people (decision 372).
@@ -236,6 +255,8 @@ async def test_a_due_account_is_purged_and_its_history_kept_unnamed(
         db_engine, "SELECT count(*) AS n FROM mentee_goal_schools WHERE school_name_raw = 'UofT'"
     )
     assert schools["n"] == 0
+    # The address's marketing choice goes with its Emailit contact (decision 382).
+    assert await choices_for(db_engine, "purge-due@example.test") == 0
     row = await one(
         db_engine,
         "SELECT email, first_name, last_name, slug, auth_id, email_verified_at, "
@@ -716,6 +737,8 @@ async def test_a_loops_contact_a_live_account_shares_is_kept(db_engine: AsyncEng
     assert (await purge(db_engine, FakeAdmin(), FakeStorage(), contacts, audiences))["purged"] == 1
     assert contacts.deleted == []
     assert audiences.deleted == []
+    # So does the address's marketing choice, which is the live account's too.
+    assert await choices_for(db_engine, "purge-shared@example.test") == 1
 
 
 async def test_an_account_restored_after_being_listed_keeps_its_sign_in(

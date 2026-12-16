@@ -148,6 +148,8 @@ class AudiencesPort(Protocol):
 
     def stop_marketing(self, email: str) -> bool: ...
 
+    def resume_marketing(self, email: str) -> bool: ...
+
 
 class NullAudiences:
     """Sends nothing. The default, with no key configured."""
@@ -198,6 +200,10 @@ class NullAudiences:
         del email
 
     def stop_marketing(self, email: str) -> bool:
+        del email
+        return False
+
+    def resume_marketing(self, email: str) -> bool:
         del email
         return False
 
@@ -406,16 +412,30 @@ class EmailitAudiences:
     def stop_marketing(self, email: str) -> bool:
         """Turn the contact's workspace-wide marketing status off (decision
         381): every campaign and marketing automation email stops, never a
-        transactional one. Doing it twice is the same as once. ``False`` when
-        Emailit holds no contact for the address or refuses this one address
-        for good (logged, never raised, so one address cannot hold back the
-        rest of a delivery); a failure that may pass raises."""
+        transactional one. See `_set_marketing`."""
+        return self._set_marketing(email, unsubscribed=True)
+
+    def resume_marketing(self, email: str) -> bool:
+        """Turn it back on, for a resubscribe the person made themselves
+        (decision 382). See `_set_marketing`."""
+        return self._set_marketing(email, unsubscribed=False)
+
+    def _set_marketing(self, email: str, *, unsubscribed: bool) -> bool:
+        """Set the marketing status; doing it twice is the same as once.
+        ``False`` when Emailit holds no contact for the address or refuses
+        this one address for good (logged, never raised, so one address
+        cannot hold back the rest of a delivery); a failure that may pass
+        raises."""
         found = self._send(
-            "POST", _contact(normalise_email(email)), {"unsubscribed": True}, allow=_FINAL_REFUSALS
+            "POST",
+            _contact(normalise_email(email)),
+            {"unsubscribed": unsubscribed},
+            allow=_FINAL_REFUSALS,
         )
         if found.status_code in _FINAL_REFUSALS[1:]:
             logger.warning(
-                "emailit refused a marketing opt-out", extra={"status": found.status_code}
+                "emailit refused a marketing status change",
+                extra={"status": found.status_code, "unsubscribed": unsubscribed},
             )
         return found.status_code < httpx.codes.BAD_REQUEST
 
@@ -583,6 +603,11 @@ class GuardedAudiences:
     def stop_marketing(self, email: str) -> bool:
         if self._passes(email, "stop_marketing"):
             return self._inner.stop_marketing(email)
+        return False
+
+    def resume_marketing(self, email: str) -> bool:
+        if self._passes(email, "resume_marketing"):
+            return self._inner.resume_marketing(email)
         return False
 
 
