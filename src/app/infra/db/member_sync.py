@@ -33,6 +33,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Collection, Iterator, Sequence
+from dataclasses import replace
 from typing import Any
 from uuid import UUID
 
@@ -299,12 +300,15 @@ async def sync_member(
 def _observed(
     audiences: AudiencesPort, targets: MemberAudiences
 ) -> dict[str, dict[str, ObservedSubscriber]]:
-    """Both audiences' memberships, by address then audience."""
+    """Both audiences' memberships, by address then audience, each with the
+    role its **contact** holds: the subscriber list sends custom fields empty,
+    which read as a missing role made nearly every member drift (2026-12-16)."""
+    roles = dict(audiences.contact_roles())
     found: dict[str, dict[str, ObservedSubscriber]] = {}
     for audience in (targets.complete, targets.incomplete):
         listed: Iterator[tuple[str, ObservedSubscriber]] = audiences.subscribers(audience)
         for email, subscriber in listed:
-            found.setdefault(email, {})[audience] = subscriber
+            found.setdefault(email, {})[audience] = replace(subscriber, role=roles.get(email))
     return found
 
 

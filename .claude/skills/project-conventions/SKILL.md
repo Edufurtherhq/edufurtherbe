@@ -897,6 +897,27 @@ Verified 2026-11-16: `railway status` and `railway variables --service <service>
 **Canonical copy rule.** Where a doc is duplicated, **name the one that wins** and
 edit only that. Duplicated facts drift, and the copy you forget becomes wrong.
 
+### Plans, handoffs and strategy: two Claude Docs (owner, 2026-12-16)
+
+Owner-facing write-ups live in **two Claude Docs**, so the owner's account
+doesn't fill up with one-off pages. **A separate artifact** is allowed only
+when the work needs one (an interactive tool, a dashboard, a page with its own
+data) **and the owner has agreed**. Its link then goes in the build's tab. This applies to
+backend and frontend sessions alike:
+
+| Doc | Holds | Link |
+|---|---|---|
+| **EduFurther builds** | Every build, backend or frontend: one top-level tab per build, and a sub-tab for each PR, plan or handoff | https://claude.ai/artifact/6NUzF6mPKHJGfCpTRgSw1Q |
+| **EduFurther strategy** | Monetisation, Fellows, co-founder sync, infra cost: one tab per topic | https://claude.ai/artifact/AszwA1t4wzGY6X2J5a2N3d |
+
+- **Before you write, read the doc's Overview tab.** If the build already has a tab, add to it. Never start a second one.
+- **New build:** add a top-level tab named for the build, plus one Overview row with its link. Each PR, plan or handoff is a sub-tab, named for what it holds (for example "PR 1 · Member sync fix").
+- **Announce?** Every build tab says whether the build is worth a member announcement: `Announce: mentees`, `mentors`, `everyone` or `no`, with one line on what changed for them. Decide this during the build, not after. Scope: the main platform only, a backend and frontend collaboration; other services join once they share this process. **The changelog comes first, and the email is built from it** (owner, 2026-12-16; consistency is the point). When a marked feature is fully live (both halves), draft a ProductLift changelog post through the connector: board 17740, unpublished, with a role tag (mentee, mentor or both, or it won't show in the app) and a status that maps to a tag ("New", "Improved"). Move its roadmap card (board 17706) to shipped. The owner publishes the post. The twice-monthly email (1st and 15th, from the Product Lead, ready 48 hours before sending, and sent unless the owner stops it) is built only from changelog posts published since the last email, split by role, and links to each in the app. The email never says something the changelog doesn't.
+- **As you go:** tick checklist items when they are done, and put the answer in a paragraph under each one. Note the date and the PR number when something ships.
+- **An existing artifact** that isn't moved in stays where it is, linked from the Overview. Delete an old artifact only once its content has moved over and been checked.
+- **Emailit carries two kinds of email; keep them apart.** Marketing (lifecycle series, announcements, campaigns) is sent by Emailit automations or campaigns from a person or `team@`, with Emailit's one-click unsubscribe. Transactional email (credits, messages, account) is sent by the backend through the API from `hello@`, with no unsubscribe. Never send marketing through the API path, and never put transactional email in an automation.
+- This doc is **not** the source of truth for code facts. The repo, its ADRs and this file still win. The builds doc tracks plans and progress.
+
 ## Enforcement blind spots
 
 State a gate's blind spots next to its coverage, every time.
