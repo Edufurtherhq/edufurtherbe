@@ -224,6 +224,26 @@ def test_staging_lists_only_listed_subscribers(monkeypatch: pytest.MonkeyPatch) 
     assert listed == [LISTED]
 
 
+def test_staging_lists_only_listed_contact_roles(monkeypatch: pytest.MonkeyPatch) -> None:
+    page = {
+        "data": [
+            {"email": STRANGER, "custom_fields": {"role": "mentee"}},
+            {"email": LISTED, "custom_fields": {"role": "mentor"}},
+        ]
+    }
+
+    def client(_timeout: object) -> httpx.Client:
+        return httpx.Client(
+            transport=httpx.MockTransport(lambda _r: httpx.Response(200, json=page))
+        )
+
+    monkeypatch.setattr(emailit, "shared", client)
+
+    listed = list(audiences_for(settings("staging")).contact_roles())
+
+    assert listed == [(LISTED, "mentor")]
+
+
 def test_production_reaches_any_address(seen: list[httpx.Request]) -> None:
     port = audiences_for(settings("production"))
 

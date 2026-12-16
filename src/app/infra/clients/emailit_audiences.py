@@ -142,6 +142,8 @@ class AudiencesPort(Protocol):
 
     def subscribers(self, audience_id: str) -> Iterator[tuple[str, ObservedSubscriber]]: ...
 
+    def contact_roles(self) -> Iterator[tuple[str, str | None]]: ...
+
     def delete_contact(self, email: str) -> None: ...
 
 
@@ -185,6 +187,9 @@ class NullAudiences:
 
     def subscribers(self, audience_id: str) -> Iterator[tuple[str, ObservedSubscriber]]:
         del audience_id
+        return iter(())
+
+    def contact_roles(self) -> Iterator[tuple[str, str | None]]:
         return iter(())
 
     def delete_contact(self, email: str) -> None:
@@ -363,16 +368,27 @@ class EmailitAudiences:
 
     def subscribers(self, audience_id: str) -> Iterator[tuple[str, ObservedSubscriber]]:
         """Every membership of the audience, subscribed or not, by address."""
+        for email, item in self._listed(f"/audiences/{_segment(audience_id)}/subscribers"):
+            yield email, _observed(audience_id, item)
+
+    def contact_roles(self) -> Iterator[tuple[str, str | None]]:
+        """Every contact's role, by address. **The subscriber list sends its
+        custom fields empty** though the contact holds them (production,
+        2026-12-16), so a role is read here, never from `subscribers`."""
+        for email, item in self._listed("/contacts"):
+            yield email, _role(item)
+
+    def _listed(self, path: str) -> Iterator[tuple[str, Mapping[str, Any]]]:
+        """Every item of a paged list, by address, until no next page."""
         for page in range(1, MAX_PAGES + 1):
-            path = f"/audiences/{_segment(audience_id)}/subscribers?page={page}&limit={PAGE_SIZE}"
-            found = _json(self._send("GET", path))
+            found = _json(self._send("GET", f"{path}?page={page}&limit={PAGE_SIZE}"))
             data = found.get("data")
             for item in data if isinstance(data, list) else ():
                 if isinstance(item, dict) and isinstance(item.get("email"), str):
-                    yield normalise_email(item["email"]), _observed(audience_id, item)
+                    yield normalise_email(item["email"]), item
             if not found.get("next_page_url"):
                 return
-        raise EmailitError(f"emailit audience {audience_id} has more than {MAX_PAGES} pages")
+        raise EmailitError(f"emailit {path} has more than {MAX_PAGES} pages")
 
     def delete_contact(self, email: str) -> None:
         """Delete the contact and its audience memberships. **None to delete is
@@ -436,14 +452,18 @@ def _text(value: object) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
-def _observed(audience_id: str, item: Mapping[str, Any]) -> ObservedSubscriber:
+def _role(item: Mapping[str, Any]) -> str | None:
     fields = item.get("custom_fields")
+    return _text(fields.get(ROLE_FIELD)) if isinstance(fields, dict) else None
+
+
+def _observed(audience_id: str, item: Mapping[str, Any]) -> ObservedSubscriber:
     return ObservedSubscriber(
         audience=audience_id,
         subscribed=item.get("subscribed") is True,
         first_name=_text(item.get("first_name")),
         last_name=_text(item.get("last_name")),
-        role=_text(fields.get(ROLE_FIELD)) if isinstance(fields, dict) else None,
+        role=_role(item),
     )
 
 
@@ -511,6 +531,9 @@ class GuardedAudiences:
 
     def subscribers(self, audience_id: str) -> Iterator[tuple[str, ObservedSubscriber]]:
         return (item for item in self._inner.subscribers(audience_id) if self._reaches(item[0]))
+
+    def contact_roles(self) -> Iterator[tuple[str, str | None]]:
+        return (item for item in self._inner.contact_roles() if self._reaches(item[0]))
 
     def delete_contact(self, email: str) -> None:
         if self._passes(email, "delete_contact"):
