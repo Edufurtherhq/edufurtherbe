@@ -401,23 +401,44 @@ def test_marketing_is_turned_off_by_email() -> None:
     assert json.loads(request.content) == {"unsubscribed": True}
 
 
+def test_marketing_is_turned_back_on_by_email() -> None:
+    """Decision 382: a resubscribe the person made sets the same status back."""
+    seen: list[httpx.Request] = []
+    client = emailit({("POST", f"/v2/contacts/{ENCODED}"): httpx.Response(200, json={})}, seen)
+
+    resumed = client.resume_marketing("Goodness@Example.test")
+
+    [request] = seen
+    assert resumed is True
+    assert json.loads(request.content) == {"unsubscribed": False}
+
+
+MARKETING = ["stop_marketing", "resume_marketing"]
+
+
+@pytest.mark.parametrize("operation", MARKETING)
 @pytest.mark.parametrize("status", [404, 400, 409, 422])
-def test_an_answer_retrying_cannot_change_stops_nothing_and_raises_nothing(status: int) -> None:
+def test_an_answer_retrying_cannot_change_sets_nothing_and_raises_nothing(
+    status: int, operation: str
+) -> None:
     """So one address never holds back the rest of a delivery."""
     client = emailit({("POST", f"/v2/contacts/{ENCODED}"): httpx.Response(status, json={})}, [])
 
-    assert client.stop_marketing(EMAIL) is False
+    assert getattr(client, operation)(EMAIL) is False
 
 
+@pytest.mark.parametrize("operation", MARKETING)
 @pytest.mark.parametrize("status", [401, 403, 429, 500])
-def test_a_failure_that_may_pass_raises_so_the_delivery_is_retried(status: int) -> None:
+def test_a_failure_that_may_pass_raises_so_the_delivery_is_retried(
+    status: int, operation: str
+) -> None:
     client = emailit(
         {("POST", f"/v2/contacts/{ENCODED}"): httpx.Response(status, json={})},
         [],
     )
 
     with pytest.raises(EmailitError, match=str(status)):
-        client.stop_marketing(EMAIL)
+        getattr(client, operation)(EMAIL)
 
 
 # --- tags ------------------------------------------------------------------
@@ -477,6 +498,11 @@ def test_a_refused_tag_on_a_held_contact_raises() -> None:
 def test_tagging_with_no_provider_is_not_configured() -> None:
     assert NullAudiences().tag_contact(EMAIL, ["x"]) is AudienceOutcome.NOT_CONFIGURED
     assert NullAudiences().untag_contact(EMAIL, ["x"]) is AudienceOutcome.NOT_CONFIGURED
+
+
+def test_marketing_with_no_provider_changes_nothing() -> None:
+    assert NullAudiences().stop_marketing(EMAIL) is False
+    assert NullAudiences().resume_marketing(EMAIL) is False
 
 
 def test_untagging_a_contact_reads_it_then_removes_the_tags() -> None:

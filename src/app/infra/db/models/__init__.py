@@ -34,6 +34,7 @@ from app.infra.db.models.intake import (
     SessionTypeQuestionOption,
 )
 from app.infra.db.models.legal import AnalyticsConsent, LegalDocument, UserLegalConsent
+from app.infra.db.models.marketing import MarketingChoiceRecord
 from app.infra.db.models.mentoring import (
     FeaturedMentor,
     MenteeGoal,
@@ -134,6 +135,7 @@ __all__ = [
     "InviteLinkRetiredCode",
     "Language",
     "LegalDocument",
+    "MarketingChoiceRecord",
     "MenteeGoal",
     "MenteeGoalCountry",
     "MenteeGoalNeed",
