@@ -95,7 +95,15 @@ class ContentError(ValueError):
 
 
 #: Every name a brace pair may hold (PRD 32). ``goals.*`` only in ``ps``.
-GOAL_PLACEHOLDERS = frozenset({"goals.mentees", "goals.hours", "goals.sessions"})
+GOAL_PLACEHOLDERS = frozenset(
+    {
+        "goals.mentees",
+        "goals.hours",
+        "goals.sessions",
+        "goals.students_noun",
+        "goals.sessions_noun",
+    }
+)
 PLACEHOLDERS = frozenset(
     {
         "first_name",
@@ -103,6 +111,7 @@ PLACEHOLDERS = frozenset(
         "sessions",
         "mentees",
         "students_noun",
+        "sessions_noun",
         "returning",
         "share_pct",
         "busiest_month",
@@ -462,6 +471,12 @@ class LetterValues:
     doc: WrapDoc
 
 
+def _noun(count: int, one: str) -> str:
+    """``one`` at 1, else its plural (owner, 15 Dec: "1 sessions" reads
+    machine-made). Only regular nouns are passed."""
+    return one if count == 1 else f"{one}s"
+
+
 def _number(value: int) -> str:
     return f"{value:,}"
 
@@ -479,8 +494,9 @@ def _values(
         "minutes": _number(f.minutes),
         "sessions": _number(f.sessions),
         "mentees": _number(f.mentees),
-        # "1 student", "2 students": the noun agrees with {mentees}.
-        "students_noun": "student" if f.mentees == 1 else "students",
+        # "1 student", "2 students": each noun agrees with its count.
+        "students_noun": _noun(f.mentees, "student"),
+        "sessions_noun": _noun(f.sessions, "session"),
         "returning": _number(f.returning),
         "share_pct": None if f.share_pct is None else f"{f.share_pct:g}",
         "busiest_month": calendar.month_name[f.busiest_month],
@@ -498,6 +514,8 @@ def _values(
             "goals.mentees": _number(goals.mentees),
             "goals.hours": _number(goals.hours),
             "goals.sessions": _number(goals.sessions),
+            "goals.students_noun": _noun(goals.mentees, "student"),
+            "goals.sessions_noun": _noun(goals.sessions, "session"),
         }
     return values
 
