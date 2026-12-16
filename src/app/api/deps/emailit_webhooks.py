@@ -1,11 +1,10 @@
 """Emailit's webhook: one unsubscribe stops all marketing (decision 381).
 
-**Verified before anything is read**, against the raw body. Each person's last
-marketing choice in the delivery sets their Emailit marketing status; every
-other event is acknowledged and left alone. **No queue of our own**: setting
-the status twice is the same as once, so a failed call answers 502 and
-Emailit's own retries (eleven over about three days, same event ids) are the
-queue.
+**Verified before anything is read**, against the raw body. Each unsubscribe
+turns that person's Emailit marketing status off; nothing turns it back on
+(`domain.marketing_consent`). **No queue of our own**: turning it off twice is
+the same as once, so a failure that may pass answers 502 and Emailit's own
+retries (eleven over about three days, same event ids) are the queue.
 """
 
 from __future__ import annotations
@@ -21,7 +20,7 @@ from fastapi import Depends, Request
 from app.api.deps.core import _configured
 from app.api.deps.thank_you_videos import audiences
 from app.core.errors import AuthenticationError
-from app.domain.marketing_consent import marketing_choices
+from app.domain.marketing_consent import read_marketing_events
 from app.infra.clients.emailit_audiences import AudiencesPort
 from app.infra.clients.emailit_webhooks import (
     SIGNATURE_HEADER,
@@ -36,8 +35,8 @@ logger = logging.getLogger(__name__)
 
 
 async def emailit_callback(request: Request) -> int:
-    """Verify the delivery, then apply each person's marketing choice.
-    Returns how many people's status was set."""
+    """Verify the delivery, then turn marketing off for each unsubscribe.
+    Returns how many people's marketing was turned off."""
     secret = _configured(request).emailit_webhook_secret
     body = await request.body()
     try:
@@ -54,23 +53,23 @@ async def emailit_callback(request: Request) -> int:
         events = json.loads(body)
     except ValueError:
         events = None  # verified but unreadable: nothing to act on, never retried
-    choices = marketing_choices(events)
+    read = read_marketing_events(events)
     provider: AudiencesPort = audiences(request)
-    applied = 0
-    for choice in choices:
-        held = await asyncio.to_thread(
-            provider.set_marketing, choice.email, subscribed=choice.subscribed
-        )
-        applied += held
+    stopped = 0
+    for email in read.unsubscribed:
+        stopped += await asyncio.to_thread(provider.stop_marketing, email)
     logger.info(
-        "emailit marketing choices applied",
+        "emailit unsubscribes applied",
         extra={
-            "choices": len(choices),
-            "applied": applied,
-            "unsubscribed": sum(not c.subscribed for c in choices),
+            "unsubscribed": len(read.unsubscribed),
+            "stopped": stopped,
+            "resubscribed_left_alone": read.resubscribed,
         },
     )
-    return applied
+    if read.unreadable:
+        # Counts only, never an address: the payload is not what we expect.
+        logger.warning("emailit unsubscribes unreadable", extra={"unreadable": read.unreadable})
+    return stopped
 
 
 EmailitCallbackDep = Annotated[int, Depends(emailit_callback)]

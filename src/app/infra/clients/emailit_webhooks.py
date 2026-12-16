@@ -26,7 +26,7 @@ def verify_emailit_signature(
     """Prove a delivery came from Emailit, recently, or raise
     `UntrustedCallbackError`. **The raw body is what is verified**, never a
     re-serialised parse. Compared in constant time."""
-    if not secret:
+    if not secret.strip():
         raise UntrustedCallbackError("emailit webhook verification is not configured")
     if not UNIX_SECONDS.fullmatch(timestamp) or not HEX_DIGEST.fullmatch(signature):
         raise UntrustedCallbackError("the emailit signature headers are malformed")

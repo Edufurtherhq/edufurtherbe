@@ -1,14 +1,16 @@
-"""What an Emailit unsubscribe means for a member's marketing email (decision 381).
+"""What an Emailit webhook delivery means for a member's marketing email (decision 381).
 
 **One unsubscribe stops all marketing.** Emailit's unsubscribe link takes the
 contact out of every audience but leaves its workspace-wide marketing status
 on, so a series started by a tag could still reach them. Each
-``email.unsubscribed`` event therefore turns the marketing status off, and an
-``email.resubscribed`` turns it back on. Transactional email (bookings,
-credits, messages) is never affected: Emailit does not apply marketing status
-to it.
+``email.unsubscribed`` event therefore turns the marketing status off.
+Transactional email (bookings, credits, messages) is never affected.
 
-A delivery is a list of events, oldest first; per person the last one wins.
+**Nothing here turns marketing back on.** Emailit fires
+``email.resubscribed`` for any resubscribe, including one our own audience
+writes cause, and a retried older delivery can land after a newer one, so
+acting on it could reverse a person's opt-out. Resubscribes are counted and
+logged; turning marketing back on is done by hand, on the person's request.
 """
 
 from __future__ import annotations
@@ -18,43 +20,52 @@ from dataclasses import dataclass
 
 from app.domain.emails import normalise_email
 
-__all__ = ["MARKETING_EVENTS", "MarketingChoice", "marketing_choices"]
+__all__ = ["RESUBSCRIBED", "UNSUBSCRIBED", "MarketingEvents", "read_marketing_events"]
 
-#: The events that carry a marketing choice, and whether each subscribes.
-MARKETING_EVENTS: Mapping[str, bool] = {
-    "email.unsubscribed": False,
-    "email.resubscribed": True,
-}
+UNSUBSCRIBED = "email.unsubscribed"
+RESUBSCRIBED = "email.resubscribed"
 
 
 @dataclass(frozen=True, slots=True)
-class MarketingChoice:
-    """A person's marketing email, on or off."""
+class MarketingEvents:
+    """What one delivery holds: who unsubscribed (each once, in order), and
+    how many resubscribes and unreadable unsubscribes were left alone."""
 
-    email: str
-    subscribed: bool
-
-
-def marketing_choices(events: object) -> list[MarketingChoice]:
-    """The final choice per person in a delivery. Anything that is not a
-    marketing event with a contact address is ignored, never refused: Emailit
-    retries a refusal, and retrying cannot make it readable."""
-    found: dict[str, bool] = {}
-    for item in events if isinstance(events, list) else ():
-        email, subscribed = _choice(item)
-        if email is not None and subscribed is not None:
-            found[email] = subscribed  # a later event overwrites: the latest wins
-    return [MarketingChoice(email, subscribed) for email, subscribed in found.items()]
+    unsubscribed: tuple[str, ...] = ()
+    resubscribed: int = 0
+    unreadable: int = 0
 
 
-def _choice(item: object) -> tuple[str | None, bool | None]:
-    if not isinstance(item, Mapping):
-        return None, None
-    subscribed = MARKETING_EVENTS.get(item.get("type"))  # type: ignore[arg-type]
+def read_marketing_events(events: object) -> MarketingEvents:
+    """Read a delivery. Never refuses: Emailit retries a refusal, and retrying
+    cannot make a body readable, so anything unusable is counted instead."""
+    if not isinstance(events, list):
+        return MarketingEvents(unreadable=1)
+    unsubscribed: dict[str, None] = {}
+    resubscribed = unreadable = 0
+    for item in events:
+        kind = item.get("type") if isinstance(item, Mapping) else None
+        if kind == RESUBSCRIBED:
+            resubscribed += 1
+        elif kind == UNSUBSCRIBED:
+            email = _address(item)
+            if email is None:
+                unreadable += 1
+            else:
+                unsubscribed[email] = None
+    return MarketingEvents(tuple(unsubscribed), resubscribed, unreadable)
+
+
+def _address(item: Mapping[str, object]) -> str | None:
+    """The contact's address, else the single recipient's."""
     data = item.get("data")
     obj = data.get("object") if isinstance(data, Mapping) else None
-    contact = obj.get("contact") if isinstance(obj, Mapping) else None
+    if not isinstance(obj, Mapping):
+        return None
+    contact = obj.get("contact")
     email = contact.get("email") if isinstance(contact, Mapping) else None
+    if email is None:
+        email = obj.get("to")
     if not isinstance(email, str) or "@" not in email:
-        return None, None
-    return normalise_email(email), subscribed
+        return None
+    return normalise_email(email)

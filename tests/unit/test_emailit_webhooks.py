@@ -71,12 +71,13 @@ def test_anything_else_is_refused(changes: dict[str, object]) -> None:
         verify(**changes)
 
 
-def test_with_no_secret_even_a_delivery_signed_with_an_empty_key_is_refused() -> None:
-    """Unset must refuse everything: an empty HMAC key is one anybody holds."""
-    forged = hmac.new(b"", f"{STAMP}.".encode() + BODY, hashlib.sha256).hexdigest()
+@pytest.mark.parametrize("blank", ["", "  "])
+def test_with_no_secret_even_a_delivery_signed_with_that_key_is_refused(blank: str) -> None:
+    """Unset or blank must refuse everything: that key is one anybody holds."""
+    forged = hmac.new(blank.encode(), f"{STAMP}.".encode() + BODY, hashlib.sha256).hexdigest()
 
     with pytest.raises(UntrustedCallbackError, match="not configured"):
-        verify(secret="", signature=forged)
+        verify(secret=blank, signature=forged)
 
 
 def test_a_delivery_inside_the_window_verifies_at_both_edges() -> None:

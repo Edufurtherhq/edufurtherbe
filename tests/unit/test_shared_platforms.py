@@ -182,7 +182,7 @@ def test_staging_sends_emailit_nothing_about_an_unlisted_address(
     assert retagged is AudienceOutcome.SKIPPED_OUTSIDE_PRODUCTION
     assert port.standing(STRANGER, AUDIENCE) is None
     assert port.remove_from_audience(STRANGER, AUDIENCE) is False
-    assert port.set_marketing(STRANGER, subscribed=False) is False
+    assert port.stop_marketing(STRANGER) is False
     assert seen == []
     assert port.configured is True
     skipped = [r for r in caplog.records if r.getMessage() == "shared platform call skipped"]

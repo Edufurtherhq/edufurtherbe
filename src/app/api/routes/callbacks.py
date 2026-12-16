@@ -265,8 +265,9 @@ EMAILIT_RESPONSES: dict[int | str, dict[str, str]] = {
     },
     status.HTTP_502_BAD_GATEWAY: {
         "description": (
-            "Setting a marketing status at Emailit failed: Emailit retries the whole "
-            "delivery, and setting a status again changes nothing."
+            "Emailit failed in a way that may pass (an outage, our key, its rate "
+            "limit): Emailit retries the whole delivery, and turning marketing off "
+            "again changes nothing."
         )
     },
 }
@@ -275,16 +276,16 @@ EMAILIT_RESPONSES: dict[int | str, dict[str, str]] = {
 @router.post(
     "/emailit",
     response_model=MarketingChoicesRead,
-    summary="Apply an Emailit unsubscribe or resubscribe to all marketing email",
+    summary="Apply an Emailit unsubscribe to all marketing email",
     description=(
         "**Called by Emailit, never by a person** (decision 381). Authenticated by "
         "`X-Emailit-Signature`, an HMAC-SHA256 over `{X-Emailit-Timestamp}.{raw body}`, "
         "verified before anything is read.\n\n"
-        "The body is Emailit's batch of events. For each person, the last "
-        "`email.unsubscribed` or `email.resubscribed` sets their workspace-wide "
-        "marketing status off or on, so one unsubscribe stops every campaign and "
-        "series. Transactional email is never affected. Every other event is "
-        "acknowledged and ignored."
+        "The body is Emailit's batch of events. Each `email.unsubscribed` turns "
+        "that person's workspace-wide marketing status off, so one unsubscribe "
+        "stops every campaign and series. Nothing turns it back on: "
+        "`email.resubscribed` is counted and left alone. Transactional email is "
+        "never affected. Every other event is acknowledged and ignored."
     ),
     responses=EMAILIT_RESPONSES,
 )

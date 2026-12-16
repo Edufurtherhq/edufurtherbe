@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import logging
 import time
 from collections.abc import AsyncIterator
 from typing import Any
@@ -69,10 +70,10 @@ async def test_an_unsubscribe_turns_marketing_off(
 
     assert response.status_code == 200, response.text
     assert response.json() == {"applied": 1}
-    assert audiences.marketing == [("ada@example.test", False)]
+    assert audiences.stopped == ["ada@example.test"]
 
 
-async def test_a_resubscribe_later_in_the_batch_wins(
+async def test_a_resubscribe_never_turns_marketing_back_on(
     wired: tuple[httpx.AsyncClient, FakeAudiences],
 ) -> None:
     client, audiences = wired
@@ -80,13 +81,15 @@ async def test_a_resubscribe_later_in_the_batch_wins(
         [
             event("email.unsubscribed", "ada@example.test"),
             event("email.resubscribed", "ada@example.test"),
+            event("email.resubscribed", "obi@example.test"),
         ]
     ).encode()
 
     response = await client.post(URL, content=body, headers=signed(body))
 
     assert response.status_code == 200, response.text
-    assert audiences.marketing == [("ada@example.test", True)]
+    assert audiences.calls == ["stop_marketing"]
+    assert audiences.stopped == ["ada@example.test"]
 
 
 @pytest.mark.parametrize(
@@ -160,3 +163,40 @@ async def test_a_verified_body_that_is_not_json_is_acknowledged(
     assert response.status_code == 200
     assert response.json() == {"applied": 0}
     assert audiences.calls == []
+
+
+async def test_an_unsubscribe_it_cannot_read_is_logged_without_an_address(
+    wired: tuple[httpx.AsyncClient, FakeAudiences], caplog: pytest.LogCaptureFixture
+) -> None:
+    client, audiences = wired
+    caplog.set_level(logging.WARNING, logger="app.api.deps.emailit_webhooks")
+    body = json.dumps(
+        [{"type": "email.unsubscribed", "data": {"object": {"contact": None, "to": "x"}}}]
+    ).encode()
+
+    response = await client.post(URL, content=body, headers=signed(body))
+
+    assert response.status_code == 200
+    assert audiences.calls == []
+    [warning] = [r for r in caplog.records if r.getMessage() == "emailit unsubscribes unreadable"]
+    assert warning.unreadable == 1  # type: ignore[attr-defined]
+
+
+async def test_an_address_emailit_lacks_is_acknowledged_and_the_rest_applied(
+    db_engine: AsyncEngine,
+) -> None:
+    settings = Settings(_env_file=None, emailit_webhook_secret=SecretStr(SECRET))
+    app = build_api_app(db_engine, None, settings)
+    app.state.audiences = audiences = FakeAudiences(missing=["gone@example.test"])
+    body = json.dumps(
+        [
+            event("email.unsubscribed", "gone@example.test"),
+            event("email.unsubscribed", "ada@example.test"),
+        ]
+    ).encode()
+    async with client_for(app) as client:
+        response = await client.post(URL, content=body, headers=signed(body))
+
+    assert response.status_code == 200
+    assert response.json() == {"applied": 1}
+    assert audiences.stopped == ["ada@example.test"]

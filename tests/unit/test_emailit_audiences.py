@@ -394,32 +394,30 @@ def test_marketing_is_turned_off_by_email() -> None:
     seen: list[httpx.Request] = []
     client = emailit({("POST", f"/v2/contacts/{ENCODED}"): httpx.Response(200, json={})}, seen)
 
-    held = client.set_marketing("Goodness@Example.test", subscribed=False)
+    stopped = client.stop_marketing("Goodness@Example.test")
 
     [request] = seen
-    assert held is True
+    assert stopped is True
     assert json.loads(request.content) == {"unsubscribed": True}
 
 
-def test_marketing_is_turned_back_on() -> None:
-    seen: list[httpx.Request] = []
-    client = emailit({("POST", f"/v2/contacts/{ENCODED}"): httpx.Response(200, json={})}, seen)
+@pytest.mark.parametrize("status", [404, 400, 409, 422])
+def test_an_answer_retrying_cannot_change_stops_nothing_and_raises_nothing(status: int) -> None:
+    """So one address never holds back the rest of a delivery."""
+    client = emailit({("POST", f"/v2/contacts/{ENCODED}"): httpx.Response(status, json={})}, [])
 
-    assert client.set_marketing(EMAIL, subscribed=True) is True
-    assert json.loads(seen[0].content) == {"unsubscribed": False}
-
-
-def test_marketing_for_an_address_emailit_lacks_is_not_held() -> None:
-    client = emailit({("POST", f"/v2/contacts/{ENCODED}"): NOT_FOUND}, [])
-
-    assert client.set_marketing(EMAIL, subscribed=False) is False
+    assert client.stop_marketing(EMAIL) is False
 
 
-def test_a_refused_marketing_change_raises() -> None:
-    client = emailit({("POST", f"/v2/contacts/{ENCODED}"): httpx.Response(500, json={})}, [])
+@pytest.mark.parametrize("status", [401, 403, 429, 500])
+def test_a_failure_that_may_pass_raises_so_the_delivery_is_retried(status: int) -> None:
+    client = emailit(
+        {("POST", f"/v2/contacts/{ENCODED}"): httpx.Response(status, json={})},
+        [],
+    )
 
-    with pytest.raises(EmailitError, match="500"):
-        client.set_marketing(EMAIL, subscribed=False)
+    with pytest.raises(EmailitError, match=str(status)):
+        client.stop_marketing(EMAIL)
 
 
 # --- tags ------------------------------------------------------------------

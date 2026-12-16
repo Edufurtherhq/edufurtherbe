@@ -146,7 +146,7 @@ class AudiencesPort(Protocol):
 
     def delete_contact(self, email: str) -> None: ...
 
-    def set_marketing(self, email: str, *, subscribed: bool) -> bool: ...
+    def stop_marketing(self, email: str) -> bool: ...
 
 
 class NullAudiences:
@@ -197,8 +197,8 @@ class NullAudiences:
     def delete_contact(self, email: str) -> None:
         del email
 
-    def set_marketing(self, email: str, *, subscribed: bool) -> bool:
-        del email, subscribed
+    def stop_marketing(self, email: str) -> bool:
+        del email
         return False
 
 
@@ -403,15 +403,21 @@ class EmailitAudiences:
         done**, so a purge retried after a partial run finishes."""
         self._send("DELETE", _contact(normalise_email(email)), allow=(404,))
 
-    def set_marketing(self, email: str, *, subscribed: bool) -> bool:
-        """Turn the contact's workspace-wide marketing status on or off
-        (decision 381): off stops every campaign and marketing automation
-        email, never a transactional one. ``False`` when Emailit holds no
-        contact for the address; setting it twice is the same as once."""
+    def stop_marketing(self, email: str) -> bool:
+        """Turn the contact's workspace-wide marketing status off (decision
+        381): every campaign and marketing automation email stops, never a
+        transactional one. Doing it twice is the same as once. ``False`` when
+        Emailit holds no contact for the address or refuses this one address
+        for good (logged, never raised, so one address cannot hold back the
+        rest of a delivery); a failure that may pass raises."""
         found = self._send(
-            "POST", _contact(normalise_email(email)), {"unsubscribed": not subscribed}, allow=(404,)
+            "POST", _contact(normalise_email(email)), {"unsubscribed": True}, allow=_FINAL_REFUSALS
         )
-        return found.status_code != httpx.codes.NOT_FOUND
+        if found.status_code in _FINAL_REFUSALS[1:]:
+            logger.warning(
+                "emailit refused a marketing opt-out", extra={"status": found.status_code}
+            )
+        return found.status_code < httpx.codes.BAD_REQUEST
 
     def _restore_opt_out(self, audience_id: str, email: str) -> None:
         """Set ``subscribed: false`` again, up to `RESTORE_ATTEMPTS` times."""
@@ -448,6 +454,12 @@ class EmailitAudiences:
     ) -> httpx.Response:
         """One request; a status of 400 or above not in `allow` raises."""
         return self._api.send(method, path, payload, allow=allow)
+
+
+#: Answers about one address that retrying cannot change: no such contact
+#: first, then a request Emailit refuses for that address. A 401, 403 or 429
+#: is about our key or our rate, so it raises and the delivery is retried.
+_FINAL_REFUSALS = (404, 400, 409, 422)
 
 
 def _segment(value: str) -> str:
@@ -568,9 +580,9 @@ class GuardedAudiences:
         if self._passes(email, "delete_contact"):
             self._inner.delete_contact(email)
 
-    def set_marketing(self, email: str, *, subscribed: bool) -> bool:
-        if self._passes(email, "set_marketing"):
-            return self._inner.set_marketing(email, subscribed=subscribed)
+    def stop_marketing(self, email: str) -> bool:
+        if self._passes(email, "stop_marketing"):
+            return self._inner.stop_marketing(email)
         return False
 
 
