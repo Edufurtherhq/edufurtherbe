@@ -18,6 +18,7 @@ from tests.integration.meeting_fakes import FakeCalendar, FakeRooms
 from tests.integration.scheduler_fakes import FakeScheduler
 from tests.integration.test_api_meeting_provisioning import a_mentor_on, book, venue_of
 
+from app.core.config import Settings
 from app.domain.messages import session_page_url
 from app.domain.notifications import SESSION_REMINDERS
 from app.infra.clients.meetings import MeetingRoom, VenueUnavailableError
@@ -49,6 +50,7 @@ def follow_ups() -> tuple[FollowUps, FakeRooms, FakeCalendar, FakeScheduler]:
         scheduler=scheduler,
         callback_url=CALLBACK,
         app_base_url="https://app.example.test",
+        member_sync=Settings(_env_file=None),
     )
     return wired, rooms, calendar, scheduler
 

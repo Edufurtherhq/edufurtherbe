@@ -9,7 +9,7 @@ from typing import Any
 
 import httpx
 
-from app.domain.member_sync import ObservedSubscriber
+from app.domain.member_sync import ObservedContact, ObservedSubscriber
 from app.infra.clients.emailit_audiences import AudienceContact, AudienceOutcome, EmailitError
 
 
@@ -20,9 +20,9 @@ class FakeAudiences:
         what `subscribers` lists, by audience; ``standings`` what `standing`
     answers, by ``(email, audience)`` (``None``, not a member, otherwise);
     ``missing`` the addresses `tag_contact` and `untag_contact` find no
-    contact for; ``roles`` what `contact_roles` lists, by address (by default
-    each ``listed`` membership's role, so a test that sets only ``listed``
-    reads the same role from both)."""
+    contact for; ``held`` what `listed_contacts` lists, by address (by default each
+    ``listed`` membership's role and tags, so a test that sets only ``listed``
+    reads the same from both)."""
 
     configured = True
 
@@ -37,7 +37,7 @@ class FakeAudiences:
         listed: Mapping[str, Sequence[tuple[str, ObservedSubscriber]]] | None = None,
         standings: Mapping[tuple[str, str], AudienceOutcome] | None = None,
         missing: Sequence[str] = (),
-        roles: Mapping[str, str | None] | None = None,
+        held: Mapping[str, ObservedContact] | None = None,
     ) -> None:
         self.contacts: list[AudienceContact] = []
         self.added: list[tuple[str, str]] = []
@@ -56,7 +56,7 @@ class FakeAudiences:
         self.error = error or EmailitError("emailit POST failed with 500")
         self.outcome = outcome
         self.missing = set(missing)
-        self.roles = dict(roles) if roles is not None else None
+        self.held = dict(held) if held is not None else None
 
     def _check(self, method: str, email: str) -> None:
         self.calls.append(method)
@@ -123,14 +123,18 @@ class FakeAudiences:
             raise self.error
         return iter(self.listed.get(audience_id, ()))
 
-    def contact_roles(self) -> Iterator[tuple[str, str | None]]:
-        self.calls.append("contact_roles")
+    def listed_contacts(self) -> Iterator[tuple[str, ObservedContact]]:
+        self.calls.append("listed_contacts")
         if self.fail_all:
             raise self.error
-        if self.roles is not None:
-            return iter(self.roles.items())
+        if self.held is not None:
+            return iter(self.held.items())
         return iter(
-            {email: found.role for each in self.listed.values() for email, found in each}.items()
+            {
+                email: ObservedContact(found.role, found.tags)
+                for each in self.listed.values()
+                for email, found in each
+            }.items()
         )
 
 

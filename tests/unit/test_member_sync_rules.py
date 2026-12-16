@@ -14,6 +14,7 @@ from app.domain.member_sync import (
     MemberAudiences,
     MemberFacts,
     MemberRole,
+    Milestone,
     ObservedSubscriber,
     census,
     drifted,
@@ -167,3 +168,69 @@ def test_the_census_counts_without_naming_anybody() -> None:
         "mentor": 1,
         "both": 1,
     }
+
+
+# --------------------------------------------------------------------------
+# Lifecycle tags (decision 380)
+# --------------------------------------------------------------------------
+
+EVERY = frozenset(Milestone)
+
+
+def test_every_milestone_has_its_own_tag() -> None:
+    assert {m.value for m in Milestone} == {
+        "onboarding-started",
+        "mentor-applied",
+        "mentor-approved",
+        "first-session-booked",
+        "session-attended",
+        "session-missed",
+    }
+
+
+def test_a_lifecycle_member_carries_a_tag_per_milestone_reached() -> None:
+    reached = frozenset({Milestone.ONBOARDING_STARTED, Milestone.SESSION_MISSED})
+
+    contact = member_contact(facts(lifecycle=True, milestones=reached), TARGETS)
+
+    assert contact is not None
+    assert contact.tags == {MENTEE_TAG, "onboarding-started", "session-missed"}
+    assert contact.owed == {"onboarding-started", "session-missed"}
+
+
+def test_a_member_from_before_launch_gets_no_lifecycle_tag() -> None:
+    contact = member_contact(facts(lifecycle=False, milestones=EVERY), TARGETS)
+
+    assert contact is not None
+    assert contact.tags == {MENTEE_TAG}
+    assert contact.owed == frozenset()
+
+
+def test_a_lifecycle_tag_is_never_removed() -> None:
+    contact = member_contact(facts(lifecycle=True, milestones=frozenset()), TARGETS)
+
+    assert contact is not None
+    assert contact.untags == {MENTOR_TAG}
+
+
+def test_a_lifecycle_member_missing_an_owed_tag_has_drifted() -> None:
+    contact = member_contact(
+        facts(lifecycle=True, milestones=frozenset({Milestone.MENTOR_APPLIED})), TARGETS
+    )
+    lacking = {"aud_done": ObservedSubscriber("aud_done", True, "Ada", "Obi", "mentee")}
+    holding = {
+        "aud_done": ObservedSubscriber(
+            "aud_done", True, "Ada", "Obi", "mentee", tags=frozenset({"mentor-applied"})
+        )
+    }
+
+    assert drifted(contact, lacking)
+    assert not drifted(contact, holding)
+
+
+def test_tags_beyond_the_owed_ones_are_not_drift() -> None:
+    """Role tags and campaign tags are not compared: only what the series need."""
+    contact = member_contact(facts(lifecycle=False), TARGETS)
+    observed = {"aud_done": ObservedSubscriber("aud_done", True, "Ada", "Obi", "mentee")}
+
+    assert not drifted(contact, observed)

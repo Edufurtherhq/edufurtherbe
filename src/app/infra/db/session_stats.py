@@ -105,6 +105,7 @@ from app.infra.db.predicates import Bounds, during
 
 __all__ = [
     "ATTENDED",
+    "BOOKED",
     "BY_MENTEE",
     "BY_MENTOR",
     "BY_OTHER",
@@ -151,6 +152,9 @@ EXPECTED = ATTENDED + MISSED
 #: Sessions that have happened, or should have. Not `cancelled` — nobody was
 #: expected — and not `confirmed`, which has not happened yet.
 TERMINAL = (SessionStatus.COMPLETED, SessionStatus.NO_SHOW)
+
+#: A session the mentor said yes to: confirmed, or settled since.
+BOOKED = (SessionStatus.CONFIRMED, *TERMINAL)
 
 #: Who made a cancellation, as `cancellations()` reads it off the event: the
 #: mentor, the mentee, or anybody else (the system, an admin, nobody recorded).

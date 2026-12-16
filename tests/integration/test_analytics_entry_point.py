@@ -22,6 +22,7 @@ from tests.integration.test_api_session_move import a_booking as a_movable_booki
 from tests.integration.test_api_session_move import later_slots, move
 from tests.integration.test_api_session_transitions import a_booking, url
 
+from app.core.config import Settings
 from app.infra.analytics_backfill import backfill_analytics
 from app.infra.db.session_writer.attendance import settle_attendance
 from conftest import A_REASON, default_ladder
@@ -31,6 +32,10 @@ pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 # The real clock, as the factories time their sessions: a fixed date here
 # stopped settling anything once the calendar passed it (21 Nov 2026).
 AT = dt.datetime.now(dt.UTC).replace(microsecond=0)
+
+
+#: Settings with every outbound sync off.
+QUIET = Settings(_env_file=None)
 
 
 async def entry_point_of(engine: AsyncEngine, session_id: Any) -> str | None:
@@ -111,7 +116,9 @@ async def test_settlement_carries_it(db_engine: AsyncEngine) -> None:
     await set_entry_point(db_engine, held, "mentor_profile")
 
     async with async_sessionmaker(db_engine)() as session:
-        assert await settle_attendance(session, now=AT, ladder=default_ladder()) == 1
+        assert (
+            await settle_attendance(session, now=AT, ladder=default_ladder(), settings=QUIET) == 1
+        )
         await session.commit()
 
     (completed,) = await events(db_engine, "session_completed")

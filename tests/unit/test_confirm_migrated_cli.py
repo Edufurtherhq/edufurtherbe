@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 from scripts import confirm_migrated_sessions as cli
 
+from app.core.config import Settings
 from app.infra.clients.meetings import NullCalendar, NullRooms
 from app.infra.clients.scheduler import NullScheduler
 from app.infra.db.session_writer import FollowUps
@@ -25,6 +26,7 @@ def wired(**changes: Any) -> FollowUps:
         "scheduler": Real(),
         "callback_url": "https://api.example.test/api/v1/callbacks/reminders",
         "app_base_url": "https://app.example.test",
+        "member_sync": Settings(_env_file=None),
     } | changes
     return FollowUps(**values)
 

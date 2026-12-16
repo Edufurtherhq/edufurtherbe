@@ -18,16 +18,19 @@ from pydantic import SecretStr
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 from tests.emailit_fakes import FakeAudiences
+from tests.integration.factories import add_session
 
 from app.core.config import Settings
 from app.domain.enums import AdminRole, PrimaryRole
-from app.domain.member_sync import MemberAudiences, ObservedSubscriber
+from app.domain.member_sync import MemberAudiences, Milestone, ObservedContact, ObservedSubscriber
 from app.infra.clients.emailit_audiences import AudienceOutcome, OptOutRestoreFailedError
 from app.infra.db.member_sync import (
     OPTED_OUT,
     OUTSIDE_PRODUCTION,
     enqueue_member_sync,
+    member_facts,
     reconcile_members,
+    sync_member,
 )
 from app.infra.db.outbox import (
     MAX_ATTEMPTS,
@@ -453,7 +456,7 @@ async def test_the_reconcile_reads_the_role_from_the_contact(db_engine: AsyncEng
                 observed(wrong_email, "aud_done", role=None),
             ]
         },
-        roles={in_step_email: "mentee", wrong_email: "mentor"},
+        held={in_step_email: ObservedContact("mentee"), wrong_email: ObservedContact("mentor")},
     )
 
     async with factory(db_engine)() as session:
@@ -760,3 +763,153 @@ async def test_the_backfill_applies_and_counts_an_opt_out(
     assert code == script.EXIT_OK
     assert "opted_out" in capsys.readouterr().out
     assert [r["error_detail"] for r in await rows_of(db_engine, user_id)] == [OPTED_OUT]
+
+
+# --------------------------------------------------------------------------
+# Lifecycle milestones (decision 380)
+# --------------------------------------------------------------------------
+
+LAUNCH = dt.datetime(2026, 1, 1, tzinfo=dt.UTC)
+
+
+async def facts_of(engine: AsyncEngine, user_id: UUID, launch: dt.datetime | None = LAUNCH) -> Any:
+    async with factory(engine)() as session:
+        return (await member_facts(session, (user_id,), lifecycle_from=launch))[user_id]
+
+
+async def test_a_new_member_has_no_milestone_yet(db_engine: AsyncEngine) -> None:
+    user_id, _ = await member(db_engine, goal=False)
+
+    found = await facts_of(db_engine, user_id)
+
+    assert found.lifecycle
+    assert found.milestones == frozenset()
+
+
+async def test_each_milestone_is_read_from_the_database(db_engine: AsyncEngine) -> None:
+    mentee, _ = await member(db_engine, onboarded=True)
+    mentor, _ = await member(db_engine, role="mentor", goal=False)
+    await approve(db_engine, mentor)
+    await sql(
+        db_engine, "UPDATE mentor_profiles SET submitted_at = now() WHERE user_id = :u", u=mentor
+    )
+    await add_session(
+        db_engine,
+        mentor,
+        mentee=mentee,
+        status="no_show",
+        attendance="attended",
+        mentee_attendance="no_show",
+    )
+    await add_session(
+        db_engine,
+        mentor,
+        mentee=mentee,
+        status="completed",
+        attendance="attended",
+        mentee_attendance="attended",
+    )
+
+    mentee_facts = await facts_of(db_engine, mentee)
+    mentor_facts = await facts_of(db_engine, mentor)
+
+    assert mentee_facts.milestones == {
+        Milestone.ONBOARDING_STARTED,
+        Milestone.FIRST_SESSION_BOOKED,
+        Milestone.SESSION_ATTENDED,
+        Milestone.SESSION_MISSED,
+    }
+    assert mentor_facts.milestones == {
+        Milestone.MENTOR_APPLIED,
+        Milestone.MENTOR_APPROVED,
+        Milestone.SESSION_ATTENDED,
+    }
+
+
+async def test_a_member_from_before_the_launch_is_not_lifecycle(db_engine: AsyncEngine) -> None:
+    user_id, _ = await member(db_engine)
+
+    later = await facts_of(
+        db_engine, user_id, launch=dt.datetime.now(dt.UTC) + dt.timedelta(days=1)
+    )
+    off = await facts_of(db_engine, user_id, launch=None)
+
+    assert not later.lifecycle
+    assert not off.lifecycle
+
+
+async def test_the_sync_adds_owed_lifecycle_tags(db_engine: AsyncEngine) -> None:
+    user_id, email = await member(db_engine, onboarded=True)
+    audiences = FakeAudiences()
+    targets = MemberAudiences(complete="aud_done", incomplete="aud_todo", lifecycle_from=LAUNCH)
+
+    async with factory(db_engine)() as session:
+        await sync_member(session, user_id, audiences=audiences, targets=targets)
+
+    assert (email, ("onboarding-started", "role-mentee")) in audiences.tags
+
+
+async def test_the_reconcile_repairs_a_missing_lifecycle_tag(db_engine: AsyncEngine) -> None:
+    owed, owed_email = await member(db_engine, onboarded=True)
+    holding, holding_email = await member(db_engine, onboarded=True)
+    tagged = frozenset({"onboarding-started"})
+    audiences = FakeAudiences(
+        listed={
+            "aud_done": [observed(owed_email, "aud_done"), observed(holding_email, "aud_done")]
+        },
+        held={
+            owed_email: ObservedContact("mentee"),
+            holding_email: ObservedContact("mentee", tagged),
+        },
+    )
+    targets = MemberAudiences(complete="aud_done", incomplete="aud_todo", lifecycle_from=LAUNCH)
+
+    async with factory(db_engine)() as session:
+        await reconcile_members(session, audiences=audiences, targets=targets, settings=ON)
+        await session.commit()
+
+    assert len(await rows_of(db_engine, owed)) == 1
+    assert await rows_of(db_engine, holding) == []
+
+
+async def test_a_request_never_confirmed_is_not_a_booking(db_engine: AsyncEngine) -> None:
+    """A tag is never taken back, so only a session the mentor said yes to
+    counts: a request waiting, declined or expired is not one."""
+    mentor, _ = await member(db_engine, role="mentor", goal=False)
+    mentee, _ = await member(db_engine)
+    for days_ago, status in enumerate(("pending_mentor_approval", "declined", "expired"), 2):
+        await add_session(
+            db_engine, mentor, mentee=mentee, status=status, participant=False, days_ago=days_ago
+        )
+
+    assert Milestone.FIRST_SESSION_BOOKED not in (await facts_of(db_engine, mentee)).milestones
+
+    await add_session(db_engine, mentor, mentee=mentee, status="confirmed", participant=False)
+
+    assert Milestone.FIRST_SESSION_BOOKED in (await facts_of(db_engine, mentee)).milestones
+
+
+async def test_a_withdrawn_application_is_not_applied(db_engine: AsyncEngine) -> None:
+    mentor, _ = await member(db_engine, role="mentor", goal=False)
+    await approve(db_engine, mentor)
+    await sql(
+        db_engine,
+        "UPDATE mentor_profiles SET submitted_at = now(), approval_status = 'pending', "
+        "deleted_at = now() WHERE user_id = :u",
+        u=mentor,
+    )
+
+    assert Milestone.MENTOR_APPLIED not in (await facts_of(db_engine, mentor)).milestones
+
+
+async def test_a_migrated_account_is_never_lifecycle(db_engine: AsyncEngine) -> None:
+    """Whatever its date: a late-loaded legacy account is not a sign-up."""
+    user_id, _ = await member(db_engine)
+    await sql(
+        db_engine,
+        "UPDATE users SET legacy_bubble_id = :b WHERE id = :u",
+        b=f"b-{user_id}",
+        u=user_id,
+    )
+
+    assert not (await facts_of(db_engine, user_id)).lifecycle
