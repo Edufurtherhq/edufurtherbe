@@ -406,3 +406,38 @@ def test_the_students_noun_agrees_with_the_mentee_count(mentees: int, noun: str)
     letter = replace(LETTER, figures=replace(LETTER.figures, mentees=mentees))
 
     assert letter_content(entry, letter, [])["letter"][2] == f"{mentees} {noun} came to Goodness."
+
+
+@pytest.mark.parametrize(("sessions", "noun"), [(1, "session"), (2, "sessions"), (41, "sessions")])
+def test_the_sessions_noun_agrees_with_the_session_count(sessions: int, noun: str) -> None:
+    # Owner, 15 Dec: "1 sessions" reads machine-made; the post uses this.
+    raw = a_file()
+    raw["defaults"]["carousel_post"] = "{sessions} {sessions_noun} this year."
+    entry = parse_file(raw, edition="mentor_2026").mentors[MENTOR]
+    letter = replace(LETTER, figures=replace(LETTER.figures, sessions=sessions))
+
+    assert letter_content(entry, letter, [])["carousel_post"] == f"{sessions} {noun} this year."
+
+
+@pytest.mark.parametrize(
+    ("mentees", "sessions", "line"),
+    [
+        (1, 1, "P.S. 1 student across 1 session."),
+        (2, 3, "P.S. 2 students across 3 sessions."),
+    ],
+)
+def test_the_ps_nouns_agree_with_the_goals(mentees: int, sessions: int, line: str) -> None:
+    raw = a_file()
+    raw["defaults"]["ps"] = (
+        "P.S. {goals.mentees} {goals.students_noun} across {goals.sessions} {goals.sessions_noun}."
+    )
+    stored = parse_file(raw, edition="mentor_2026").mentors[MENTOR]
+
+    assert ps_line(stored, LETTER, GoalValues(mentees=mentees, hours=5, sessions=sessions)) == line
+
+
+def test_the_goal_nouns_belong_to_the_ps_alone() -> None:
+    raw = a_file()
+    raw["defaults"]["banner_body"] = "{goals.students_noun}"
+
+    assert "goals" in " ".join(refused(raw))
