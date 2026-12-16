@@ -375,7 +375,8 @@ class EmailitAudiences:
         """Every contact's role and tags, by address. **The subscriber list
         sends its custom fields empty** though the contact holds them
         (production, 2026-12-16), so both are read here, never from
-        `subscribers`."""
+        `subscribers`. Tags come as a list of names (production, 100 of
+        100 contacts, 2026-12-16)."""
         for email, item in self._listed("/contacts"):
             yield email, ObservedContact(role=_role(item), tags=_tags(item))
 

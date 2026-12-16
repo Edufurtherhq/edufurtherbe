@@ -870,3 +870,46 @@ async def test_the_reconcile_repairs_a_missing_lifecycle_tag(db_engine: AsyncEng
 
     assert len(await rows_of(db_engine, owed)) == 1
     assert await rows_of(db_engine, holding) == []
+
+
+async def test_a_request_never_confirmed_is_not_a_booking(db_engine: AsyncEngine) -> None:
+    """A tag is never taken back, so only a session the mentor said yes to
+    counts: a request waiting, declined or expired is not one."""
+    mentor, _ = await member(db_engine, role="mentor", goal=False)
+    mentee, _ = await member(db_engine)
+    for days_ago, status in enumerate(("pending_mentor_approval", "declined", "expired"), 2):
+        await add_session(
+            db_engine, mentor, mentee=mentee, status=status, participant=False, days_ago=days_ago
+        )
+
+    assert Milestone.FIRST_SESSION_BOOKED not in (await facts_of(db_engine, mentee)).milestones
+
+    await add_session(db_engine, mentor, mentee=mentee, status="confirmed", participant=False)
+
+    assert Milestone.FIRST_SESSION_BOOKED in (await facts_of(db_engine, mentee)).milestones
+
+
+async def test_a_withdrawn_application_is_not_applied(db_engine: AsyncEngine) -> None:
+    mentor, _ = await member(db_engine, role="mentor", goal=False)
+    await approve(db_engine, mentor)
+    await sql(
+        db_engine,
+        "UPDATE mentor_profiles SET submitted_at = now(), approval_status = 'pending', "
+        "deleted_at = now() WHERE user_id = :u",
+        u=mentor,
+    )
+
+    assert Milestone.MENTOR_APPLIED not in (await facts_of(db_engine, mentor)).milestones
+
+
+async def test_a_migrated_account_is_never_lifecycle(db_engine: AsyncEngine) -> None:
+    """Whatever its date: a late-loaded legacy account is not a sign-up."""
+    user_id, _ = await member(db_engine)
+    await sql(
+        db_engine,
+        "UPDATE users SET legacy_bubble_id = :b WHERE id = :u",
+        b=f"b-{user_id}",
+        u=user_id,
+    )
+
+    assert not (await facts_of(db_engine, user_id)).lifecycle

@@ -61,6 +61,7 @@ from app.domain.notifications import Channel
 from app.infra.clients.emailit_audiences import AudienceContact, AudienceOutcome, AudiencesPort
 from app.infra.clients.notifications import escaped_variables
 from app.infra.clients.shared_platforms import Reach, recipient_guard
+from app.infra.db.analytics_features import is_sign_up
 from app.infra.db.analytics_scope import sendable
 from app.infra.db.chunks import chunked
 from app.infra.db.models.mentoring import MentorProfile
@@ -74,7 +75,7 @@ from app.infra.db.predicates import (
     live,
     onboarded,
 )
-from app.infra.db.session_stats import attended_by, missed_by
+from app.infra.db.session_stats import BOOKED, attended_by, missed_by
 
 __all__ = [
     "MEMBER_SYNC_EVENT",
@@ -220,10 +221,16 @@ def _milestones() -> dict[Milestone, Any]:
     return {
         Milestone.ONBOARDING_STARTED: exists().where(UserOnboarding.user_id == User.id),
         Milestone.MENTOR_APPLIED: exists().where(
-            MentorProfile.user_id == User.id, application_submitted()
+            MentorProfile.user_id == User.id,
+            application_submitted(),
+            MentorProfile.deleted_at.is_(None),
         ),
         Milestone.MENTOR_APPROVED: _APPROVED,
-        Milestone.FIRST_SESSION_BOOKED: exists().where(Session.mentee_id == User.id),
+        # Booked once the mentor's yes is in: a request still waiting, declined
+        # or expired is not a session, and a tag is never taken back.
+        Milestone.FIRST_SESSION_BOOKED: exists().where(
+            Session.mentee_id == User.id, Session.status.in_(BOOKED)
+        ),
         Milestone.SESSION_ATTENDED: by_either(attended_by),
         Milestone.SESSION_MISSED: by_either(missed_by),
     }
@@ -239,7 +246,13 @@ async def member_facts(
     ``None``), by id, in one statement. Names are escaped for Emailit.
     ``lifecycle_from`` is when lifecycle tags start (`MemberAudiences`)."""
     milestones = _milestones()
-    lifecycle = User.created_at >= lifecycle_from if lifecycle_from is not None else false()
+    # A sign-up made here (never a migrated account, whatever its date) on or
+    # after the launch.
+    lifecycle = (
+        and_(is_sign_up(), User.created_at >= lifecycle_from)
+        if lifecycle_from is not None
+        else false()
+    )
     rows = await session.execute(
         select(
             User.id,

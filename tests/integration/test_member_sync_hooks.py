@@ -16,8 +16,10 @@ from pydantic import SecretStr
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.application_factories import make_applicant
-from tests.integration.factories import token_for
+from tests.integration.factories import make_bookable_mentor, token_for
 from tests.integration.test_api_booking import a_bookable_offering, body, first_slot
+from tests.integration.test_api_me_mentee_sessions import sign_in
+from tests.integration.test_api_me_pending_bookings import a_session, a_user
 
 from app.core.config import Settings
 from conftest import add_user, api_token, bearer, build_api_app, client_for, fund
@@ -169,4 +171,20 @@ async def test_booking_queues_a_sync(db_engine: AsyncEngine, client: httpx.Async
     )
 
     assert response.status_code == 201, response.text
+    assert await queued(db_engine, mentee) == 1
+
+
+async def test_accepting_a_request_queues_the_mentees_sync(
+    db_engine: AsyncEngine, client: httpx.AsyncClient
+) -> None:
+    """The second confirmation point: a request becomes a booking here."""
+    mentor = await make_bookable_mentor(db_engine, "hook-accept")
+    mentee = await a_user(db_engine)
+    request_id = await a_session(db_engine, mentor, mentee, days_ahead=3)
+
+    response = await client.post(
+        f"/api/v1/sessions/{request_id}/accept", headers=await sign_in(db_engine, mentor)
+    )
+
+    assert response.status_code < 300, response.text
     assert await queued(db_engine, mentee) == 1

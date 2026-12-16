@@ -59,7 +59,6 @@ from app.infra.clients.meetings import (
 )
 from app.infra.clients.scheduler import SchedulerPort, callback_destination, scheduler_for
 from app.infra.db.idempotency import Replayed, record_response
-from app.infra.db.member_sync import enqueue_member_sync
 from app.infra.db.missed_reasons import send_missed_reason
 from app.infra.db.onboarding_store import require_finished_onboarding
 from app.infra.db.request_reminders import send_request_reminder
@@ -295,6 +294,7 @@ def _follow_ups(request: Request) -> FollowUps:
         scheduler=_scheduler(request),
         callback_url=_reminder_callback_url(request),
         app_base_url=_configured(request).app_base_url or "",
+        member_sync=_configured(request),
     )
 
 
@@ -382,8 +382,6 @@ async def booked_session(
         refunds=_refund_policy(request),
     ).model_dump(mode="json")
     await record_response(session, reservation, status_code=CREATED, body=body)
-    # A first booking is a lifecycle milestone (decision 380); a move is not.
-    await enqueue_member_sync(session, (user["id"],), settings=_configured(request))
     await session.commit()
     return body, CREATED, False
 

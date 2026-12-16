@@ -24,6 +24,7 @@ from uuid import UUID
 from sqlalchemy import ColumnElement, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import Settings
 from app.domain.availability import SESSION_DURATION_MINUTES
 from app.domain.enums import ConferencingProvider, MeetingProvider, SessionStatus
 from app.infra.clients.meetings import (
@@ -34,6 +35,7 @@ from app.infra.clients.meetings import (
     room_name,
 )
 from app.infra.clients.scheduler import SchedulerPort
+from app.infra.db.member_sync import enqueue_member_sync
 from app.infra.db.models.sessions import FREES_THE_HOUR, Session
 from app.infra.db.pending_requests import upcoming_session
 from app.infra.db.predicates import session_ends
@@ -59,6 +61,9 @@ class FollowUps:
     callback_url: str | None
     #: The front end's origin, for the link in the calendar invite.
     app_base_url: str
+    #: Whether a confirmed booking queues the mentee's Emailit sync: a first
+    #: one is a lifecycle milestone (decision 380).
+    member_sync: Settings
 
 
 async def on_confirmed(
@@ -72,13 +77,17 @@ async def on_confirmed(
     both parties their session is tomorrow, for a request nobody has accepted,
     is the bug the check exists to prevent. Does not commit.
     """
-    starts_at = await session.scalar(
-        select(Session.starts_at).where(
-            Session.id == session_id, Session.status == SessionStatus.CONFIRMED
+    confirmed = (
+        await session.execute(
+            select(Session.starts_at, Session.mentee_id).where(
+                Session.id == session_id, Session.status == SessionStatus.CONFIRMED
+            )
         )
-    )
-    if starts_at is None:
+    ).first()
+    if confirmed is None:
         return 0
+    starts_at = confirmed.starts_at
+    await enqueue_member_sync(session, (confirmed.mentee_id,), settings=follow_ups.member_sync)
     # The venue first: if it fails in a way nothing catches, the booking rolls
     # back before any reminder reaches QStash for a session that never was.
     await provision_meeting(
