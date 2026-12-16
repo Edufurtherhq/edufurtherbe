@@ -389,6 +389,37 @@ def test_a_refused_delete_raises() -> None:
         client.delete_contact(EMAIL)
 
 
+def test_marketing_is_turned_off_by_email() -> None:
+    """Decision 381: the workspace-wide marketing status, not an audience."""
+    seen: list[httpx.Request] = []
+    client = emailit({("POST", f"/v2/contacts/{ENCODED}"): httpx.Response(200, json={})}, seen)
+
+    stopped = client.stop_marketing("Goodness@Example.test")
+
+    [request] = seen
+    assert stopped is True
+    assert json.loads(request.content) == {"unsubscribed": True}
+
+
+@pytest.mark.parametrize("status", [404, 400, 409, 422])
+def test_an_answer_retrying_cannot_change_stops_nothing_and_raises_nothing(status: int) -> None:
+    """So one address never holds back the rest of a delivery."""
+    client = emailit({("POST", f"/v2/contacts/{ENCODED}"): httpx.Response(status, json={})}, [])
+
+    assert client.stop_marketing(EMAIL) is False
+
+
+@pytest.mark.parametrize("status", [401, 403, 429, 500])
+def test_a_failure_that_may_pass_raises_so_the_delivery_is_retried(status: int) -> None:
+    client = emailit(
+        {("POST", f"/v2/contacts/{ENCODED}"): httpx.Response(status, json={})},
+        [],
+    )
+
+    with pytest.raises(EmailitError, match=str(status)):
+        client.stop_marketing(EMAIL)
+
+
 # --- tags ------------------------------------------------------------------
 
 

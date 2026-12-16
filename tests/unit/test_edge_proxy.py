@@ -270,6 +270,7 @@ def test_every_route_is_locked_unless_it_is_a_named_machine_route(
         ("GET", "/ready"),
         ("POST", "/api/v1/callbacks/bio-drafts"),
         ("POST", "/api/v1/callbacks/daily"),
+        ("POST", "/api/v1/callbacks/emailit"),
         ("POST", "/api/v1/callbacks/message-emails"),
         ("POST", "/api/v1/callbacks/mux"),
         ("POST", "/api/v1/callbacks/push-messages"),

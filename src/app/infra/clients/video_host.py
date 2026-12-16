@@ -33,7 +33,6 @@ import hmac
 import json
 import logging
 import math
-import re
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -50,7 +49,14 @@ from app.infra.clients.ai_router import load_signing_key
 from app.infra.clients.meetings import TIMEOUT
 from app.infra.clients.scheduler import UntrustedCallbackError
 from app.infra.http.client import shared
-from app.infra.http.signatures import timestamped_digest
+from app.infra.http.signatures import (
+    FUTURE_SKEW_SECONDS,
+    HEX_DIGEST,
+    SIGNATURE_TOLERANCE_SECONDS,
+    UNIX_SECONDS,
+    is_fresh,
+    timestamped_digest,
+)
 from app.infra.http.upstream import why
 
 __all__ = [
@@ -81,13 +87,6 @@ API_BASE = "https://api.mux.com/video/v1"
 PROVIDER = "mux"
 
 SIGNATURE_HEADER = "Mux-Signature"
-#: How old a delivery may be: the five minutes Mux's own SDKs allow.
-SIGNATURE_TOLERANCE_SECONDS = 300
-#: How far ahead of our clock a delivery may claim to be. Clocks drift; a
-#: timestamp further ahead than this is not drift.
-FUTURE_SKEW_SECONDS = 60
-_TIMESTAMP = re.compile(r"[0-9]{1,12}")
-_HEX_DIGEST = re.compile(r"[0-9a-f]{64}")
 
 #: The token's audience for playing a video (Mux: ``v``; ``t`` is a thumbnail).
 PLAYBACK_AUDIENCE = "v"
@@ -205,9 +204,9 @@ def _signature_parts(header: str) -> tuple[str, list[str]]:
             timestamp = value
         elif key == "v1":
             signatures.append(value)
-    if timestamp is None or not _TIMESTAMP.fullmatch(timestamp):
+    if timestamp is None or not UNIX_SECONDS.fullmatch(timestamp):
         raise UntrustedCallbackError("the Mux-Signature header has no usable timestamp")
-    if not signatures or not all(_HEX_DIGEST.fullmatch(sig) for sig in signatures):
+    if not signatures or not all(HEX_DIGEST.fullmatch(sig) for sig in signatures):
         raise UntrustedCallbackError("the Mux-Signature header has no usable signature")
     return timestamp, signatures
 
@@ -231,8 +230,7 @@ def verify_mux_signature(*, secret: str, header: str, body: bytes, now: float) -
         matched |= hmac.compare_digest(signature, expected)
     if not matched:
         raise UntrustedCallbackError("the webhook signature does not match its body")
-    sent = int(timestamp)
-    if sent < now - SIGNATURE_TOLERANCE_SECONDS or sent > now + FUTURE_SKEW_SECONDS:
+    if not is_fresh(timestamp, now):
         raise UntrustedCallbackError("the webhook timestamp is outside the tolerance")
 
 

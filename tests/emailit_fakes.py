@@ -47,6 +47,7 @@ class FakeAudiences:
         self.deleted: list[str] = []
         self.untagged: list[tuple[str, tuple[str, ...]]] = []
         self.removed: list[tuple[str, str]] = []
+        self.stopped: list[str] = []
         self.listed = dict(listed or {})
         self.standings = dict(standings or {})
         self.calls: list[str] = []
@@ -103,6 +104,14 @@ class FakeAudiences:
     def delete_contact(self, email: str) -> None:
         self._check("delete_contact", email)
         self.deleted.append(email)
+
+    def stop_marketing(self, email: str) -> bool:
+        """``False`` for an address in ``missing``, else recorded."""
+        self._check("stop_marketing", email)
+        if email in self.missing:
+            return False
+        self.stopped.append(email)
+        return True
 
     def remove_tags(self, email: str, tags: Sequence[str]) -> None:
         self._check("remove_tags", email)

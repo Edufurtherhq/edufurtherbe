@@ -63,3 +63,11 @@ class RuntimeJobRead(BaseModel):
     job_id: str | None = Field(description="The schedule id the delivery carried.")
     status: str = Field(description="`completed`, or `no-op` when every count is zero.")
     counts: dict[str, int] = Field(description="What the job did, per kind of row.")
+
+
+class MarketingChoicesRead(BaseModel):
+    """An Emailit webhook delivery was handled (decision 381)."""
+
+    applied: int = Field(
+        description="How many people's marketing email was turned off by this delivery."
+    )

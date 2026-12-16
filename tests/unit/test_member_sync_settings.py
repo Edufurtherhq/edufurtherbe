@@ -19,6 +19,7 @@ READY: dict[str, Any] = {
     "emailit_member_audience_complete_id": "aud_done",
     "emailit_member_audience_incomplete_id": "aud_todo",
 }
+ON: dict[str, Any] = {**READY, "emailit_member_sync_enabled": True}
 
 
 def settings(**values: Any) -> Settings:
@@ -40,6 +41,17 @@ def test_on_it_needs_the_key_and_both_audiences() -> None:
         "EMAILIT_MEMBER_AUDIENCE_COMPLETE_ID is not set",
         "EMAILIT_MEMBER_AUDIENCE_INCOMPLETE_ID is not set",
     ]
+
+
+def test_lifecycle_tags_need_the_unsubscribe_webhook() -> None:
+    """Decision 381: no series may start before one unsubscribe stops them all."""
+    launch = {"emailit_lifecycle_from": "2027-01-05T00:00:00+01:00"}
+
+    assert member_sync_gaps(settings(**ON, **launch)) == ["EMAILIT_WEBHOOK_SECRET is not set"]
+    assert (
+        member_sync_gaps(settings(**ON, **launch, emailit_webhook_secret=SecretStr("whsec_test")))
+        == []
+    )
 
 
 def test_on_and_configured_it_names_this_environments_audiences() -> None:
