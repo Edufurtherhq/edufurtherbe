@@ -897,6 +897,23 @@ Verified 2026-11-16: `railway status` and `railway variables --service <service>
 **Canonical copy rule.** Where a doc is duplicated, **name the one that wins** and
 edit only that. Duplicated facts drift, and the copy you forget becomes wrong.
 
+### Plans, handoffs and strategy: two Claude Docs (owner, 2026-12-16)
+
+Owner-facing write-ups live in **two Claude Docs**, never in a new artifact,
+so the owner's account doesn't fill up with one-off pages. This applies to
+backend and frontend sessions alike:
+
+| Doc | Holds | Link |
+|---|---|---|
+| **EduFurther builds** | Every build, backend or frontend: one top-level tab per build, and a sub-tab for each PR, plan or handoff | https://claude.ai/artifact/6NUzF6mPKHJGfCpTRgSw1Q |
+| **EduFurther strategy** | Monetisation, Fellows, co-founder sync, infra cost: one tab per topic | https://claude.ai/artifact/AszwA1t4wzGY6X2J5a2N3d |
+
+- **Before you write, read the doc's Overview tab.** If the build already has a tab, add to it. Never start a second one.
+- **New build:** add a top-level tab named for the build, plus one Overview row with its link. Each PR, plan or handoff is a sub-tab, named for what it holds (for example "PR 1 · Member sync fix").
+- **As you go:** tick checklist items when they are done, and put the answer in a paragraph under each one. Note the date and the PR number when something ships.
+- **An existing artifact** that isn't moved in stays where it is, linked from the Overview. Delete an old artifact only once its content has moved over and been checked.
+- This doc is **not** the source of truth for code facts. The repo, its ADRs and this file still win. The builds doc tracks plans and progress.
+
 ## Enforcement blind spots
 
 State a gate's blind spots next to its coverage, every time.
