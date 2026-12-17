@@ -52,9 +52,16 @@ def quarter_of(day: dt.date) -> Quarter:
     return Quarter(day.year, number, first, after - dt.timedelta(days=1))
 
 
+def for_quarter[T](targets: Mapping[int, tuple[T, T, T, T]], quarter: Quarter) -> T | None:
+    """``quarter``'s value in a strategy table (a year's four, Q1 first): the
+    one lookup every target reads (minutes, no-shows, active mentors); null
+    for a year the table does not have."""
+    values = targets.get(quarter.year)
+    return None if values is None else values[quarter.number - 1]
+
+
 def quarter_target(quarter: Quarter) -> int | None:
-    targets = MINUTES_TARGETS.get(quarter.year)
-    return None if targets is None else targets[quarter.number - 1]
+    return for_quarter(MINUTES_TARGETS, quarter)
 
 
 def year_target(year: int) -> int | None:

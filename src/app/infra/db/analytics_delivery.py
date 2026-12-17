@@ -54,7 +54,9 @@ def _cancelled_late(notice: dt.timedelta, by: str) -> Any:
     return and_(Session.status == SessionStatus.CANCELLED, late)
 
 
-def _reasons(notice: dt.timedelta) -> dict[MissedKey, Any]:
+def reasons(notice: dt.timedelta) -> dict[MissedKey, Any]:
+    """Each missed reason as a predicate over `sessions`: decision 384's, and
+    decision 385's reliability reads the same ones."""
     no_show = Session.status == SessionStatus.NO_SHOW
     mentor, mentee = missed_by(Session.mentor_id), missed_by(Session.mentee_id)
     return {
@@ -70,10 +72,10 @@ def _reasons(notice: dt.timedelta) -> dict[MissedKey, Any]:
 
 def measures(notice: dt.timedelta) -> list[Measure]:
     """Delivered, then each of `MISSED_KEYS`, as measures of a window."""
-    reasons = _reasons(notice)
+    by_reason = reasons(notice)
 
     def reason(key: MissedKey) -> Measure:
-        return lambda window: started(window, reasons[key])
+        return lambda window: started(window, by_reason[key])
 
     return [completed_in, *(reason(key) for key in MISSED_KEYS)]
 

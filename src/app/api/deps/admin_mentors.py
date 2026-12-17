@@ -13,6 +13,7 @@ from uuid import UUID
 from fastapi import Depends, Query
 
 from app.api.deps.core import QueueViewerDep, SessionDep
+from app.api.deps.sessions import RefundPolicyDep
 from app.api.schemas.admin_mentors import (
     AdminMentorRead,
     AdminMentorRowRead,
@@ -43,9 +44,11 @@ async def admin_mentor_rows(
     return [AdminMentorRowRead.from_row(row, now) for row in rows]
 
 
-async def admin_mentor(user_id: UUID, _: QueueViewerDep, session: SessionDep) -> AdminMentorRead:
+async def admin_mentor(
+    user_id: UUID, _: QueueViewerDep, session: SessionDep, refunds: RefundPolicyDep
+) -> AdminMentorRead:
     now = dt.datetime.now(dt.UTC)
-    row = await mentor_detail(session, user_id, now=now)
+    row = await mentor_detail(session, user_id, now=now, notice=refunds.mentee_cancel_notice)
     if row is None:
         raise NotFoundError("no such mentor")
     return AdminMentorRead.from_row(row, now)

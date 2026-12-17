@@ -350,6 +350,16 @@ async def test_the_drawer_shows_every_section(
         "missed_by_mentor": 1,
         "show_up_rate": 67,
         "show_up_tier": "needs_attention",
+        # Decision 385: the mentor's miss was settled on Join presses, not seen
+        # by a provider, so reliability does not count it; under 5, no score.
+        "reliability": {
+            "score": None,
+            "kept": 2,
+            "missed": 0,
+            "mentor_absent": 0,
+            "late_cancel": 0,
+            "expired": 0,
+        },
     }
     assert [(b["id"], b["outcome"]) for b in body["recent_bookings"]] == [
         (str(soon), "upcoming"),
