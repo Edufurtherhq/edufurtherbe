@@ -178,6 +178,8 @@ ADDED = {
     "AnalyticsSessionsRead": ("delivery", "least_reliable"),
     # Mentor reliability on the drawer (decision 385).
     "AdminMentorStatsRead": ("reliability",),
+    # What the mentor missed, by kind (decision 385, the drawer's design).
+    "ReliabilityRead": ("mentor_absent", "late_cancel", "expired"),
     # Delivering mentors and help areas (decision 386).
     "AnalyticsSupplyRead": ("by_help_area", "mentors"),
     # The first full day of recorded activity (decision 343).

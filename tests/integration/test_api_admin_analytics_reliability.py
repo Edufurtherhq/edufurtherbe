@@ -33,7 +33,7 @@ async def observed(conn: Any, session: UUID, evidence: str) -> None:
 
 
 async def week_of(conn: Any, mentor: UUID, mentee: UUID) -> None:
-    """Kept 4, missed 4, and four sessions that count for neither."""
+    """Kept 4, missed 6, and four sessions that count for neither."""
     for day in (2, 3, 4):
         await booked(conn, mentor, mentee, "completed", at(day))
     # Only the mentee missed: the mentor kept it.
@@ -79,7 +79,9 @@ async def week_of(conn: Any, mentor: UUID, mentee: UUID) -> None:
         start,
         cancelled=("user", mentee, start - dt.timedelta(hours=1)),
     )
-    await booked(conn, mentor, mentee, "expired", at(7, 12))
+    # Three never answered, so each kind of miss has its own count.
+    for hour in (12, 16, 18):
+        await booked(conn, mentor, mentee, "expired", at(7, hour))
     # Migrated from the legacy app: not counted, even completed.
     legacy = await booked(conn, mentor, mentee, "completed", at(4, 12))
     await conn.execute(
@@ -111,8 +113,24 @@ async def test_the_drawer_scores_what_the_mentor_kept_and_missed(
             f"/api/v1/admin/mentors/{few}", headers={"Authorization": f"Bearer {token}"}
         )
     assert scored.status_code == 200, scored.text
-    assert scored.json()["stats"]["reliability"] == {"score": 50.0, "kept": 4, "missed": 4}
-    assert short.json()["stats"]["reliability"] == {"score": None, "kept": 4, "missed": 0}
+    assert scored.json()["stats"]["reliability"] == {
+        "score": 40.0,
+        "kept": 4,
+        "missed": 6,
+        # The split sums to `missed`: two absences Daily saw, one late cancel,
+        # three requests never answered.
+        "mentor_absent": 2,
+        "late_cancel": 1,
+        "expired": 3,
+    }
+    assert short.json()["stats"]["reliability"] == {
+        "score": None,
+        "kept": 4,
+        "missed": 0,
+        "mentor_absent": 0,
+        "late_cancel": 0,
+        "expired": 0,
+    }
 
 
 async def test_sessions_lists_the_least_reliable_in_the_window(
@@ -140,7 +158,7 @@ async def test_sessions_lists_the_least_reliable_in_the_window(
     assert answer.status_code == 200, answer.text
     listed = answer.json()["least_reliable"]
     assert [(m["mentor_id"], m["score"], m["kept"], m["missed"]) for m in listed] == [
-        (str(shaky), 50.0, 4, 4),
+        (str(shaky), 40.0, 4, 6),
         (str(steady), 100.0, 5, 0),
     ]
     assert set(listed[0]) == {"mentor_id", "first_name", "last_name", "score", "kept", "missed"}

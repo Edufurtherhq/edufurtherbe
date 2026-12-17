@@ -15,17 +15,26 @@ from app.domain.analytics_reliability import (
 
 def test_reliability_is_kept_over_counted_from_five() -> None:
     assert MIN_COUNTED == 5
-    four_of_seven = reliability(kept=4, missed=3)
+    four_of_seven = reliability(kept=4, mentor_absent=1, late_cancel=1, expired=1)
     assert (four_of_seven.kept, four_of_seven.missed, four_of_seven.score) == (4, 3, 57.1)
-    assert reliability(kept=3, missed=1).score is None
-    assert reliability(kept=5, missed=0).score == 100.0
+    assert reliability(kept=3, expired=1).score is None
+    assert reliability(kept=5).score == 100.0
     # Halves round up, as `rate` does: 7 of 8 is 87.5, 1 of 8 kept is 12.5.
-    assert reliability(kept=1, missed=7).score == 12.5
+    assert reliability(kept=1, mentor_absent=7).score == 12.5
+
+
+def test_missed_is_the_sum_of_its_kinds() -> None:
+    split = reliability(kept=2, mentor_absent=3, late_cancel=5, expired=7)
+    assert (split.mentor_absent, split.late_cancel, split.expired) == (3, 5, 7)
+    assert split.missed == 15
 
 
 def mentor(name: str, kept: int, missed: int) -> ReliableMentor:
     return ReliableMentor(
-        mentor_id=uuid4(), first_name=name, last_name=None, reliability=reliability(kept, missed)
+        mentor_id=uuid4(),
+        first_name=name,
+        last_name=None,
+        reliability=reliability(kept, mentor_absent=missed),
     )
 
 
