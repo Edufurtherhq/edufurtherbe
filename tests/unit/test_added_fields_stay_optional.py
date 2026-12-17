@@ -182,6 +182,8 @@ ADDED = {
     "ReliabilityRead": ("mentor_absent", "late_cancel", "expired"),
     # Delivering mentors and help areas (decision 386).
     "AnalyticsSupplyRead": ("by_help_area", "mentors"),
+    # The previous period, for the change lines under the two tiles.
+    "SupplyMentorsRead": ("active_previous", "top_share_previous"),
     # The first full day of recorded activity (decision 343).
     "ActiveMembersRead": ("history_from",),
 }
