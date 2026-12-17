@@ -55,7 +55,13 @@ from app.infra.db.predicates import live
 from app.infra.db.qualifications import top_qualification
 from app.infra.db.room_stays import in_room
 from app.infra.db.session_answer_rows import answer_previews
-from app.infra.db.session_stats import MENTEE, attendance_rate, attendance_sessions, canceller
+from app.infra.db.session_stats import (
+    MENTEE,
+    attendance_rate,
+    attendance_sessions,
+    canceller,
+    newest_cancellation,
+)
 
 __all__ = [
     "cancelled_by",
@@ -75,17 +81,9 @@ def cancelled_by() -> Any:
     reads it too, to say who a refunded cancellation was by (decision 299). Correlated
     rather than joined, so a page is not multiplied; served by
     `ix_session_events_session`."""
-    newest = (
-        select(canceller(SessionEvent.actor_id, SessionEvent.actor_type, other=None))
-        .where(
-            SessionEvent.session_id == Session.id,
-            SessionEvent.to_status == SessionStatus.CANCELLED,
-        )
-        .order_by(SessionEvent.created_at.desc(), SessionEvent.id.desc())
-        .limit(1)
-        .correlate(Session)
-        .scalar_subquery()
-    )
+    newest = newest_cancellation(
+        canceller(SessionEvent.actor_id, SessionEvent.actor_type, other=None)
+    ).scalar_subquery()
     return case((Session.status == SessionStatus.CANCELLED, newest), else_=None).label(
         "cancelled_by"
     )

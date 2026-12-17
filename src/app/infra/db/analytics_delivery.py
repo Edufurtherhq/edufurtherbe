@@ -3,10 +3,10 @@
 The rules are `domain.analytics_delivery`; this module turns each reason into a
 predicate over `sessions` from the rules that already exist: who missed is
 `session_stats.missed_by` on each party's row, who cancelled is
-`session_stats.canceller` on the newest `cancelled` event (as
-`session_stats.cancellations` reads it), and a session is placed and scoped by
-`analytics_sessions.started`. Every reason is a `Measure`, so one statement reads
-any number of windows (`analytics_scope.per_window_each`).
+`session_stats.canceller` on `session_stats.newest_cancellation`, and a session
+is placed and scoped by `analytics_sessions.started`. Every reason is a
+`Measure`, so one statement reads any number of windows
+(`analytics_scope.per_window_each`).
 """
 
 from __future__ import annotations
@@ -15,9 +15,8 @@ import datetime as dt
 from collections.abc import Sequence
 from typing import Any
 
-from sqlalchemy import and_, exists, not_, or_, select
+from sqlalchemy import and_, not_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased
 
 from app.domain.analytics_delivery import MISSED_KEYS, MissedKey
 from app.domain.enums import SessionStatus
@@ -25,39 +24,31 @@ from app.domain.mentor_stats import Window
 from app.infra.db.analytics_scope import Measure, per_window_each
 from app.infra.db.analytics_sessions import completed_in, started
 from app.infra.db.models.sessions import Session, SessionEvent
-from app.infra.db.session_stats import BY_MENTEE, BY_MENTOR, canceller, missed_by
-
-_NEWER = aliased(SessionEvent, name="newer_cancellation")
+from app.infra.db.session_stats import (
+    BY_MENTEE,
+    BY_MENTOR,
+    canceller,
+    missed_by,
+    newest_cancellation,
+)
 
 
 def _cancelled_late(notice: dt.timedelta, by: str) -> Any:
-    """Cancelled by ``by`` with less than ``notice`` to go, on the newest
-    `cancelled` event: exactly ``notice`` is in time, as the refund rule has it."""
-    event = SessionEvent
-    newer = exists(
-        select(_NEWER.id).where(
-            # The event's own session: `Session` here would not correlate
-            # through the explicit `correlate` below and cross-join instead.
-            _NEWER.session_id == event.session_id,
-            _NEWER.to_status == SessionStatus.CANCELLED,
-            or_(
-                _NEWER.created_at > event.created_at,
-                and_(_NEWER.created_at == event.created_at, _NEWER.id > event.id),
-            ),
-        )
-    )
+    """Cancelled by ``by`` with less than ``notice`` to go, judged on the newest
+    `cancelled` event (`newest_cancellation`): exactly ``notice`` is in time, as
+    the refund rule has it."""
+    newest = newest_cancellation(
+        SessionEvent.actor_id, SessionEvent.actor_type, SessionEvent.created_at
+    ).subquery("newest_cancellation")
     late = (
-        select(event.id)
+        select(newest.c.created_at)
+        .select_from(newest)
         .where(
-            event.session_id == Session.id,
-            event.to_status == SessionStatus.CANCELLED,
+            canceller(newest.c.actor_id, newest.c.actor_type) == by,
             # `+` binds ``notice`` as an interval; `starts_at - notice` binds it
             # as a timestamp and matches nothing.
-            event.created_at + notice > Session.starts_at,
-            canceller(event.actor_id, event.actor_type) == by,
-            not_(newer),
+            newest.c.created_at + notice > Session.starts_at,
         )
-        .correlate(Session)
         .exists()
     )
     return and_(Session.status == SessionStatus.CANCELLED, late)

@@ -137,6 +137,36 @@ async def test_delivery_counts_each_due_session_under_one_reason(
             cancelled=("admin", mentor, start - dt.timedelta(hours=1)),
         )
         await booked(conn, mentor, mentee, "expired", at(7))
+        # The newest cancel decides: the mentee's late cancel was overtaken by
+        # an admin's, so nobody missed it.
+        start = at(4, 18)
+        twice = await booked(
+            conn,
+            mentor,
+            mentee,
+            "cancelled",
+            start,
+            cancelled=("user", mentee, start - dt.timedelta(hours=2)),
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO session_events (session_id, from_status, to_status, actor_type, "
+                "actor_id, created_at) VALUES (:s, 'cancelled', 'cancelled', 'admin', :a, :at)"
+            ),
+            {"s": twice, "a": mentor, "at": start - dt.timedelta(hours=1)},
+        )
+        # Cancelled after it began: late, as the refund rule has it.
+        start = at(7, 6)
+        await booked(
+            conn,
+            mentor,
+            mentee,
+            "cancelled",
+            start,
+            cancelled=("user", mentee, start + dt.timedelta(minutes=20)),
+        )
+        # The previous week: one held, so the comparison lines up.
+        await booked(conn, mentor, mentee, "completed", at(28, month=10))
         # Outside the week: not due.
         await booked(conn, mentor, mentee, "completed", at(10))
         await booked(conn, mentor, mentee, "confirmed", at(7, 20))
@@ -153,16 +183,16 @@ async def test_delivery_counts_each_due_session_under_one_reason(
         )
     assert answer.status_code == 200, answer.text
     delivery = answer.json()["delivery"]
-    assert delivery["due"] == {"value": 8, "previous": 0}
-    assert delivery["delivered"] == {"value": 1, "previous": 0}
-    assert delivery["rate"] == {"value": 12.5, "previous": None}
+    assert delivery["due"] == {"value": 9, "previous": 1}
+    assert delivery["delivered"] == {"value": 1, "previous": 1}
+    assert delivery["rate"] == {"value": 11.1, "previous": 100.0}
     assert delivery["missed"] == {
         "mentor_absent": {"value": 1, "previous": 0},
         "mentee_absent": {"value": 1, "previous": 0},
         "both_absent": {"value": 1, "previous": 0},
         "unrecorded": {"value": 1, "previous": 0},
         "late_cancel_mentor": {"value": 1, "previous": 0},
-        "late_cancel_mentee": {"value": 1, "previous": 0},
+        "late_cancel_mentee": {"value": 2, "previous": 0},
         "expired": {"value": 1, "previous": 0},
     }
     # 2026 has no target.
