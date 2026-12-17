@@ -24,7 +24,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from fractions import Fraction
 from itertools import pairwise
 from types import MappingProxyType
-from typing import Literal, get_args
+from typing import TYPE_CHECKING, Literal, get_args
 
 from app.core.errors import AnalyticsWindowError
 from app.domain.accounts import UNLISTED_ON_DELETION
@@ -43,6 +43,9 @@ from app.domain.enums import (
     UnlistedReason,
 )
 from app.domain.mentor_stats import Window
+
+if TYPE_CHECKING:
+    from app.domain.analytics_minutes import Minutes
 
 #: The presets the window control offers, in days ending today.
 PRESETS: Mapping[str, int] = MappingProxyType({"7d": 7, "30d": 30, "90d": 90})
@@ -640,6 +643,8 @@ class OverviewTab:
     sub_tracks: SubTracks
     features: list[Feature]
     active_members: ActiveMembers
+    #: Decision 383.
+    minutes: Minutes
 
 
 @dataclass(frozen=True, slots=True)

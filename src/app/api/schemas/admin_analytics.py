@@ -43,6 +43,7 @@ from app.domain.analytics_behaviour import (
     FunnelName,
     FunnelTab,
 )
+from app.domain.analytics_minutes import Minutes
 from app.domain.enums import (
     FunnelFigureUnit,
     FunnelLayer,
@@ -211,6 +212,81 @@ class NorthStarRead(BaseModel):
     )
 
 
+_PACE = {
+    "target": "Minutes to deliver over the whole span; null for a year with no targets.",
+    "delivered": "Minutes delivered from its first day through the window's last day.",
+    "expected_by_now": (
+        "Where the plan expects to be by the window's last day; null without a target. "
+        "A quarter: its target pro rata by whole days, rounded down. A year: every "
+        "earlier quarter's whole target plus this quarter's figure (the plan is "
+        "back-loaded)."
+    ),
+    "on_pace": "`delivered` is at least `expected_by_now`; null without a target.",
+}
+
+
+class PaceRead(BaseModel):
+    target: int | None = Field(description=_PACE["target"])
+    delivered: int = Field(description=_PACE["delivered"])
+    expected_by_now: int | None = Field(description=_PACE["expected_by_now"])
+    on_pace: bool | None = Field(description=_PACE["on_pace"])
+
+
+class QuarterPaceRead(PaceRead):
+    """The calendar quarter holding the window's last day, in the viewer's zone."""
+
+    label: str = Field(description="`YYYY-Qn`, e.g. `2027-Q1`.")
+    first: date
+    last: date
+
+
+class YearPaceRead(PaceRead):
+    """The calendar year holding the window's last day, in the viewer's zone."""
+
+    year: int
+
+
+class MinutesRead(BaseModel):
+    """Minutes delivered, the lead number (decision 383): each completed
+    session's longer of booked and measured minutes (decision 281), over the
+    sessions `north_star.completed` counts. Targets exist for 2027 only."""
+
+    delivered: MetricRead
+    series: list[SeriesPointRead] = Field(
+        description="Minutes per bucket, on `north_star.series`' buckets, oldest first."
+    )
+    quarter: QuarterPaceRead
+    year: YearPaceRead
+
+    @classmethod
+    def of(cls, minutes: Minutes) -> MinutesRead:
+        quarter = minutes.quarter.quarter
+        q, y = minutes.quarter.pace, minutes.year.pace
+        return cls(
+            delivered=MetricRead.of(minutes.delivered),
+            series=[
+                SeriesPointRead(start=p.start, value=p.value, previous=p.previous)
+                for p in minutes.series
+            ],
+            quarter=QuarterPaceRead(
+                label=quarter.label,
+                first=quarter.first,
+                last=quarter.last,
+                target=q.target,
+                delivered=q.delivered,
+                expected_by_now=q.expected_by_now,
+                on_pace=q.on_pace,
+            ),
+            year=YearPaceRead(
+                year=minutes.year.year,
+                target=y.target,
+                delivered=y.delivered,
+                expected_by_now=y.expected_by_now,
+                on_pace=y.on_pace,
+            ),
+        )
+
+
 class SubTracksRead(BaseModel):
     unique_mentees: MetricRead
     mentors_delivered: MetricRead
@@ -377,6 +453,13 @@ class AnalyticsOverviewRead(SectionRead):
             "Star's points (decision 343). Always sent."
         ),
     )
+    minutes: MinutesRead | None = Field(
+        default=None,
+        description=(
+            "Minutes delivered and their pace against the quarter's and the year's "
+            "targets (decision 383). Always sent."
+        ),
+    )
 
     @classmethod
     def of(cls, period: Period, alerts: list[Alert], tab: OverviewTab) -> AnalyticsOverviewRead:
@@ -410,6 +493,7 @@ class AnalyticsOverviewRead(SectionRead):
                 for feature in tab.features
             ],
             active_members=ActiveMembersRead.of(tab.active_members),
+            minutes=MinutesRead.of(tab.minutes),
         )
 
 

@@ -474,3 +474,77 @@ async def test_tz_reads_the_days_in_that_zone_and_keys_the_cache(
     assert bad.status_code == 422
     assert bad.json()["type"] == "/problems/analytics-window"
     assert bad.json()["errors"][0]["pointer"] == "/query/tz"
+
+
+@pytest.mark.usefixtures("platform")
+async def test_overview_minutes_are_the_completed_sessions_counted_minutes(
+    db_engine: AsyncEngine, api_storage: SupabaseStorage | None
+) -> None:
+    """Decision 383: the minutes of the sessions `north_star.completed` counts,
+    each the longer of booked and measured (decision 281). The no-show and the
+    admin's session add nothing."""
+    async with db_engine.begin() as conn:
+        # R1 was measured at 45 of its 30 booked; the move ran short, 20 of 30.
+        await conn.execute(
+            text(
+                "UPDATE sessions SET measured_minutes = CASE WHEN starts_at < :cut "
+                "THEN 20 ELSE 45 END WHERE status = 'completed' "
+                "AND mentor_id = (SELECT mentor_id FROM sessions WHERE status = 'no_show')"
+            ),
+            {"cut": ago(1, 12)},
+        )
+    body = await read(db_engine, api_storage, "overview", window="7d")
+    minutes = body["minutes"]
+    assert minutes["delivered"] == {"value": 75, "previous": 0}
+    star = body["north_star"]["series"]
+    assert [p["start"] for p in minutes["series"]] == [p["start"] for p in star]
+    assert sum(p["value"] for p in minutes["series"]) == 75
+    assert all(p["previous"] == 0 for p in minutes["series"])
+
+    plain = await read(db_engine, api_storage, "overview", window="7d", compare="false")
+    assert plain["minutes"]["delivered"]["previous"] is None
+    assert all(p["previous"] is None for p in plain["minutes"]["series"])
+
+
+async def test_minutes_to_date_run_from_the_quarter_and_the_year_to_the_last_day(
+    db_engine: AsyncEngine, api_storage: SupabaseStorage | None
+) -> None:
+    """Quarter and year to date end with the range's last day, not today: a
+    session after it counts in neither. 2026 has no target, so no pace."""
+    async with db_engine.begin() as conn:
+        mentor, mentee = await person(conn), await person(conn)
+        for day, minutes in (
+            (dt.date(2026, 9, 30), 45),  # Q3: the year only
+            (dt.date(2026, 10, 5), 60),  # Q4, before the range
+            (dt.date(2026, 11, 3), 30),  # in the range
+            (dt.date(2026, 11, 20), 90),  # after the range's last day
+        ):
+            at = dt.datetime.combine(day, dt.time(9), tzinfo=dt.UTC)
+            held = await session_row(
+                conn, mentor, mentee, status="completed", created=at, starts=at
+            )
+            await conn.execute(
+                text("UPDATE sessions SET duration_minutes = :d WHERE id = :s"),
+                {"d": minutes, "s": held},
+            )
+    body = await read(
+        db_engine, api_storage, "overview", **{"from": "2026-11-01", "to": "2026-11-07"}
+    )
+    minutes = body["minutes"]
+    assert minutes["delivered"] == {"value": 30, "previous": 0}
+    assert minutes["quarter"] == {
+        "label": "2026-Q4",
+        "first": "2026-10-01",
+        "last": "2026-12-31",
+        "target": None,
+        "delivered": 90,
+        "expected_by_now": None,
+        "on_pace": None,
+    }
+    assert minutes["year"] == {
+        "year": 2026,
+        "target": None,
+        "delivered": 135,
+        "expected_by_now": None,
+        "on_pace": None,
+    }
