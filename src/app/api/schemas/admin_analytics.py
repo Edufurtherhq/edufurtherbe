@@ -44,6 +44,7 @@ from app.domain.analytics_behaviour import (
     FunnelTab,
 )
 from app.domain.analytics_delivery import Delivery
+from app.domain.analytics_mentors import MentorSupply
 from app.domain.analytics_minutes import Minutes
 from app.domain.enums import (
     FunnelFigureUnit,
@@ -233,12 +234,16 @@ class PaceRead(BaseModel):
     on_pace: bool | None = Field(description=_PACE["on_pace"])
 
 
-class QuarterPaceRead(PaceRead):
+class QuarterRead(BaseModel):
     """The calendar quarter holding the window's last day, in the viewer's zone."""
 
     label: str = Field(description="`YYYY-Qn`, e.g. `2027-Q1`.")
     first: date
     last: date
+
+
+class QuarterPaceRead(PaceRead, QuarterRead):
+    """The calendar quarter holding the window's last day, in the viewer's zone."""
 
 
 class YearPaceRead(PaceRead):
@@ -767,6 +772,62 @@ _PLACES = (
 )
 
 
+class ActiveQuarterRead(QuarterRead):
+    """Active mentors so far in the quarter holding the window's last day."""
+
+    active: int = Field(
+        description="Mentors with a completed session from `first` through the window's last day."
+    )
+    target: int | None = Field(
+        description=(
+            "The strategy's active mentors for the quarter (2027: 25, 40, 60, 80); "
+            "null without one."
+        )
+    )
+    reached: bool | None = Field(description="`active` is at least `target`; null without one.")
+
+
+class SupplyMentorsRead(BaseModel):
+    """Who delivered in the window, and who could have (decision 386)."""
+
+    active: int = Field(
+        description=(
+            "Mentors with at least one completed session starting in the window, each counted once."
+        )
+    )
+    approved: int = Field(description="Approved mentors now, listed or not.")
+    bookable: int = Field(description="Mentors taking bookings now.")
+    sessions_per_mentor: float | None = Field(
+        description="Completed sessions over `active`, one decimal; null with none active."
+    )
+    top_share: float | None = Field(
+        description=(
+            "The ten mentors with the most minutes' share of all minutes delivered "
+            "in the window, a percentage to one decimal; null with no minutes."
+        )
+    )
+    quarter: ActiveQuarterRead
+
+    @classmethod
+    def of(cls, mentors: MentorSupply) -> SupplyMentorsRead:
+        quarter = mentors.quarter
+        return cls(
+            active=mentors.active,
+            approved=mentors.approved,
+            bookable=mentors.bookable,
+            sessions_per_mentor=mentors.sessions_per_mentor,
+            top_share=mentors.top_share,
+            quarter=ActiveQuarterRead(
+                label=quarter.quarter.label,
+                first=quarter.quarter.first,
+                last=quarter.quarter.last,
+                active=quarter.active,
+                target=quarter.target,
+                reached=quarter.reached,
+            ),
+        )
+
+
 class AnalyticsSupplyRead(SectionRead):
     """The Supply tab."""
 
@@ -799,6 +860,18 @@ class AnalyticsSupplyRead(SectionRead):
             "mentors who studied there. " + _PLACES
         )
     )
+    by_help_area: list[SupplyPlaceRead] | None = Field(
+        default=None,
+        description=(
+            "Help areas (`key` is the service offering's slug): mentees who need "
+            "each, and bookable mentors who offer it. Every area with a mentee, "
+            "ordered as `by_country`. Now, whatever the window. Always sent "
+            "(decision 386)."
+        ),
+    )
+    mentors: SupplyMentorsRead | None = Field(
+        default=None, description="Delivering mentors (decision 386). Always sent."
+    )
 
     @classmethod
     def of(cls, period: Period, alerts: list[Alert], tab: SupplyTab) -> AnalyticsSupplyRead:
@@ -816,6 +889,8 @@ class AnalyticsSupplyRead(SectionRead):
             unlisted=tab.unlisted,
             by_country=[SupplyPlaceRead.of(place) for place in tab.by_country],
             by_school=[SupplyPlaceRead.of(place) for place in tab.by_school],
+            by_help_area=[SupplyPlaceRead.of(place) for place in tab.by_help_area],
+            mentors=SupplyMentorsRead.of(tab.mentors),
         )
 
 

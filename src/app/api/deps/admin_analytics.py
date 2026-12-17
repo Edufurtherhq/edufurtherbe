@@ -333,7 +333,7 @@ AnalyticsGrowthDep = Annotated[AnalyticsGrowthRead, Depends(analytics_growth)]
 async def analytics_supply(
     request: Request, ask: AnalyticsAskDep, alerts: AlertsDep, session: SessionDep
 ) -> AnalyticsSupplyRead:
-    tab = await _cached(request, "supply", ask, lambda: supply_tab(session, ask.period.window))
+    tab = await _cached(request, "supply", ask, lambda: supply_tab(session, ask.period))
     return AnalyticsSupplyRead.of(ask.period, alerts, tab)
 
 

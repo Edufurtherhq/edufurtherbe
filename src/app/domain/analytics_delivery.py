@@ -24,7 +24,7 @@ from types import MappingProxyType
 from typing import Literal, get_args
 
 from app.domain.analytics import PLATFORM_TZ, Alert, AlertLink, Metric, Period
-from app.domain.analytics_minutes import quarter_of
+from app.domain.analytics_minutes import for_quarter, quarter_of
 from app.domain.availability import local_day_start
 
 #: The highest missed share each quarter may run at, in percent, Q1 first.
@@ -50,8 +50,7 @@ ALERT_MIN_DUE = 10
 
 
 def missed_target(day: dt.date) -> float | None:
-    targets = MISSED_TARGETS.get(day.year)
-    return None if targets is None else targets[quarter_of(day).number - 1]
+    return for_quarter(MISSED_TARGETS, quarter_of(day))
 
 
 def missed_share(delivered: int, due: int) -> float | None:

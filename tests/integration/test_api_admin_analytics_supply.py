@@ -281,7 +281,13 @@ async def test_an_empty_platform_reads_zeros_and_no_median(
         "unlisted",
         "by_country",
         "by_school",
+        "by_help_area",
+        "mentors",
     }
+    assert body["by_help_area"] == []
+    assert body["mentors"]["active"] == 0
+    assert body["mentors"]["sessions_per_mentor"] is None
+    assert body["mentors"]["top_share"] is None
 
 
 async def test_switched_off_the_supply_tab_is_a_404(
