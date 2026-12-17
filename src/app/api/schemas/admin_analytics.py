@@ -450,7 +450,7 @@ class AnalyticsOverviewRead(SectionRead):
 
     north_star: NorthStarRead
     sub_tracks: SubTracksRead
-    features: list[FeatureRead] = Field(description="Always all seven, in a fixed order.")
+    features: list[FeatureRead] = Field(description="Always all of them, in a fixed order.")
     active_members: ActiveMembersRead | None = Field(
         default=None,
         description=(

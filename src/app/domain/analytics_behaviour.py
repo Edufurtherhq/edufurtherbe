@@ -188,6 +188,9 @@ MENTOR_ACTIVATED_WITHIN = dt.timedelta(days=30)
 #: anchors kept on purpose: the funnel counts from onboarding (founder,
 #: decision 338), Overview's mentee activation from sign-up (an existing metric).
 MENTEE_ACTIVATED_WITHIN = dt.timedelta(days=14)
+#: How long a new mentee has to ask for a first session (decision 387): every
+#: mentee who booked since the cutover did so inside the first week.
+MENTEE_BOOKED_WITHIN = dt.timedelta(days=7)
 
 FUNNELS: Mapping[FunnelName, Funnel] = MappingProxyType(
     {
