@@ -80,3 +80,40 @@ def test_standing_windows_start_with_the_quarter_and_the_year() -> None:
     quarter, year = m.to_date(dt.date(2027, 5, 9))
     assert quarter == (dt.date(2027, 4, 1), dt.date(2027, 5, 10))
     assert year == (dt.date(2027, 1, 1), dt.date(2027, 5, 10))
+
+
+def test_the_response_carries_a_2027_target_and_its_pace() -> None:
+    """2027 cannot be asked for over HTTP before 2027, so the mapping of real
+    targets is checked here."""
+    from app.api.schemas.admin_analytics import MinutesRead
+    from app.domain.analytics import Metric, SeriesPoint
+
+    quarter, year = m.standing(dt.date(2027, 1, 31), quarter_delivered=6_000, year_delivered=6_000)
+    body = MinutesRead.of(
+        m.Minutes(
+            delivered=Metric(value=1_200, previous=900),
+            series=[SeriesPoint(start=dt.date(2027, 1, 25), value=1_200, previous=900)],
+            quarter=quarter,
+            year=year,
+        )
+    ).model_dump(mode="json")
+    assert body == {
+        "delivered": {"value": 1_200, "previous": 900},
+        "series": [{"start": "2027-01-25", "value": 1_200, "previous": 900}],
+        "quarter": {
+            "label": "2027-Q1",
+            "first": "2027-01-01",
+            "last": "2027-03-31",
+            "target": 15_000,
+            "delivered": 6_000,
+            "expected_by_now": 5_166,
+            "on_pace": True,
+        },
+        "year": {
+            "year": 2027,
+            "target": 100_000,
+            "delivered": 6_000,
+            "expected_by_now": 8_493,
+            "on_pace": False,
+        },
+    }

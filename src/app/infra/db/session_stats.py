@@ -564,6 +564,15 @@ def counted_minutes() -> Any:
     return func.greatest(Session.duration_minutes, Session.measured_minutes)
 
 
+def minutes_total(among: Any = None) -> Any:
+    """`counted_minutes()` summed over the sessions a statement reads, or
+    those matching ``among`` (a `FILTER`). `SUM` over no rows is `NULL`; zero
+    is the real answer, and a nullable count makes every client write the
+    same fallback."""
+    total = func.sum(counted_minutes())
+    return func.coalesce(total if among is None else total.filter(among), 0)
+
+
 def _held_figures(counterpart: Any, among: Any = None) -> tuple[Any, Any, Any]:
     """Count, counted minutes and distinct ``counterpart`` of the sessions a
     statement reads, or of those matching ``among`` (a `FILTER`, so several
@@ -575,9 +584,7 @@ def _held_figures(counterpart: Any, among: Any = None) -> tuple[Any, Any, Any]:
 
     return (
         of(func.count()),
-        # `SUM` over no rows is `NULL`; zero is the real answer, and a nullable
-        # count makes every client write the same fallback.
-        func.coalesce(of(func.sum(counted_minutes())), 0),
+        minutes_total(among),
         of(func.count(func.distinct(counterpart))),
     )
 
