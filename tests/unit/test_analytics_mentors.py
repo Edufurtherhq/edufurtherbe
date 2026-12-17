@@ -34,11 +34,15 @@ def test_top_share_is_the_ten_biggest_over_all_minutes() -> None:
     # Order does not matter; ten or fewer is everything.
     assert top_share([5, 30, 15]) == 100.0
     assert top_share([]) is None
+    # Halves round up, as `rate` does: the top ten hold 530 of 800, 66.25%.
+    assert top_share([53] * 15 + [5]) == 66.3
     assert top_share([0, 0]) is None
 
 
 def test_per_mentor_is_one_decimal_and_null_without_mentors() -> None:
     assert per_mentor(7, 3) == 2.3
+    # Halves round up, as every other analytics figure does (`ratio`).
+    assert per_mentor(5, 4) == 1.3
     assert per_mentor(0, 0) is None
 
 

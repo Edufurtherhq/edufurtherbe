@@ -242,7 +242,7 @@ class QuarterRead(BaseModel):
     last: date
 
 
-class QuarterPaceRead(PaceRead, QuarterRead):
+class QuarterPaceRead(QuarterRead, PaceRead):
     """The calendar quarter holding the window's last day, in the viewer's zone."""
 
 

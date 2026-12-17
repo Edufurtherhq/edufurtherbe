@@ -16,6 +16,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
 
+from app.domain.analytics import rate, ratio
 from app.domain.analytics_minutes import Quarter, for_quarter
 
 #: Active mentors to reach in each quarter, Q1 first (EduFurther strategy,
@@ -29,18 +30,15 @@ TOP_MENTORS = 10
 
 
 def top_share(minutes_by_mentor: Sequence[int]) -> float | None:
-    """The busiest `TOP_MENTORS` mentors' minutes over everyone's, a
-    percentage to one decimal; null with no minutes."""
-    total = sum(minutes_by_mentor)
-    if total == 0:
-        return None
+    """The busiest `TOP_MENTORS` mentors' minutes over everyone's, as `rate`
+    has it; null with no minutes."""
     top = sum(sorted(minutes_by_mentor, reverse=True)[:TOP_MENTORS])
-    return round(100 * top / total, 1)
+    return rate(top, sum(minutes_by_mentor))
 
 
 def per_mentor(sessions: int, mentors: int) -> float | None:
     """Completed sessions per active mentor, one decimal; null with none."""
-    return None if mentors == 0 else round(sessions / mentors, 1)
+    return ratio(sessions, mentors, 1)
 
 
 @dataclass(frozen=True, slots=True)

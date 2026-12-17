@@ -26,7 +26,6 @@ Everyone `analytics_scope` leaves out is left out of every figure.
 
 from __future__ import annotations
 
-import datetime as dt
 from typing import Any
 
 from sqlalchemy import Float, cast, func, or_, select
@@ -43,7 +42,7 @@ from app.domain.analytics import (
     neediest,
 )
 from app.domain.analytics_mentors import MentorSupply, active_quarter, per_mentor, top_share
-from app.domain.analytics_minutes import quarter_of
+from app.domain.analytics_minutes import quarter_of, to_date
 from app.domain.enums import MentorStatusType
 from app.domain.mentor_stats import Window
 from app.infra.db.analytics_scope import counted_user, per_window_each
@@ -93,8 +92,8 @@ async def supply_tab(session: AsyncSession, period: Period) -> SupplyTab:
 
 
 async def _mentors(session: AsyncSession, period: Period) -> MentorSupply:
-    quarter = quarter_of(period.last)
-    so_far = period.between(quarter.first, period.last + dt.timedelta(days=1))
+    (first, after), _ = to_date(period.last)
+    so_far = period.between(first, after)
     window = period.window
     (active, quarter_active), (held, _) = await per_window_each(
         session,
@@ -131,7 +130,7 @@ async def _mentors(session: AsyncSession, period: Period) -> MentorSupply:
         bookable=int(bookable),
         sessions_per_mentor=per_mentor(int(held), int(active)),
         top_share=top_share([int(m) for m in by_mentor]),
-        quarter=active_quarter(quarter, int(quarter_active)),
+        quarter=active_quarter(quarter_of(period.last), int(quarter_active)),
     )
 
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import text
@@ -14,10 +14,11 @@ from tests.integration.factories import (
     make_bookable_mentor,
     make_public_mentor,
 )
-from tests.integration.test_api_admin_analytics import app_for
+from tests.integration.test_api_admin_analytics import a_user, app_for
 from tests.integration.test_api_admin_analytics_delivery import ROOT, at, booked, person
 from tests.integration.test_api_admin_analytics_supply import mentee, profile_deleted
 
+from app.infra.db.demo_seed import DEMO_DOMAIN
 from app.infra.storage.supabase import SupabaseStorage
 from conftest import client_for
 
@@ -134,3 +135,50 @@ async def test_supply_counts_delivering_mentors_and_help_areas(
             "bookable_mentors": 1,
         },
     ]
+
+
+async def supply(
+    engine: AsyncEngine, storage: SupabaseStorage | None, first: str, last: str
+) -> Any:
+    token = await admin_token(engine)
+    async with client_for(app_for(engine, storage)) as client:
+        answer = await client.get(
+            f"{ROOT}/supply",
+            params={"from": first, "to": last},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+    assert answer.status_code == 200, answer.text
+    return answer.json()["mentors"]
+
+
+async def test_top_share_is_per_mentor_and_leaves_admins_and_demos_out(
+    db_engine: AsyncEngine, api_storage: SupabaseStorage | None
+) -> None:
+    admin = await a_user(db_engine, admin=True)
+    demo = await a_user(db_engine, email=f"d-{uuid4()}@{DEMO_DOMAIN}")
+    async with db_engine.begin() as conn:
+        learner = await person(conn)
+        # Eleven mentors: ten at 60 minutes, one at 30. The busiest ten
+        # delivered 600 of 630.
+        for minutes in [60] * 10 + [30]:
+            await completed(conn, await person(conn), learner, at(3), minutes)
+        # An admin's and a demo account's sessions count for nobody.
+        await completed(conn, admin, learner, at(4), 120)
+        await completed(conn, demo, learner, at(4), 120)
+    mentors = await supply(db_engine, api_storage, "2026-11-01", "2026-11-07")
+    assert mentors["active"] == 11
+    assert mentors["top_share"] == 95.2
+    assert mentors["sessions_per_mentor"] == 1.0
+
+
+async def test_the_quarter_counts_from_its_first_day_not_the_window_s(
+    db_engine: AsyncEngine, api_storage: SupabaseStorage | None
+) -> None:
+    async with db_engine.begin() as conn:
+        learner, september, october = [await person(conn) for _ in range(3)]
+        await completed(conn, september, learner, at(29, month=9), 30)
+        await completed(conn, october, learner, at(2, month=10), 30)
+    mentors = await supply(db_engine, api_storage, "2026-09-28", "2026-10-04")
+    assert mentors["active"] == 2
+    assert mentors["quarter"]["label"] == "2026-Q4"
+    assert mentors["quarter"]["active"] == 1
