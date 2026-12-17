@@ -15,6 +15,7 @@ still gets a sensible letter.
 
 from __future__ import annotations
 
+import calendar
 import datetime as dt
 import math
 from collections import Counter
@@ -58,6 +59,7 @@ __all__ = [
     "top_days",
     "top_topic",
     "topic_shares",
+    "weekday_name",
     "with_picks",
     "worth_showing",
 ]
@@ -66,18 +68,20 @@ __all__ = [
 SHARE_FLOOR_PCT = 5
 #: The topics scene shows at most this many.
 TOPICS_SHOWN = 5
-#: A favourite day needs at least this many sessions in the year.
-RHYTHM_FROM = 3
 
 
 def top_days(weekdays: Sequence[int]) -> frozenset[int]:
-    """The ISO weekdays tied for the most sessions, or none below
-    ``RHYTHM_FROM`` sessions: too few to show a pattern. The rhythm scene and
-    the day stamp both read it, so neither claims what the week cannot show."""
-    if sum(weekdays) < RHYTHM_FROM:
+    """The ISO weekdays tied for the most sessions; none in a year without
+    one. Every mentor with a session has a day (owner, 17 Dec: no minimum)."""
+    if not any(weekdays):
         return frozenset()
     most = max(weekdays)
     return frozenset(day for day, n in enumerate(weekdays, start=1) if n == most)
+
+
+def weekday_name(day: int) -> str:
+    """ISO weekday ``day`` (1 Monday) as its English name."""
+    return calendar.day_name[day - 1]
 
 
 def clear_favourite_day(weekdays: Sequence[int]) -> bool:

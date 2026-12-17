@@ -603,11 +603,14 @@ async def test_report_shows_each_mentor_s_final_scenes(
         line for line in capsys.readouterr().out.splitlines() if line.startswith(str(mentor))
     )
     # A light year: no share, no topic, no review, no archetype; words loaded.
-    assert ",envelope member_since contents minutes reach momentum recap goals letter,on," in row
-    # Tier, archetype, the joining and activity badges (one session is no
-    # favourite day, so no rhythm scene and no day badge); the words fill.
+    assert (
+        ",envelope member_since contents minutes reach momentum rhythm recap goals letter,on,"
+        in row
+    )
+    # Tier, archetype and the three badges (one session has its day page and
+    # day stamp since 17 Dec); the words fill.
     # All time 1 session, 1 mentee, 2 months; no no-show column since 15 Dec.
-    assert row.endswith(",1,1,2,light,,founding_mentor,first_light," + UNTOUCHED + ",")
+    assert row.endswith(",1,1,2,light,,founding_mentor,first_light,midweek_mvp" + UNTOUCHED + ",")
 
 
 async def test_report_names_stored_words_the_live_figures_no_longer_fill(
@@ -631,7 +634,7 @@ async def test_report_names_stored_words_the_live_figures_no_longer_fill(
     row = next(
         line for line in capsys.readouterr().out.splitlines() if line.startswith(str(mentor))
     )
-    assert row.endswith("," + UNTOUCHED + ",{top_pct} has no value for this mentor")
+    assert row.endswith(",midweek_mvp" + UNTOUCHED + ",{top_pct} has no value for this mentor")
 
 
 async def test_report_names_stored_words_it_cannot_read_and_still_lists_everyone(
@@ -655,7 +658,7 @@ async def test_report_names_stored_words_it_cannot_read_and_still_lists_everyone
 
     rows = {line.split(",")[0]: line for line in capsys.readouterr().out.splitlines()}
     assert rows[str(mentor)].endswith(
-        "," + UNTOUCHED + ",cannot read the stored words: 'banner_body'"
+        ",midweek_mvp" + UNTOUCHED + ",cannot read the stored words: 'banner_body'"
     )
     assert str(other) in rows
 
@@ -673,7 +676,7 @@ async def test_report_without_the_app_address_says_the_words_are_unchecked(
     row = next(
         line for line in capsys.readouterr().out.splitlines() if line.startswith(str(mentor))
     )
-    assert row.endswith("," + UNTOUCHED + ",unchecked: APP_BASE_URL is not set")
+    assert row.endswith(",midweek_mvp" + UNTOUCHED + ",unchecked: APP_BASE_URL is not set")
 
 
 async def test_a_platform_quote_must_be_a_published_review(

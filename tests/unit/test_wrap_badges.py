@@ -3,6 +3,7 @@ rules (decision 379, owner 12 Dec)."""
 
 from __future__ import annotations
 
+import datetime as dt
 from fractions import Fraction
 from uuid import UUID, uuid4
 
@@ -204,8 +205,7 @@ def test_the_badges_carry_the_doc_s_words() -> None:
     assert (
         joining_badge(2026, 2026).line == "You joined this year and made it count from the start."
     )
-    midweek = day_badge(on(3))
-    assert midweek is not None
+    midweek = day_badge(3)
     assert midweek.line == (
         "Right in the middle of a busy week, you made time for someone else's future."
     )
@@ -225,9 +225,7 @@ def test_the_badges_carry_the_doc_s_words() -> None:
     ],
 )
 def test_the_day_badge_is_by_favourite_day(day: int, key: str) -> None:
-    badge = day_badge(on(day))
-    assert badge is not None
-    assert badge.key == key
+    assert day_badge(day).key == key
 
 
 def months(**by_month: int) -> list[int]:
@@ -256,8 +254,7 @@ def test_the_activity_badge_is_the_busiest_period(year: list[int], key: str) -> 
 
 def test_period_labels_use_an_en_dash() -> None:
     assert activity_badge(months(dec=1)).sub == "Aug\u2013Dec"
-    midweek = day_badge(on(2))
-    assert midweek is not None
+    midweek = day_badge(2)
     assert midweek.sub == "Tue\u2013Thu"
 
 
@@ -292,7 +289,7 @@ def test_every_letter_gets_the_guess_and_all_time_and_views_turn_at_thresholds()
     )
     busy = rules(counts(mentees=7, months=months(jan=1, feb=1, mar=1, apr=1, may=1)))
 
-    assert (light.minutes_guess, light.day_guess) == (True, False)
+    assert (light.minutes_guess, light.day_guess) == (True, True)
     assert (light.month_view, light.mentees_view) == ("calendar", "cards")
     assert (light.show_all_time_mentees, light.show_all_time_sessions) == (True, True)
     assert (busy.minutes_guess, busy.day_guess) == (True, True)
@@ -300,9 +297,11 @@ def test_every_letter_gets_the_guess_and_all_time_and_views_turn_at_thresholds()
     assert (busy.show_all_time_mentees, busy.show_all_time_sessions) == (True, True)
 
 
-def test_the_day_quiz_needs_three_sessions_and_two_on_the_top_day() -> None:
-    assert rules(counts(sessions=3, weekdays=[2, 1, 0, 0, 0, 0, 0])).day_guess
-    assert not rules(counts(sessions=3, weekdays=[1, 1, 1, 0, 0, 0, 0])).day_guess
+def test_every_mentor_with_a_session_guesses_the_day() -> None:
+    """Owner, 17 Dec: no minimum, ties included."""
+    assert rules(counts(sessions=1, weekdays=[0, 0, 0, 0, 0, 0, 1])).day_guess
+    assert rules(counts(sessions=3, weekdays=[1, 1, 1, 0, 0, 0, 0])).day_guess
+    assert not rules(counts(sessions=0, weekdays=[0] * 7)).day_guess
 
 
 def test_the_four_month_calendar_and_six_mentee_cards_are_inclusive() -> None:
@@ -311,20 +310,35 @@ def test_the_four_month_calendar_and_six_mentee_cards_are_inclusive() -> None:
     assert (four.month_view, four.mentees_view) == ("calendar", "cards")
 
 
-@pytest.mark.parametrize(
-    "weekdays",
-    [[1, 0, 0, 0, 0, 1, 1], [0, 0, 0, 1, 0, 0, 0], [2, 2, 0, 0, 0, 0, 0]],
-)
-def test_no_clear_favourite_day_leaves_the_day_stamp_out(weekdays: list[int]) -> None:
-    year = counts(sessions=sum(weekdays), weekdays=weekdays)
+def test_one_session_earns_the_day_stamp() -> None:
+    """Owner, 17 Dec: one session on a Sunday is a Weekend Hero."""
+    year = counts(sessions=1, weekdays=[0, 0, 0, 0, 0, 0, 1])
+
+    assert [b.key for b in stamps(year, 2025, 2026)][2:] == ["weekend_hero"]
+
+
+def test_a_tie_across_two_stamps_follows_the_most_recent_session_s_day() -> None:
+    """Wednesday and Saturday level, the latest session a Saturday: the stamp
+    is the one `Tally.favourite_day` names, so tile and stamp agree."""
+    year = counts(
+        sessions=4,
+        weekdays=[0, 0, 2, 0, 0, 2, 0],
+        session_days=(
+            dt.date(2026, 3, 4),
+            dt.date(2026, 3, 7),
+            dt.date(2026, 4, 1),
+            dt.date(2026, 4, 4),
+        ),
+    )
+
+    assert year.favourite_day == 6
+    assert [b.key for b in stamps(year, 2025, 2026)][2] == "weekend_hero"
+
+
+def test_a_year_without_sessions_has_no_day_stamp() -> None:
+    year = counts(sessions=0, weekdays=[0] * 7)
 
     assert [b.category for b in stamps(year, 2025, 2026)] == ["joining", "activity"]
-
-
-def test_a_clear_favourite_day_from_three_sessions_earns_the_day_stamp() -> None:
-    year = counts(sessions=3, weekdays=[2, 0, 0, 0, 0, 1, 0])
-
-    assert [b.key for b in stamps(year, 2025, 2026)][2] == "week_opener"
 
 
 @pytest.mark.parametrize(
@@ -338,16 +352,3 @@ def test_a_tie_whose_days_earn_one_stamp_earns_it(weekdays: list[int], key: str)
     year = counts(sessions=sum(weekdays), weekdays=weekdays)
 
     assert [b.key for b in stamps(year, 2025, 2026)][2:] == [key]
-
-
-@pytest.mark.parametrize(
-    "weekdays",
-    [
-        [2, 0, 0, 0, 0, 2, 0],  # Monday and Saturday tied: two different stamps
-        [0, 0, 0, 0, 0, 1, 1],  # both weekend, but two sessions are not a pattern
-    ],
-)
-def test_a_tie_across_stamps_or_too_few_sessions_earns_no_day_stamp(weekdays: list[int]) -> None:
-    year = counts(sessions=sum(weekdays), weekdays=weekdays)
-
-    assert [b.category for b in stamps(year, 2025, 2026)] == ["joining", "activity"]
