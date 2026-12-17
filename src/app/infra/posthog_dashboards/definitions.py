@@ -9,6 +9,12 @@ Event and property names are the constants of `domain.analytics_behaviour`.
 Each dashboard and insight has a ``key`` the sync matches by, so a rename
 updates in place: never change one.
 
+**Laid out by the 2027 bets** for the weekly founder review (owner,
+2026-12-17): PostHog shows behaviour from the events already sent, admin
+Analytics the business numbers (minutes, delivery, supply, reliability), and
+no number is shown in both. The outcomes bet has no dashboard until outcome
+tracking sends events (issue #837).
+
 Left out on purpose: "Days to bookable" and exact mentor activation are read
 from the database (decision 338), and Web Analytics (pageviews) is PostHog's
 own page.
@@ -249,9 +255,11 @@ WRAP_LETTER_FUNNEL = Insight(
 
 DASHBOARDS: tuple[Dashboard, ...] = (
     Dashboard(
-        "acquisition",
-        "Acquisition and sign-up",
-        "Where members come from and how far they get through sign-up.",
+        "bet_minutes",
+        "Bet: 100,000 minutes",
+        "Demand to delivery: where sign-ups come from, how mentees get to a first "
+        "session, how bookings start, and joining sessions, including the failures "
+        "that cost a booking. Minutes themselves are admin Analytics' Overview.",
         (
             _funnel(
                 "signup_by_source",
@@ -265,19 +273,6 @@ DASHBOARDS: tuple[Dashboard, ...] = (
                 FUNNELS["signup"],
                 (SIGNUP_CHANNEL, "person"),
             ),
-            _trend(
-                "invite_links_shared",
-                "Invite links shared",
-                LINK_SHARED,
-                (Match(KIND, INVITE_LINK),),
-            ),
-        ),
-    ),
-    Dashboard(
-        "mentee_journey",
-        "Mentee journey",
-        "From onboarding to a first session, and how bookings go.",
-        (
             _funnel("mentee_activation", "Mentee activation", FUNNELS["mentee_activation"]),
             _funnel(
                 "booking_by_entry_point",
@@ -285,12 +280,19 @@ DASHBOARDS: tuple[Dashboard, ...] = (
                 FUNNELS["booking"],
                 (ENTRY_POINT, "event"),
             ),
+            _trend("join_clicks", "Session join clicks by role", JOIN_CLICKED, by=_BY_ROLE),
+            _trend("join_failures", "Session join failures by role", JOIN_FAILED, by=_BY_ROLE),
+            _trend(
+                "failed_requests", "Failed requests by route", REQUEST_FAILED, by=(ROUTE, "event")
+            ),
         ),
     ),
     Dashboard(
-        "mentor_journey",
-        "Mentor journey",
-        "From application to a first session delivered.",
+        "bet_supply",
+        "Bet: supply and community",
+        "Mentors from application to a first session delivered, what they share, and "
+        "how active and connected members are, by role. Active and bookable mentors "
+        "are admin Analytics' Supply.",
         (
             _funnel("mentor_application", "Mentor application", FUNNELS["mentor_application"]),
             _funnel(
@@ -306,17 +308,14 @@ DASHBOARDS: tuple[Dashboard, ...] = (
                 LINK_SHARED,
                 (Match(KIND, MENTOR_PROFILE_LINK), Match(OWN, "true")),
             ),
-        ),
-    ),
-    Dashboard(
-        "engagement",
-        "Engagement",
-        "Active members, retention, joining sessions, messages and writing assist, by role.",
-        (
+            _trend(
+                "invite_links_shared",
+                "Invite links shared",
+                LINK_SHARED,
+                (Match(KIND, INVITE_LINK),),
+            ),
             ACTIVE_USERS,
             WEEKLY_RETENTION,
-            _trend("join_clicks", "Session join clicks by role", JOIN_CLICKED, by=_BY_ROLE),
-            _trend("join_failures", "Session join failures by role", JOIN_FAILED, by=_BY_ROLE),
             _trend("messages_sent", "Messages sent by role", MESSAGE_SENT, by=_BY_ROLE),
             _trend(
                 "writing_assist_uses", "Writing assist uses by role", WRITING_ASSIST, by=_BY_ROLE
@@ -324,14 +323,12 @@ DASHBOARDS: tuple[Dashboard, ...] = (
         ),
     ),
     Dashboard(
+        # The key it had as "Reliability", so the sync renames it in place.
         "reliability",
-        "Reliability",
-        "Failed requests, server errors, push permission, and app installs (devices that "
-        "first opened the installed app, every platform, since 2026-11-12).",
+        "Platform health",
+        "Server errors, push permission, and app installs (devices that first opened "
+        "the installed app, every platform, since 2026-11-12).",
         (
-            _trend(
-                "failed_requests", "Failed requests by route", REQUEST_FAILED, by=(ROUTE, "event")
-            ),
             _trend("server_errors", "Server errors", EXCEPTION_EVENT),
             _trend("push_granted", "Push permission granted", PUSH_ALLOWED),
             _trend("app_installs", "App installs", APP_INSTALLED),

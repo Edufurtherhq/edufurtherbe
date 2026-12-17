@@ -83,29 +83,30 @@ def test_mentor_activation_from_events_keeps_the_database_funnels_steps() -> Non
 
 
 def test_each_dashboard_lists_its_insights() -> None:
+    # Laid out by the 2027 bets for the weekly founder review (owner,
+    # 2026-12-17); proving outcomes has no events yet (issue #837).
     assert {d.name: [i.name for i in d.insights] for d in DASHBOARDS} == {
-        "Acquisition and sign-up": [
+        "Bet: 100,000 minutes": [
             "Sign-up funnel by source",
             "Sign-up funnel by channel",
-            "Invite links shared",
+            "Mentee activation",
+            "Booking funnel by entry point",
+            "Session join clicks by role",
+            "Session join failures by role",
+            "Failed requests by route",
         ],
-        "Mentee journey": ["Mentee activation", "Booking funnel by entry point"],
-        "Mentor journey": [
+        "Bet: supply and community": [
             "Mentor application",
             "Mentor activation (events; admin Analytics is exact)",
             "Calendars connected",
             "Mentor profile links shared",
-        ],
-        "Engagement": [
+            "Invite links shared",
             "Active users (daily, weekly, monthly)",
             "Weekly retention",
-            "Session join clicks by role",
-            "Session join failures by role",
             "Messages sent by role",
             "Writing assist uses by role",
         ],
-        "Reliability": [
-            "Failed requests by route",
+        "Platform health": [
             "Server errors",
             "Push permission granted",
             "App installs",
@@ -125,7 +126,7 @@ def test_each_dashboard_lists_its_insights() -> None:
 def test_every_key_is_unique() -> None:
     keys = [i.key for i in _all_insights()]
     assert len(set(keys)) == len(keys) == INSIGHTS == 26
-    assert len({d.key for d in DASHBOARDS}) == len(DASHBOARDS) == 6
+    assert len({d.key for d in DASHBOARDS}) == len(DASHBOARDS) == 4
 
 
 def test_every_insight_leaves_internal_accounts_out_as_admin_analytics_does() -> None:
@@ -284,7 +285,7 @@ def test_insights_land_on_their_dashboard_with_the_internal_ids(
     sync(posthog.admin(), internal, apply=True)
     dashboards = {d["name"]: d["id"] for d in posthog.rows["dashboards"]}
     insight = next(i for i in posthog.rows["insights"] if i["name"] == "Server errors")
-    assert insight["dashboards"] == [dashboards["Reliability"]]
+    assert insight["dashboards"] == [dashboards["Platform health"]]
     assert insight["tags"] == [MANAGED_TAG]
     exclusion = insight["query"]["source"]["properties"][0]["key"]
     assert all(str(user) in exclusion for user in internal)
@@ -326,13 +327,13 @@ def test_hand_edits_are_overwritten_from_the_repo(
 def test_a_renamed_definition_updates_in_place(posthog: FakePostHog, internal: list[UUID]) -> None:
     sync(posthog.admin(), internal, apply=True)
     row = next(i for i in posthog.rows["insights"] if i["name"] == "App installs")
-    dash = next(d for d in posthog.rows["dashboards"] if d["name"] == "Reliability")
+    dash = next(d for d in posthog.rows["dashboards"] if d["name"] == "Platform health")
     # As if the repo had named them differently before: the key still matches.
     row["name"], dash["name"] = "Installs (old name)", "Health (old name)"
 
     plan = sync(posthog.admin(), internal, apply=True)
 
-    assert (row["name"], dash["name"]) == ("App installs", "Reliability")
+    assert (row["name"], dash["name"]) == ("App installs", "Platform health")
     assert "create" not in {c.action for c in plan.changes}
     assert len(posthog.rows["insights"]) == INSIGHTS
 
@@ -393,9 +394,9 @@ def test_a_duplicate_managed_dashboard_is_deleted_and_the_oldest_kept(
     posthog: FakePostHog, internal: list[UUID]
 ) -> None:
     sync(posthog.admin(), internal, apply=True)
-    oldest = next(d for d in posthog.rows["dashboards"] if d["name"] == "Reliability")
+    oldest = next(d for d in posthog.rows["dashboards"] if d["name"] == "Platform health")
     copy = posthog.add(
-        "dashboards", name="Reliability", tags=[MANAGED_TAG], description=oldest["description"]
+        "dashboards", name="Platform health", tags=[MANAGED_TAG], description=oldest["description"]
     )
 
     plan = sync(posthog.admin(), internal, apply=True)
@@ -412,18 +413,18 @@ def test_a_dry_run_plans_exactly_what_an_apply_then_does(
     posthog: FakePostHog, internal: list[UUID]
 ) -> None:
     sync(posthog.admin(), internal, apply=True)
-    gone = next(d for d in posthog.rows["dashboards"] if d["name"] == "Reliability")
+    gone = next(d for d in posthog.rows["dashboards"] if d["name"] == "Platform health")
     gone["deleted"] = True
 
     planned = sync(posthog.admin(), internal, apply=False)
     applied = sync(posthog.admin(), internal, apply=True)
 
     assert planned.changes == applied.changes
-    assert ("dashboard", "Reliability", "create") in [
+    assert ("dashboard", "Platform health", "create") in [
         (c.kind, c.name, c.action) for c in planned.changes
     ]
     reliability = next(
-        d for d in posthog.rows["dashboards"] if d["name"] == "Reliability" and not d["deleted"]
+        d for d in posthog.rows["dashboards"] if d["name"] == "Platform health" and not d["deleted"]
     )
     installs = next(i for i in posthog.rows["insights"] if i["name"] == "App installs")
     assert reliability["id"] in installs["dashboards"]
@@ -441,11 +442,15 @@ def test_an_insight_moved_by_hand_goes_back_to_its_one_managed_dashboard(
     sync(posthog.admin(), internal, apply=True)
     dashboards = {d["name"]: d["id"] for d in posthog.rows["dashboards"]}
     row = next(i for i in posthog.rows["insights"] if i["name"] == "App installs")
-    row["dashboards"] = [dashboards["Engagement"], dashboards["Reliability"], 999]
+    row["dashboards"] = [
+        dashboards["Bet: supply and community"],
+        dashboards["Platform health"],
+        999,
+    ]
 
     sync(posthog.admin(), internal, apply=True)
 
-    assert sorted(row["dashboards"]) == sorted([dashboards["Reliability"], 999])
+    assert sorted(row["dashboards"]) == sorted([dashboards["Platform health"], 999])
 
 
 @pytest.mark.parametrize("lost", ["tag", "key"])
@@ -554,7 +559,7 @@ def test_the_script_prints_the_plan(
     _reading(monkeypatch, script, internal)
     assert script.run(False, posthog.admin()) == 0
     out = capsys.readouterr().out.splitlines()
-    assert "dashboard create: Reliability" in out
+    assert "dashboard create: Platform health" in out
     assert "insight create: Server errors" in out
     assert "insight create: Weekly retention" in out
     assert out[-3:] == [
@@ -680,7 +685,9 @@ def test_an_item_listed_in_another_order_is_unchanged(
 ) -> None:
     """PostHog keeps no order of tags or dashboards that this relies on."""
     sync(posthog.admin(), internal, apply=True)
-    reliability = next(d["id"] for d in posthog.rows["dashboards"] if d["name"] == "Reliability")
+    reliability = next(
+        d["id"] for d in posthog.rows["dashboards"] if d["name"] == "Platform health"
+    )
     row = next(i for i in posthog.rows["insights"] if i["name"] == "App installs")
     row["dashboards"] = [999, reliability]
     sync(posthog.admin(), internal, apply=True)
@@ -689,3 +696,32 @@ def test_an_item_listed_in_another_order_is_unchanged(
     plan = sync(posthog.admin(), internal, apply=True)
 
     assert {c.action for c in plan.changes} == {"unchanged"}
+
+
+def test_an_insight_on_a_retired_dashboard_moves_off_it(
+    posthog: FakePostHog, internal: list[UUID]
+) -> None:
+    """The layout by bet (2026-12-17) retired four dashboards: an insight on
+    one keeps none of its id once the sync deletes it."""
+    retired = posthog.add(
+        "dashboards",
+        name="Engagement",
+        tags=[MANAGED_TAG],
+        description=described("x", "engagement"),
+    )
+    posthog.add(
+        "insights",
+        name="Messages sent by role",
+        tags=[MANAGED_TAG],
+        description=described("x", "messages_sent"),
+        dashboards=[retired["id"]],
+    )
+
+    sync(posthog.admin(), internal, apply=True)
+
+    assert retired["deleted"] is True
+    supply = next(
+        d["id"] for d in posthog.rows["dashboards"] if d["name"] == "Bet: supply and community"
+    )
+    moved = [i for i in posthog.rows["insights"] if i["name"] == "Messages sent by role"]
+    assert [i["dashboards"] for i in moved if not i["deleted"]] == [[supply]]

@@ -126,8 +126,11 @@ def _delete(rows: list[dict[str, Any]], kind: Kind, write: Write, apply: bool, p
             write(int(row["id"]), _GONE)
 
 
-def _dashboards(admin: PostHogAdmin, apply: bool, plan: Plan) -> dict[str, int | None]:
-    """Each dashboard's id (``None`` in a dry run before it exists)."""
+def _dashboards(
+    admin: PostHogAdmin, apply: bool, plan: Plan
+) -> tuple[dict[str, int | None], set[int]]:
+    """Each dashboard's id (``None`` in a dry run before it exists), and the
+    ids of the managed ones deleted, which no insight may stay on."""
     found, extra = _by_key(admin.dashboards())
     placed: dict[str, int | None] = {}
     for dashboard in DASHBOARDS:
@@ -150,19 +153,21 @@ def _dashboards(admin: PostHogAdmin, apply: bool, plan: Plan) -> dict[str, int |
             if action == "rewrite":
                 admin.update_dashboard(int(row["id"]), body)
             placed[dashboard.key] = int(row["id"])
-    _delete([*found.values(), *extra], "dashboard", admin.update_dashboard, apply, plan)
-    return placed
+    gone = [*found.values(), *extra]
+    _delete(gone, "dashboard", admin.update_dashboard, apply, plan)
+    return placed, {int(row["id"]) for row in gone}
 
 
 def _insights(
     admin: PostHogAdmin,
     internal: Sequence[UUID],
     placed: dict[str, int | None],
+    retired: set[int],
     apply: bool,
     plan: Plan,
 ) -> None:
     found, extra = _by_key(admin.insights())
-    ours = {i for i in placed.values() if i is not None}
+    ours = {i for i in placed.values() if i is not None} | retired
     for dashboard in DASHBOARDS:
         target = placed[dashboard.key]
         for insight in dashboard.insights:
@@ -195,6 +200,6 @@ def sync(admin: PostHogAdmin, internal: Sequence[UUID], *, apply: bool) -> Plan:
     a dry run plans exactly what an apply does."""
     listed = sorted(internal, key=str)
     plan = Plan(internal=len(listed))
-    placed = _dashboards(admin, apply, plan)
-    _insights(admin, listed, placed, apply, plan)
+    placed, retired = _dashboards(admin, apply, plan)
+    _insights(admin, listed, placed, retired, apply, plan)
     return plan
