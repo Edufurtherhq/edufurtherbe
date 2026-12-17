@@ -292,6 +292,7 @@ async def test_overview_north_star_sub_tracks_and_features(
         "mentor_supply",
         "invites",
         "mentee_activation",
+        "mentee_first_booking",
         "mentor_activation",
     ]
     # Two of five requests became completed sessions.
@@ -311,6 +312,11 @@ async def test_overview_north_star_sub_tracks_and_features(
     # Signed up in the window: the mentor, Ada and Bo (the admin and the
     # migrated mentee are not sign-ups); Ada had a completed session.
     assert features["mentee_activation"]["value"]["value"] == 33.3
+    # Of the same three, Ada and Bo asked for a session within 7 days (Bo's
+    # were declined and expired: a request counts, whatever it became).
+    assert features["mentee_first_booking"]["value"]["value"] == 66.7
+    assert len(features["mentee_first_booking"]["spark"]) == 8
+    assert features["mentee_first_booking"]["contribution"] is None
     assert features["invites"]["value"] == {"value": None, "previous": None}
     assert features["mentor_activation"]["value"] == {"value": None, "previous": None}
     assert features["mentor_supply"]["value"]["previous"] is None
@@ -436,6 +442,39 @@ async def test_supply_invites_and_mentor_activation_read_real_values(
     assert features["invites"]["value"]["value"] == 50.0
     assert features["invites"]["contribution"] == 1
     assert features["mentee_activation"]["value"]["value"] == 66.7
+    # The late invitee's only request was with an admin: not a first booking.
+    assert features["mentee_first_booking"]["value"]["value"] == 66.7
+
+
+async def test_a_first_booking_counts_only_within_seven_days_of_sign_up(
+    db_engine: AsyncEngine, api_storage: SupabaseStorage | None
+) -> None:
+    async with db_engine.begin() as conn:
+        mentor, quick, slow, none = [await person(conn) for _ in range(4)]
+        await conn.execute(
+            text("UPDATE users SET primary_role = 'mentor' WHERE id = :m"), {"m": mentor}
+        )
+        await conn.execute(
+            text("UPDATE users SET created_at = :at WHERE id IN (:q, :s, :n)"),
+            {"at": ago(20), "q": quick, "s": slow, "n": none},
+        )
+        # Six days and 23 hours after signing up: inside the 7 days.
+        await session_row(
+            conn,
+            mentor,
+            quick,
+            status="pending_mentor_approval",
+            created=ago(13, 1),
+            starts=ago(-1),
+        )
+        # Eight days after: too late to count.
+        await session_row(
+            conn, mentor, slow, status="pending_mentor_approval", created=ago(12), starts=ago(-2)
+        )
+    body = await read(db_engine, api_storage, "overview", window="30d")
+    features = {f["key"]: f for f in body["features"]}
+    # Three mentees signed up in the window; only Quick booked in the first week.
+    assert features["mentee_first_booking"]["value"]["value"] == 33.3
 
 
 async def test_tz_reads_the_days_in_that_zone_and_keys_the_cache(

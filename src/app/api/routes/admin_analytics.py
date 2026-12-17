@@ -90,7 +90,7 @@ async def analytics_credits(read: AnalyticsCreditsDep, response: Response) -> An
     summary="Analytics: overview",
     description=(
         "The platform North Star (completed sessions, by `starts_at`, with a series), "
-        "its sub-tracks, and the seven feature North Stars, each a percentage with "
+        "its sub-tracks, and the eight feature North Stars, each a percentage with "
         "an 8-point sparkline:\n\n"
         "- `booking`: requests made in the window that became completed sessions "
         "(a moved request by where its moves ended)\n"
@@ -103,6 +103,8 @@ async def analytics_credits(read: AnalyticsCreditsDep, response: Response) -> An
         "- `invites`: invites made in the window whose invitee finished their profile\n"
         "- `mentee_activation`: mentees who signed up in the window (migrated accounts "
         "are not sign-ups) with a completed session within 14 days\n"
+        "- `mentee_first_booking`: the same mentees who asked for a session "
+        "(whatever it became) within 7 days of signing up\n"
         "- `mentor_activation`: mentors approved in the window who are taking "
         "bookings now (an application must be bookable to be submitted, so this "
         "catches a mentor who stopped)\n\n"

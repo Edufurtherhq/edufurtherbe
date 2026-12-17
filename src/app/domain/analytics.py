@@ -431,7 +431,8 @@ def newest_first(alerts: list[Alert | None]) -> list[Alert]:
 
 Number = int | float
 
-#: The seven feature cards, always all, in this order (PRD 31).
+#: The feature cards, always all, in this order (PRD 31; `mentee_first_booking`
+#: added 2026-12-17 from the 2027 strategy's watch list, decision 387).
 FeatureKey = Literal[
     "booking",
     "explore",
@@ -439,6 +440,7 @@ FeatureKey = Literal[
     "mentor_supply",
     "invites",
     "mentee_activation",
+    "mentee_first_booking",
     "mentor_activation",
 ]
 FEATURES: tuple[FeatureKey, ...] = get_args(FeatureKey)
