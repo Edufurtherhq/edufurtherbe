@@ -174,6 +174,9 @@ async def overview_tab(
         "mentee_activation": await _feature(
             session, "mentee_activation", f.mentee_activation(), period, compare
         ),
+        "mentee_first_booking": await _feature(
+            session, "mentee_first_booking", f.mentee_first_booking(), period, compare
+        ),
         "mentor_activation": await _feature(
             session,
             "mentor_activation",

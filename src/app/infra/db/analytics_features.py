@@ -12,6 +12,8 @@ eight sparkline points are one statement (`analytics_scope.per_window`).
   profile (`qualified_at`).
 * **mentee_activation**: mentees who signed up in the window (migrated accounts
   are not sign-ups) with a completed session starting within 14 days.
+* **mentee_first_booking**: the same mentees who asked for a session (a
+  request, whatever it became) within 7 days of signing up (decision 387).
 * **mentor_activation**: mentors approved in the window who are taking
   bookings now. Since decision 270 an application cannot be submitted until
   the mentor is set up to be booked, so approval already means bookable; what
@@ -28,7 +30,11 @@ from typing import Any
 from sqlalchemy import Select, and_, func, select, tuple_
 from sqlalchemy.orm import aliased
 
-from app.domain.analytics_behaviour import MENTEE_ACTIVATED_WITHIN, MENTOR_ACTIVATED_WITHIN
+from app.domain.analytics_behaviour import (
+    MENTEE_ACTIVATED_WITHIN,
+    MENTEE_BOOKED_WITHIN,
+    MENTOR_ACTIVATED_WITHIN,
+)
 from app.domain.availability import BookingWindow
 from app.domain.enums import MentorStatusType, PrimaryRole, SessionStatus
 from app.domain.mentor_stats import Window
@@ -217,6 +223,20 @@ def new_mentees(window: Window, *, activated: bool = False) -> Any:
 
 def mentee_activation() -> tuple[Measure, Measure]:
     return (lambda w: new_mentees(w, activated=True), new_mentees)
+
+
+def mentee_first_booking() -> tuple[Measure, Measure]:
+    """New mentees who asked for a session within `MENTEE_BOOKED_WITHIN`."""
+    booked = (
+        select(Session.id)
+        .where(
+            Session.mentee_id == User.id,
+            is_request(),
+            Session.created_at < User.created_at + MENTEE_BOOKED_WITHIN,
+        )
+        .exists()
+    )
+    return (lambda w: sign_ups(w, role=PrimaryRole.MENTEE, extra=booked), new_mentees)
 
 
 def approved_in(window: Window, *columns: Any) -> Select[Any]:
