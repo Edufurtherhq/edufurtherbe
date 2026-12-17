@@ -33,7 +33,7 @@ async def observed(conn: Any, session: UUID, evidence: str) -> None:
 
 
 async def week_of(conn: Any, mentor: UUID, mentee: UUID) -> None:
-    """Kept 4, missed 4, and five sessions that count for neither."""
+    """Kept 4, missed 4, and four sessions that count for neither."""
     for day in (2, 3, 4):
         await booked(conn, mentor, mentee, "completed", at(day))
     # Only the mentee missed: the mentor kept it.
