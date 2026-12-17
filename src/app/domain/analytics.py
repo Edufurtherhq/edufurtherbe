@@ -46,6 +46,7 @@ from app.domain.mentor_stats import Window
 
 if TYPE_CHECKING:
     from app.domain.analytics_delivery import Delivery
+    from app.domain.analytics_mentors import MentorSupply
     from app.domain.analytics_minutes import Minutes
 
 #: The presets the window control offers, in days ending today.
@@ -315,19 +316,26 @@ class SupplyTab:
     unlisted: int
     by_country: list[SupplyPlace]
     by_school: list[SupplyPlace]
+    by_help_area: list[SupplyPlace]
+    mentors: MentorSupply
 
 
-def neediest(places: list[SupplyPlace]) -> list[SupplyPlace]:
-    """The `TOP_PLACES` places mentees are least served in: no bookable mentor
-    first, then most mentees per mentor, then by name. With no mentor the
-    ratio is unbounded, so those places tie and read by name."""
+def by_need(places: list[SupplyPlace]) -> list[SupplyPlace]:
+    """Every place, least served first: no bookable mentor first, then most
+    mentees per mentor, then by name. With no mentor the ratio is unbounded,
+    so those places tie and read by name."""
 
     def need(place: SupplyPlace) -> tuple[bool, Fraction, str]:
         served = place.bookable_mentors > 0
         per_mentor = Fraction(place.mentees, place.bookable_mentors) if served else Fraction(0)
         return served, -per_mentor, place.name
 
-    return sorted(places, key=need)[:TOP_PLACES]
+    return sorted(places, key=need)
+
+
+def neediest(places: list[SupplyPlace]) -> list[SupplyPlace]:
+    """The `TOP_PLACES` places mentees are least served in (`by_need`)."""
+    return by_need(places)[:TOP_PLACES]
 
 
 # --- Alerts ------------------------------------------------------------------

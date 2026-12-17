@@ -13,6 +13,13 @@ enough mentors, and where are mentees going unserved.
 * **by_country** / **by_school**: now, not windowed. Live mentees aiming for a
   goal country, or a visible catalogue school, against mentors taking bookings
   who guide that country, or have a live education entry at that school.
+* **by_help_area** (decision 386): the same, for each active service offering:
+  live mentees who need it against mentors taking bookings who offer it.
+* **mentors** (decision 386): active (a completed session starting in the
+  window, `completed_in` by mentor), sessions per active mentor, the busiest
+  ten's share of minutes (decision 281's rule); approved and bookable now; and
+  the active count from the first day of the quarter holding the window's last
+  day, against its target (`domain.analytics_mentors`).
 
 Everyone `analytics_scope` leaves out is left out of every figure.
 """
@@ -26,26 +33,35 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.analytics import (
     SIDE_EFFECT_UNLISTINGS,
+    Period,
     SupplyCohort,
     SupplyPlace,
     SupplyTab,
+    by_need,
     days_of,
     neediest,
 )
+from app.domain.analytics_mentors import MentorSupply, active_quarter, per_mentor, top_share
+from app.domain.analytics_minutes import quarter_of, to_date
 from app.domain.enums import MentorStatusType
 from app.domain.mentor_stats import Window
-from app.infra.db.analytics_scope import counted_user
+from app.infra.db.analytics_scope import counted_user, per_window_each
+from app.infra.db.analytics_sessions import completed_in, is_completed_in
 from app.infra.db.catalogue_store import VISIBLE
 from app.infra.db.models.education import EducationEntry, Institution
 from app.infra.db.models.mentoring import (
     MenteeGoal,
     MenteeGoalCountry,
+    MenteeGoalNeed,
     MenteeGoalSchool,
     MentorGuideCountry,
     MentorProfile,
+    MentorServiceOffering,
     MentorStatusEvent,
+    ServiceOffering,
 )
 from app.infra.db.models.reference import Country
+from app.infra.db.models.sessions import Session
 from app.infra.db.models.user import User
 from app.infra.db.predicates import LIVE, during, mentor_approved
 from app.infra.db.public_visibility import (
@@ -54,20 +70,67 @@ from app.infra.db.public_visibility import (
     mentor_is_public,
     taking_bookings,
 )
+from app.infra.db.session_stats import minutes_total
 
 #: The decisions an application waits for.
 _DECISIONS = (MentorStatusType.APPROVED, MentorStatusType.DECLINED)
 
 
-async def supply_tab(session: AsyncSession, window: Window) -> SupplyTab:
-    """The tab's figures: the cohort, review time and unlistings for
-    ``window``; the places as they stand now."""
+async def supply_tab(session: AsyncSession, period: Period) -> SupplyTab:
+    """The tab's figures: the cohort, review time, unlistings and delivering
+    mentors for ``period``; the places as they stand now."""
+    window = period.window
     return SupplyTab(
         cohort=await _cohort(session, window),
         median_review_days=await median_review_days(session, window),
         unlisted=int(await session.scalar(_unlistings(window)) or 0),
         by_country=neediest(await _places(session, _countries())),
         by_school=neediest(await _places(session, _schools())),
+        by_help_area=by_need(await _places(session, _help_areas())),
+        mentors=await _mentors(session, period),
+    )
+
+
+async def _mentors(session: AsyncSession, period: Period) -> MentorSupply:
+    (first, after), _ = to_date(period.last)
+    so_far = period.between(first, after)
+    window = period.window
+    (active, quarter_active), (held, _) = await per_window_each(
+        session,
+        [window, so_far],
+        lambda w: completed_in(w, distinct=Session.mentor_id),
+        completed_in,
+    )
+    by_mentor = (
+        await session.scalars(
+            select(minutes_total())
+            .select_from(Session)
+            .where(is_completed_in(window))
+            .group_by(Session.mentor_id)
+        )
+    ).all()
+    approved, bookable = (
+        await session.execute(
+            select(
+                select(func.count())
+                .select_from(MentorProfile)
+                .join(User, User.id == MentorProfile.user_id)
+                .where(mentor_approved(), *mentor_exists(), counted_user(MentorProfile.user_id))
+                .scalar_subquery(),
+                select(func.count())
+                .select_from(MentorProfile)
+                .where(*_taking_bookings(MentorProfile.user_id))
+                .scalar_subquery(),
+            )
+        )
+    ).one()
+    return MentorSupply(
+        active=int(active),
+        approved=int(approved),
+        bookable=int(bookable),
+        sessions_per_mentor=per_mentor(int(held), int(active)),
+        top_share=top_share([int(m) for m in by_mentor]),
+        quarter=active_quarter(quarter_of(period.last), int(quarter_active)),
     )
 
 
@@ -207,6 +270,40 @@ def _schools() -> tuple[Any, Any, Any]:
         )
         .where(EducationEntry.deleted_at.is_(None), *_taking_bookings(EducationEntry.user_id))
         .group_by(EducationEntry.institution_id)
+        .subquery()
+    )
+    return places, mentees, mentors
+
+
+def _help_areas() -> tuple[Any, Any, Any]:
+    """Active service offerings, the live mentees who need each, and the
+    bookable mentors who offer it."""
+    places = (
+        select(
+            ServiceOffering.id.label("id"),
+            ServiceOffering.slug.label("key"),
+            ServiceOffering.display_name.label("name"),
+        )
+        .where(ServiceOffering.is_active)
+        .subquery()
+    )
+    mentees = (
+        select(
+            MenteeGoalNeed.service_offering_id.label("place"),
+            func.count(func.distinct(MenteeGoalNeed.user_id)).label("n"),
+        )
+        .join(User, User.id == MenteeGoalNeed.user_id)
+        .where(LIVE, counted_user(MenteeGoalNeed.user_id))
+        .group_by(MenteeGoalNeed.service_offering_id)
+        .subquery()
+    )
+    mentors = (
+        select(
+            MentorServiceOffering.service_offering_id.label("place"),
+            func.count(func.distinct(MentorServiceOffering.mentor_user_id)).label("n"),
+        )
+        .where(*_taking_bookings(MentorServiceOffering.mentor_user_id))
+        .group_by(MentorServiceOffering.service_offering_id)
         .subquery()
     )
     return places, mentees, mentors

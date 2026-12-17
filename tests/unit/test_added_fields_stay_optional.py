@@ -176,6 +176,8 @@ ADDED = {
     "AnalyticsOverviewRead": ("active_members", "minutes"),
     # Delivery rate (decision 384).
     "AnalyticsSessionsRead": ("delivery",),
+    # Delivering mentors and help areas (decision 386).
+    "AnalyticsSupplyRead": ("by_help_area", "mentors"),
     # The first full day of recorded activity (decision 343).
     "ActiveMembersRead": ("history_from",),
 }
