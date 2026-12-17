@@ -35,6 +35,7 @@ from app.domain.analytics import (
     series_unit,
     spark_buckets,
 )
+from app.domain.analytics_minutes import Minutes, standing, to_date
 from app.domain.availability import BookingWindow
 from app.domain.enums import MissedReason, PrimaryRole, SessionStatus
 from app.domain.mentor_stats import Window
@@ -93,6 +94,35 @@ async def overview_tab(
         lambda w: s.completed_in(w, distinct=Session.mentor_id),
     )
     count = len(buckets)
+    (quarter_first, after), (year_first, _) = to_date(period.last)
+    spent = await per_window(
+        session,
+        [
+            current,
+            previous,
+            *buckets,
+            *series_buckets(period.previous()),
+            period.between(quarter_first, after),
+            period.between(year_first, after),
+        ],
+        s.minutes_in,
+    )
+    quarter, year = standing(
+        period.last, quarter_delivered=int(spent[-2]), year_delivered=int(spent[-1])
+    )
+    minutes = Minutes(
+        delivered=compared(int(spent[0]), int(spent[1]), compare),
+        series=[
+            SeriesPoint(
+                start=period.day_of(bucket.since),
+                value=int(spent[2 + i]),
+                previous=int(spent[2 + count + i]) if compare else None,
+            )
+            for i, bucket in enumerate(buckets)
+        ],
+        quarter=quarter,
+        year=year,
+    )
     series = [
         SeriesPoint(
             start=period.day_of(bucket.since),
@@ -163,6 +193,7 @@ async def overview_tab(
             ),
             history_from=history_from(active.earliest),
         ),
+        minutes=minutes,
     )
 
 
