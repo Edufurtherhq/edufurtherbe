@@ -22,7 +22,7 @@ from collections.abc import Collection, Mapping
 from typing import Any
 
 from app.domain.wrap_badges import WrapDoc
-from app.domain.wrap_figures import LetterFigures, clear_favourite_day
+from app.domain.wrap_figures import LetterFigures
 from app.domain.wraps import SCENES
 
 __all__ = [
@@ -80,7 +80,8 @@ def _shows(scene: str, figures: LetterFigures, doc: WrapDoc, flags: Mapping[str,
     if scene == "momentum":
         return doc.tier == "light"
     if scene == "rhythm":
-        return clear_favourite_day(figures.weekdays)
+        # Every mentor with a session (owner, 17 Dec).
+        return any(figures.weekdays)
     if scene == "share":
         return figures.share_pct is not None and doc.tier == "active"
     if scene == "topics":

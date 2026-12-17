@@ -160,18 +160,20 @@ def _week(*weekdays: int) -> LetterFigures:
 @pytest.mark.parametrize(
     "weekdays",
     [
-        (1, 0, 0, 0, 0, 1, 1),  # three sessions, three days: no favourite
-        (0, 0, 0, 1, 0, 0, 0),  # one session is not a pattern
-        (2, 2, 0, 0, 0, 0, 0),  # four sessions, two days tied
+        (1, 0, 0, 0, 0, 1, 1),  # three sessions, three days tied
+        (0, 0, 0, 1, 0, 0, 0),  # one session
+        (2, 2, 0, 0, 0, 0, 0),  # two days tied
     ],
 )
-def test_the_rhythm_scene_needs_a_clear_favourite_day(weekdays: tuple[int, ...]) -> None:
+def test_every_mentor_with_a_session_plays_the_rhythm_scene(weekdays: tuple[int, ...]) -> None:
+    """Owner, 17 Dec: the day page has no minimum."""
     figures = _week(*weekdays)
 
-    shown = scenes(figures, ACTIVE, FLAGS)
+    assert "rhythm" in scenes(figures, ACTIVE, FLAGS)
 
-    assert "rhythm" not in shown
-    assert "rhythm" not in carousel_pages(shown, figures)
+
+def test_a_year_without_sessions_has_no_rhythm_scene() -> None:
+    assert "rhythm" not in scenes(_week(0, 0, 0, 0, 0, 0, 0), ACTIVE, FLAGS)
 
 
 def test_three_sessions_with_one_day_ahead_play_the_rhythm_scene() -> None:

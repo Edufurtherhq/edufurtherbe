@@ -48,6 +48,7 @@ from app.domain.wrap_badges import WrapDoc
 from app.domain.wrap_closings import (
     BODY_MAX_WORDS,
     CLOSING_KEYS,
+    CLOSING_ONLY,
     CLOSING_PLACEHOLDERS,
     earned,
     fitted,
@@ -65,6 +66,7 @@ from app.domain.wrap_figures import (
     comparison,
     goal_starts,
     minutes_quiz,
+    weekday_name,
 )
 
 __all__ = [
@@ -202,14 +204,15 @@ def placeholders_in(text: str) -> list[str]:
 
 
 def _check_text(
-    value: Any, where: str, problems: _Problems, *, goals: bool = False, closing: bool = False
+    value: Any, where: str, problems: _Problems, *, goals: bool = False, closing: str = ""
 ) -> None:
     if not isinstance(value, str) or not value.strip():
         problems.add(where, "must be non-empty text")
         return
     for name in placeholders_in(value):
-        if name in CLOSING_PLACEHOLDERS and not closing:
-            problems.add(where, f"{{{name}}} is only for closings")
+        if name in CLOSING_ONLY and closing not in CLOSING_ONLY[name]:
+            allowed = ", ".join(sorted(CLOSING_ONLY[name]))
+            problems.add(where, f"{{{name}}} is only for closings: {allowed}")
         elif name not in PLACEHOLDERS and name not in CLOSING_PLACEHOLDERS:
             problems.add(where, f"unknown placeholder {{{name}}}")
         elif name in GOAL_PLACEHOLDERS and not goals:
@@ -273,7 +276,7 @@ def _check_entry(entry: Mapping[str, Any], where: str, problems: _Problems) -> N
             if isinstance(value, Mapping):
                 for name, sentence in value.items():
                     if name in CLOSING_KEYS:
-                        _check_text(sentence, f"{at}.{name}", problems, closing=True)
+                        _check_text(sentence, f"{at}.{name}", problems, closing=name)
         elif key in ("comparison", "quiz_minutes", "goals_start", "goals_step"):
             _check_fields(value, key, at, problems, require=False)
             if isinstance(value, Mapping):
@@ -486,8 +489,8 @@ def _values(
 ) -> dict[str, str | None]:
     f = letter.figures
     year, month = letter.member_since
-    # One day must lead, as the rhythm scene needs: a tie or a short year
-    # names no favourite, so words naming one cannot fill.
+    # A tie names no single favourite, so words naming one cannot fill; the
+    # day_tied closing names every tied day instead.
     named = clear_favourite_day(f.weekdays)
     values: dict[str, str | None] = {
         "first_name": letter.first_name,
@@ -500,7 +503,7 @@ def _values(
         "returning": _number(f.returning),
         "share_pct": None if f.share_pct is None else f"{f.share_pct:g}",
         "busiest_month": calendar.month_name[f.busiest_month],
-        "favourite_day": calendar.day_name[f.favourite_day - 1] if named else None,
+        "favourite_day": weekday_name(f.favourite_day) if named else None,
         "favourite_day_pct": str(f.favourite_day_pct) if named else None,
         "active_months": str(f.active_months),
         "member_since_month_year": f"{calendar.month_name[month]} {year}",

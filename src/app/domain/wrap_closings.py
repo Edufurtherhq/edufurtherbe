@@ -21,13 +21,15 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
 from app.domain.analytics import whole
-from app.domain.wrap_badges import WrapDoc
-from app.domain.wrap_figures import LetterFigures
+from app.domain.wrap_badges import WrapDoc, day_badge
+from app.domain.wrap_figures import LetterFigures, top_days, weekday_name
 
 __all__ = [
     "BODY_MAX_WORDS",
     "CLOSING_KEYS",
+    "CLOSING_ONLY",
     "CLOSING_PLACEHOLDERS",
+    "DAY_PATTERN_FROM",
     "LATE_FROM_MONTH",
     "QUOTE_MAX_CHARS",
     "RETURNING_FROM",
@@ -57,6 +59,8 @@ CLOSING_KEYS = (
     "day_midweek",
     "day_friday",
     "day_weekend",
+    "day_tied",
+    "day_one",
     "returning",
     "put_into_words",
     "momentum",
@@ -69,8 +73,19 @@ CLOSING_KEYS = (
     "recommend_named",
     "recommend",
 )
-#: The names only a closing may hold.
-CLOSING_PLACEHOLDERS = frozenset({"review_text", "one_in", "archetype_name"})
+#: The names only a closing may hold, and the closings each may appear in:
+#: a name in any other closing could not fill once that closing is earned.
+CLOSING_ONLY: dict[str, frozenset[str]] = {
+    "review_text": frozenset({"five_star_quote", "mentee_quote"}),
+    "one_in": frozenset({"share"}),
+    "archetype_name": frozenset({"recommend_named"}),
+    "tied_days": frozenset({"day_tied"}),
+    "day_name": frozenset({"day_one"}),
+}
+CLOSING_PLACEHOLDERS = frozenset(CLOSING_ONLY)
+#: Under this many sessions the week shows no pattern: a day sentence there
+#: is new (owner, 17 Dec) and goes first, so it never pushes out approved words.
+DAY_PATTERN_FROM = 3
 
 #: Where each goes: 1 and 2 extend the PM's second and third paragraphs; the
 #: rest are new paragraphs after the PM's, in this order (the design's P4, P5
@@ -81,6 +96,8 @@ _PARAGRAPH = {
     "day_midweek": 2,
     "day_friday": 2,
     "day_weekend": 2,
+    "day_tied": 2,
+    "day_one": 2,
     "returning": 2,
     "put_into_words": 4,
     "momentum": 4,
@@ -100,6 +117,8 @@ _DROP = {
     "day_midweek": 2,
     "day_friday": 2,
     "day_weekend": 2,
+    "day_tied": 0,
+    "day_one": 0,
     "returning": 3,
     "put_into_words": 1,
     "momentum": 3,
@@ -112,7 +131,8 @@ _DROP = {
     "recommend_named": 6,
     "recommend": 6,
 }
-#: The day stamp names the part of the week; its sentence says the same.
+#: The day stamp names the part of the week; with one day clearly ahead and
+#: more than one session, its sentence says the same.
 _DAY = {
     "week_opener": "day_monday",
     "midweek_mvp": "day_midweek",
@@ -128,6 +148,8 @@ class Closing:
 
     key: str
     values: dict[str, str] = field(default_factory=dict)
+    #: Dropped before any other when the body runs over.
+    first_to_go: bool = False
 
     @property
     def paragraph(self) -> int:
@@ -135,7 +157,7 @@ class Closing:
 
     @property
     def drop(self) -> int:
-        return _DROP[self.key]
+        return 0 if self.first_to_go else _DROP[self.key]
 
 
 def words(text: str) -> int:
@@ -178,13 +200,42 @@ def _one_in(share_pct: float | None) -> str | None:
     return _NUMBER_WORDS[n] if n <= 10 else f"{n:,}"
 
 
+def _days(days: Sequence[int], *, many: bool) -> str:
+    """``days`` (ISO weekdays) as words: "Saturdays and Wednesdays", or
+    "a Sunday and a Wednesday" when each came once."""
+    names = [f"{weekday_name(d)}s" if many else f"a {weekday_name(d)}" for d in days]
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+
+
+def _day_line(figures: LetterFigures, stamps: set[str]) -> Closing | None:
+    """The day sentence (owner, 17 Dec). One session: that day, without the
+    count. Days tied for the most across two stamps: each of them, the
+    stamp's day first, since "much of it came" on one would not be true.
+    Else the stamp's own, as for nine Saturdays and nine Sundays."""
+    if not figures.sessions:
+        return None
+    if figures.sessions == 1:
+        return Closing("day_one", {"day_name": weekday_name(figures.favourite_day)})
+    tied = top_days(figures.weekdays)
+    if len({day_badge(day).key for day in tied}) > 1:
+        first = figures.favourite_day
+        order = [first, *sorted(tied - {first})]
+        return Closing("day_tied", {"tied_days": _days(order, many=max(figures.weekdays) > 1)})
+    key = next((_DAY[stamp] for stamp in _DAY if stamp in stamps), None)
+    if key is None:
+        return None
+    return Closing(key, first_to_go=figures.sessions < DAY_PATTERN_FROM)
+
+
 def earned(figures: LetterFigures, doc: WrapDoc) -> list[Closing]:
     """Every closing this mentor's year earns, in reading order."""
     stamps = {badge.key for badge in doc.stamps}
     found: list[Closing] = []
     if "founding_mentor" in stamps:
         found.append(Closing("founding"))
-    found += [Closing(_DAY[key]) for key in _DAY if key in stamps]
+    day = _day_line(figures, stamps)
+    if day is not None:
+        found.append(day)
     if figures.returning >= RETURNING_FROM:
         found.append(Closing("returning"))
     top = figures.top_topic
