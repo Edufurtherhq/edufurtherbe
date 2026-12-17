@@ -222,10 +222,17 @@ async def test_supply_counts_every_field_and_leaves_admins_and_demos_out(
     assert answer.status_code == 200
     assert answer.headers["Cache-Control"] == "private, no-store"
     body = answer.json()
-    # compare=false is accepted and changes nothing: the tab has no `previous`
+    # compare=false changes only the two previous-period figures on mentors
     # (a quiet alert is raised at each request's own now, so it is set aside).
     assert quiet.status_code == 200
-    assert quiet.json() | {"alerts": None} == body | {"alerts": None}
+    plain = quiet.json()
+    assert plain["mentors"]["active_previous"] is None
+    assert plain["mentors"]["top_share_previous"] is None
+    unpaired = {"active_previous": None, "top_share_previous": None}
+    assert plain | {"alerts": None} == body | {
+        "alerts": None,
+        "mentors": body["mentors"] | unpaired,
+    }
 
     # Submitted in the window, live, counted: m1, m2, m3, m4, m5 = 5.
     # Approved now: m1, m2, m3 (m4 declined, m5 pending) = 3.

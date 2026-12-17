@@ -120,6 +120,9 @@ async def test_supply_counts_delivering_mentors_and_help_areas(
             "target": None,
             "reached": None,
         },
+        # 25-31 Oct: nobody delivered (the October session was the 20th).
+        "active_previous": 0,
+        "top_share_previous": None,
     }
     assert body["by_help_area"] == [
         {
@@ -138,13 +141,17 @@ async def test_supply_counts_delivering_mentors_and_help_areas(
 
 
 async def supply(
-    engine: AsyncEngine, storage: SupabaseStorage | None, first: str, last: str
+    engine: AsyncEngine,
+    storage: SupabaseStorage | None,
+    first: str,
+    last: str,
+    compare: str = "true",
 ) -> Any:
     token = await admin_token(engine)
     async with client_for(app_for(engine, storage)) as client:
         answer = await client.get(
             f"{ROOT}/supply",
-            params={"from": first, "to": last},
+            params={"from": first, "to": last, "compare": compare},
             headers={"Authorization": f"Bearer {token}"},
         )
     assert answer.status_code == 200, answer.text
@@ -182,3 +189,23 @@ async def test_the_quarter_counts_from_its_first_day_not_the_window_s(
     assert mentors["active"] == 2
     assert mentors["quarter"]["label"] == "2026-Q4"
     assert mentors["quarter"]["active"] == 1
+
+
+async def test_active_and_top_share_carry_the_previous_period(
+    db_engine: AsyncEngine, api_storage: SupabaseStorage | None
+) -> None:
+    async with db_engine.begin() as conn:
+        learner = await person(conn)
+        # 1-7 Nov (the previous week): eleven mentors, the busiest ten
+        # delivering 600 of 630 minutes.
+        for minutes in [60] * 10 + [30]:
+            await completed(conn, await person(conn), learner, at(3), minutes)
+        # 8-14 Nov: one mentor, all the minutes.
+        await completed(conn, await person(conn), learner, at(10), 60)
+    mentors = await supply(db_engine, api_storage, "2026-11-08", "2026-11-14")
+    assert (mentors["active"], mentors["active_previous"]) == (1, 11)
+    assert (mentors["top_share"], mentors["top_share_previous"]) == (100.0, 95.2)
+
+    alone = await supply(db_engine, api_storage, "2026-11-08", "2026-11-14", compare="false")
+    assert (alone["active_previous"], alone["top_share_previous"]) == (None, None)
+    assert alone["active"] == 1
