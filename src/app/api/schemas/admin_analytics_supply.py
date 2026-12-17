@@ -79,6 +79,17 @@ class SupplyMentorsRead(BaseModel):
         )
     )
     quarter: ActiveQuarterRead
+    active_previous: int | None = Field(
+        default=None,
+        description="`active` over the previous period of the same length; null when not compared.",
+    )
+    top_share_previous: float | None = Field(
+        default=None,
+        description=(
+            "`top_share` over the previous period of the same length; null when not "
+            "compared or with no minutes then. Lower is better."
+        ),
+    )
 
     @classmethod
     def of(cls, mentors: MentorSupply) -> SupplyMentorsRead:
@@ -89,6 +100,8 @@ class SupplyMentorsRead(BaseModel):
             bookable=mentors.bookable,
             sessions_per_mentor=mentors.sessions_per_mentor,
             top_share=mentors.top_share,
+            active_previous=mentors.active_previous,
+            top_share_previous=mentors.top_share_previous,
             quarter=ActiveQuarterRead(
                 label=quarter.quarter.label,
                 first=quarter.quarter.first,

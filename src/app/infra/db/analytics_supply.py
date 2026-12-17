@@ -76,9 +76,10 @@ from app.infra.db.session_stats import minutes_total
 _DECISIONS = (MentorStatusType.APPROVED, MentorStatusType.DECLINED)
 
 
-async def supply_tab(session: AsyncSession, period: Period) -> SupplyTab:
+async def supply_tab(session: AsyncSession, period: Period, compare: bool) -> SupplyTab:
     """The tab's figures: the cohort, review time, unlistings and delivering
-    mentors for ``period``; the places as they stand now."""
+    mentors for ``period`` (active and top share against the previous period
+    with ``compare``); the places as they stand now."""
     window = period.window
     return SupplyTab(
         cohort=await _cohort(session, window),
@@ -87,20 +88,11 @@ async def supply_tab(session: AsyncSession, period: Period) -> SupplyTab:
         by_country=neediest(await _places(session, _countries())),
         by_school=neediest(await _places(session, _schools())),
         by_help_area=by_need(await _places(session, _help_areas())),
-        mentors=await _mentors(session, period),
+        mentors=await _mentors(session, period, compare),
     )
 
 
-async def _mentors(session: AsyncSession, period: Period) -> MentorSupply:
-    (first, after), _ = to_date(period.last)
-    so_far = period.between(first, after)
-    window = period.window
-    (active, quarter_active), (held, _) = await per_window_each(
-        session,
-        [window, so_far],
-        lambda w: completed_in(w, distinct=Session.mentor_id),
-        completed_in,
-    )
+async def _top_share(session: AsyncSession, window: Window) -> float | None:
     by_mentor = (
         await session.scalars(
             select(minutes_total())
@@ -109,6 +101,20 @@ async def _mentors(session: AsyncSession, period: Period) -> MentorSupply:
             .group_by(Session.mentor_id)
         )
     ).all()
+    return top_share([int(m) for m in by_mentor])
+
+
+async def _mentors(session: AsyncSession, period: Period, compare: bool) -> MentorSupply:
+    (first, after), _ = to_date(period.last)
+    so_far = period.between(first, after)
+    window = period.window
+    before = period.previous().window
+    (active, quarter_active, active_before), (held, _, _) = await per_window_each(
+        session,
+        [window, so_far, before],
+        lambda w: completed_in(w, distinct=Session.mentor_id),
+        completed_in,
+    )
     approved, bookable = (
         await session.execute(
             select(
@@ -129,8 +135,10 @@ async def _mentors(session: AsyncSession, period: Period) -> MentorSupply:
         approved=int(approved),
         bookable=int(bookable),
         sessions_per_mentor=per_mentor(int(held), int(active)),
-        top_share=top_share([int(m) for m in by_mentor]),
+        top_share=await _top_share(session, window),
         quarter=active_quarter(quarter_of(period.last), int(quarter_active)),
+        active_previous=int(active_before) if compare else None,
+        top_share_previous=await _top_share(session, before) if compare else None,
     )
 
 

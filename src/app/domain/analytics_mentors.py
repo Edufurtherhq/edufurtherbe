@@ -66,3 +66,6 @@ class MentorSupply:
     sessions_per_mentor: float | None
     top_share: float | None
     quarter: ActiveQuarter
+    #: The same over the previous period; ``None`` when nothing is compared.
+    active_previous: int | None = None
+    top_share_previous: float | None = None
