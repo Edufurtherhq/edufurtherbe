@@ -29,6 +29,7 @@ from app.domain.admin_mentors import (
 from app.domain.analytics import whole
 from app.domain.enums import MentorStatusType
 from app.domain.refunds import BOOKED_STATUSES
+from app.infra.db.analytics_reliability import mentor_reliability
 from app.infra.db.availability_store import list_rules
 from app.infra.db.mentor_listing import newest_unlisting, paused_by_mentor
 from app.infra.db.models.mentoring import MentorProfile, MentorStatusEvent
@@ -292,7 +293,7 @@ def _decision_columns() -> list[Any]:
 
 
 async def mentor_detail(
-    session: AsyncSession, mentor: UUID, *, now: dt.datetime
+    session: AsyncSession, mentor: UUID, *, now: dt.datetime, notice: dt.timedelta
 ) -> dict[str, Any] | None:
     """One mentor's drawer, or ``None`` when they are in no tab.
 
@@ -318,4 +319,5 @@ async def mentor_detail(
         "help_areas": grouped.get(mentor, []),
         "weekly_hours": await list_rules(session, mentor),
         "recent_bookings": await _recent_bookings(session, mentor),
+        "reliability": await mentor_reliability(session, mentor, notice),
     }
