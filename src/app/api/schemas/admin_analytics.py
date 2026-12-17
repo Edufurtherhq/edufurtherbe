@@ -43,6 +43,7 @@ from app.domain.analytics_behaviour import (
     FunnelName,
     FunnelTab,
 )
+from app.domain.analytics_delivery import Delivery
 from app.domain.analytics_minutes import Minutes
 from app.domain.enums import (
     FunnelFigureUnit,
@@ -528,6 +529,59 @@ class GuardrailsRead(BaseModel):
     credit_expiry_rate: MetricRead
 
 
+class MissedRead(BaseModel):
+    """Due sessions that did not happen, each under one reason, by `starts_at`."""
+
+    mentor_absent: MetricRead = Field(description="A no-show the mentor alone missed.")
+    mentee_absent: MetricRead = Field(description="A no-show the mentee alone missed.")
+    both_absent: MetricRead = Field(description="A no-show both missed.")
+    unrecorded: MetricRead = Field(
+        description="A no-show neither attendance record says who missed (migrated, or pending)."
+    )
+    late_cancel_mentor: MetricRead = Field(
+        description=(
+            "Cancelled by the mentor with less notice than the mentee refund window "
+            "(`/me.mentee_cancel_refund_hours`)."
+        )
+    )
+    late_cancel_mentee: MetricRead = Field(
+        description="Cancelled by the mentee with less notice than the refund window."
+    )
+    expired: MetricRead = Field(description="A request the mentor never answered.")
+
+
+class DeliveryRead(BaseModel):
+    """Delivery rate (decision 384): of the sessions due in the window, how many
+    happened. Due is completed, a no-show, a late cancel by the mentor or the
+    mentee, or an expired request, placed by `starts_at`; a cancel by an admin or
+    the system is not due."""
+
+    due: MetricRead
+    delivered: MetricRead = Field(description="Completed: `north_star.completed`'s sessions.")
+    rate: MetricRead = Field(description="Delivered over due, a percentage; null with none due.")
+    missed_target: float | None = Field(
+        description=(
+            "The highest missed share, a percentage, the strategy sets for the quarter "
+            "holding the window's last day (2027: 35, 30, 27, 25); null without one."
+        )
+    )
+    off_target: bool | None = Field(
+        description="The missed share is above `missed_target`; null without a target or none due."
+    )
+    missed: MissedRead
+
+    @classmethod
+    def of(cls, delivery: Delivery) -> DeliveryRead:
+        return cls(
+            due=MetricRead.of(delivery.due),
+            delivered=MetricRead.of(delivery.delivered),
+            rate=MetricRead.of(delivery.rate),
+            missed_target=delivery.missed_target,
+            off_target=delivery.off_target,
+            missed=MissedRead(**{k: MetricRead.of(v) for k, v in delivery.missed.items()}),
+        )
+
+
 class AnalyticsSessionsRead(SectionRead):
     """The Sessions tab."""
 
@@ -542,6 +596,9 @@ class AnalyticsSessionsRead(SectionRead):
     )
     top_no_show_reason: TopReasonRead | None
     guardrails: GuardrailsRead
+    delivery: DeliveryRead | None = Field(
+        default=None, description="Delivery rate and who missed (decision 384). Always sent."
+    )
 
     @classmethod
     def of(cls, period: Period, alerts: list[Alert], tab: SessionsTab) -> AnalyticsSessionsRead:
@@ -555,6 +612,7 @@ class AnalyticsSessionsRead(SectionRead):
             if top is None
             else TopReasonRead(reason=top.reason, share=top.share),
             guardrails=GuardrailsRead(**{k: MetricRead.of(v) for k, v in tab.guardrails.items()}),
+            delivery=DeliveryRead.of(tab.delivery),
         )
 
 

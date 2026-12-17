@@ -45,6 +45,7 @@ from app.domain.enums import (
 from app.domain.mentor_stats import Window
 
 if TYPE_CHECKING:
+    from app.domain.analytics_delivery import Delivery
     from app.domain.analytics_minutes import Minutes
 
 #: The presets the window control offers, in days ending today.
@@ -331,7 +332,13 @@ def neediest(places: list[SupplyPlace]) -> list[SupplyPlace]:
 
 # --- Alerts ------------------------------------------------------------------
 
-AlertKey = Literal["login_code_failed", "no_booking_requests", "no_signups", "delivery_failed"]
+AlertKey = Literal[
+    "login_code_failed",
+    "no_booking_requests",
+    "no_signups",
+    "delivery_failed",
+    "delivery_off_target",
+]
 AnalyticsTab = Literal["overview", "sessions", "supply", "credits", "growth", "funnels"]
 
 #: Quiet for this long is an alert, for booking requests and for sign-ups
@@ -659,6 +666,8 @@ class SessionsTab:
     outcomes: dict[str, int]
     top_no_show_reason: TopReason | None
     guardrails: dict[str, Metric]
+    #: Decision 384.
+    delivery: Delivery
 
 
 # --- Growth ------------------------------------------------------------------
