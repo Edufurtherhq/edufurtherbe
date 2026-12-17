@@ -14,7 +14,7 @@ Counts come from `wrap_figures.Tally`: completed sessions only (owner,
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass
 from decimal import Decimal
 from fractions import Fraction
@@ -22,7 +22,7 @@ from typing import Any, Literal
 from uuid import UUID
 
 from app.domain.analytics import whole
-from app.domain.wrap_figures import Tally, top_days
+from app.domain.wrap_figures import Tally
 from app.domain.wrap_topics import PATHFINDER, WORDSMITH
 
 __all__ = [
@@ -315,22 +315,19 @@ _WEEKEND = Badge(
 _DAYS = (_WEEK_OPENER, _MIDWEEK, _MIDWEEK, _MIDWEEK, _FRIDAY, _WEEKEND, _WEEKEND)
 
 
-def day_badge(weekdays: Sequence[int]) -> Badge | None:
-    """The day stamp names a part of the week, not one day: it is earned when
-    every day tied for the most sessions (`top_days`) earns the same stamp, so
-    nine Saturdays and nine Sundays are a Weekend Hero. ``None`` when the tie
-    spans two stamps or the year is too short to show a pattern."""
-    earned = {_DAYS[day - 1] for day in top_days(weekdays)}
-    return earned.pop() if len(earned) == 1 else None
+def day_badge(day: int) -> Badge:
+    """The day stamp for ISO weekday ``day``: the part of the week it names."""
+    return _DAYS[day - 1]
 
 
 def stamps(counts: Tally, approved_year: int, edition_year: int) -> list[Badge]:
-    """Slot 1 joining, 2 activity, 3 day when the week earns one
-    (`day_badge`); else only the first two."""
+    """Slot 1 joining, 2 activity, 3 day. Every mentor with a session earns
+    the day stamp, with no minimum (owner, 17 Dec); on a tie it follows
+    `Tally.favourite_day` (the tied day of the most recent session), so the
+    stamp, the tile, the carousel and the letter name one day."""
     badges = [joining_badge(approved_year, edition_year), activity_badge(counts.months)]
-    day = day_badge(counts.weekdays)
-    if day is not None:
-        badges.append(day)
+    if counts.sessions:
+        badges.append(day_badge(counts.favourite_day))
     return badges
 
 
@@ -381,9 +378,6 @@ class Rules:
     travel: Travel | None
 
 
-#: The day quiz needs this many sessions, its top day this many.
-DAY_GUESS_SESSIONS = 3
-DAY_GUESS_TOP = 2
 #: A calendar instead of bars at this many active months or fewer.
 CALENDAR_AT_MOST = 4
 #: Mentee cards instead of icons at this many mentees or fewer.
@@ -396,7 +390,8 @@ def rules(counts: Tally) -> Rules:
     minutes) and the all-time counts; the app hides a zero months figure."""
     return Rules(
         minutes_guess=True,
-        day_guess=counts.sessions >= DAY_GUESS_SESSIONS and max(counts.weekdays) >= DAY_GUESS_TOP,
+        # Every mentor with a session guesses the day (owner, 17 Dec).
+        day_guess=counts.sessions > 0,
         month_view="calendar" if counts.active_months <= CALENDAR_AT_MOST else "bars",
         mentees_view="cards" if counts.mentees <= CARDS_AT_MOST else "icons",
         show_all_time_mentees=True,

@@ -225,7 +225,7 @@ class WrapRulesRead(_Attrs):
         "scaled to the mentor's own minutes."
     )
     day_guess: bool = Field(
-        description="False under 3 sessions or under 2 on the top day: state the day."
+        description="True on every letter with a session (owner, 17 Dec), ties included."
     )
     month_view: Literal["bars", "calendar"] = Field(
         description="Calendar at 4 active months or fewer."
@@ -267,11 +267,10 @@ class WrapArchetypeRead(BaseModel):
 
 
 class WrapStampRead(BaseModel):
-    """A computed badge: slot 1 joining, 2 activity, 3 day. The day stamp
-    names a part of the week, so it is earned when every day tied for the
-    most sessions earns the same one (9 Saturdays and 9 Sundays: Weekend
-    Hero), from 3 sessions in the year; otherwise it is left out, so a letter
-    carries 2 or 3."""
+    """A computed badge: slot 1 joining, 2 activity, 3 day. Every mentor with
+    a session earns the day stamp, from one session (owner, 17 Dec); it names
+    the part of the week `favourite_day` falls in, and on a tie that is the
+    tied day of the most recent session. A year with no session carries 2."""
 
     slot: int = Field(ge=1, le=3)
     key: str = Field(

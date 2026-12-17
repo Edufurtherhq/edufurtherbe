@@ -19,6 +19,8 @@ CLOSINGS = {
     "day_midweek": "Much of it came midweek.",
     "day_friday": "Much of it came on a Friday.",
     "day_weekend": "Much of it came at the weekend.",
+    "day_tied": "{first_name} showed up on {tied_days}.",
+    "day_one": "{first_name} gave a {day_name} to someone else's future.",
     "returning": "{returning} of them came back for more.",
     "put_into_words": "{first_name} helped them put into words who they are.",
     "momentum": "{first_name} saved the strongest months for last.",
@@ -112,25 +114,76 @@ def test_the_share_sentence_needs_one_in_two_or_more(
     assert found.get("share") == (None if one_in is None else {"one_in": one_in})
 
 
+def day_keys(found: list[Closing]) -> list[Closing]:
+    return [closing for closing in found if closing.key.startswith("day_")]
+
+
 @pytest.mark.parametrize(
-    ("weekdays", "key"),
+    ("day", "key"),
     [
-        ([9, 1, 1, 1, 1, 1, 1], "day_monday"),
-        ([1, 9, 1, 1, 1, 1, 1], "day_midweek"),
-        ([1, 1, 1, 9, 1, 1, 1], "day_midweek"),
-        ([1, 1, 1, 1, 9, 1, 1], "day_friday"),
-        ([1, 1, 1, 1, 1, 1, 9], "day_weekend"),
-        # A tie across two parts of the week earns no stamp, so no sentence.
-        ([9, 9, 1, 1, 1, 1, 1], None),
+        (1, "day_monday"),
+        (2, "day_midweek"),
+        (4, "day_midweek"),
+        (5, "day_friday"),
+        (7, "day_weekend"),
     ],
 )
-def test_the_day_sentence_follows_the_day_stamp(weekdays: list[int], key: str | None) -> None:
-    stamp = day_badge(weekdays)
-    doc = replace(ACTIVE, stamps=[] if stamp is None else [stamp])
+def test_one_day_clearly_ahead_says_the_stamp_s_sentence(day: int, key: str) -> None:
+    week = [1] * 7
+    week[day - 1] = 9
+    figures = replace(GOODNESS, weekdays=week, favourite_day=day)
+    doc = replace(ACTIVE, stamps=[day_badge(day)])
 
-    assert [k for k in keys(earned(GOODNESS, doc)) if k.startswith("day_")] == (
-        [] if key is None else [key]
+    assert keys(day_keys(earned(figures, doc))) == [key]
+
+
+@pytest.mark.parametrize(
+    ("weekdays", "favourite", "said"),
+    [
+        # Goodness: Wednesdays and Saturdays level, the most recent a Saturday.
+        ([0, 0, 5, 0, 0, 5, 0], 6, "Saturdays and Wednesdays"),
+        ([0, 0, 2, 0, 2, 0, 2], 3, "Wednesdays, Fridays and Sundays"),
+        # One session on each: never "Sundays" for a single Sunday.
+        ([0, 0, 1, 0, 0, 0, 1], 7, "a Sunday and a Wednesday"),
+    ],
+)
+def test_tied_days_are_all_named_the_stamp_s_first(
+    weekdays: list[int], favourite: int, said: str
+) -> None:
+    """Owner, 17 Dec: "much of it came" on one tied day would not be true."""
+    figures = replace(GOODNESS, sessions=sum(weekdays), weekdays=weekdays, favourite_day=favourite)
+    doc = replace(ACTIVE, stamps=[day_badge(favourite)])
+
+    assert day_keys(earned(figures, doc)) == [Closing("day_tied", {"tied_days": said})]
+
+
+def test_a_single_session_names_its_day_and_not_the_count() -> None:
+    figures = replace(GOODNESS, sessions=1, weekdays=[0, 0, 0, 0, 0, 0, 1], favourite_day=7)
+    doc = replace(ACTIVE, stamps=[day_badge(7)])
+
+    assert day_keys(earned(figures, doc)) == [Closing("day_one", {"day_name": "Sunday"})]
+
+
+def test_a_year_without_sessions_has_no_day_sentence() -> None:
+    figures = replace(GOODNESS, sessions=0, weekdays=[0] * 7)
+
+    assert day_keys(earned(figures, ACTIVE)) == []
+
+
+def test_the_new_day_sentences_drop_first_so_approved_words_stay() -> None:
+    """A tie or one-session sentence never pushes out a sentence the owner
+    already approved (Ujunwa's letter sits at 137 of 140 words)."""
+    paragraphs = ["word " * 130]
+    tied = (
+        Closing("day_tied", {"tied_days": "Fridays and Thursdays"}),
+        "Ujunwa showed up on Fridays and Thursdays.",
     )
+    words_line = (Closing("put_into_words"), "Ujunwa helped them put it into words.")
+
+    body = fitted(paragraphs, [tied, words_line], BODY_MAX_WORDS)
+
+    assert "put it into words" in " ".join(body)
+    assert "showed up" not in " ".join(body)
 
 
 @pytest.mark.parametrize(
@@ -151,7 +204,7 @@ def test_share_and_anchor_are_an_active_mentor_s_pair() -> None:
 
 
 def test_the_day_and_returning_sentences_extend_the_pm_s_third_paragraph() -> None:
-    doc = replace(ACTIVE, stamps=[day_badge([1, 9, 1, 1, 1, 1, 1])])
+    doc = replace(ACTIVE, stamps=[day_badge(2)])
     entry = with_closings()
     entry.pop("personal_line")
     letter = letter_content(entry, replace(LETTER, doc=doc), [])["letter"]
