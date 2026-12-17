@@ -33,7 +33,7 @@ async def observed(conn: Any, session: UUID, evidence: str) -> None:
 
 
 async def week_of(conn: Any, mentor: UUID, mentee: UUID) -> None:
-    """Kept 4, missed 3, and four sessions that count for neither."""
+    """Kept 4, missed 4, and five sessions that count for neither."""
     for day in (2, 3, 4):
         await booked(conn, mentor, mentee, "completed", at(day))
     # Only the mentee missed: the mentor kept it.
@@ -45,6 +45,16 @@ async def week_of(conn: Any, mentor: UUID, mentee: UUID) -> None:
         conn, mentor, mentee, "no_show", at(5, 12), mentor_row="no_show", mentee_row="attended"
     )
     await observed(conn, seen, "observed")
+    # Both missed, and Daily saw it: the mentor's miss too.
+    both = await booked(
+        conn, mentor, mentee, "no_show", at(3, 12), mentor_row="no_show", mentee_row="no_show"
+    )
+    await observed(conn, both, "observed")
+    # Daily's records could not be read: not counted.
+    unread = await booked(
+        conn, mentor, mentee, "no_show", at(2, 12), mentor_row="no_show", mentee_row="attended"
+    )
+    await observed(conn, unread, "unverified")
     # The mentor "missed" on Join presses alone: not counted.
     pressed = await booked(
         conn, mentor, mentee, "no_show", at(6), mentor_row="no_show", mentee_row="attended"
@@ -70,8 +80,8 @@ async def week_of(conn: Any, mentor: UUID, mentee: UUID) -> None:
         cancelled=("user", mentee, start - dt.timedelta(hours=1)),
     )
     await booked(conn, mentor, mentee, "expired", at(7, 12))
-    # Migrated from the legacy app: not counted.
-    legacy = await booked(conn, mentor, mentee, "no_show", at(4, 12), mentor_row="no_show")
+    # Migrated from the legacy app: not counted, even completed.
+    legacy = await booked(conn, mentor, mentee, "completed", at(4, 12))
     await conn.execute(
         text("UPDATE sessions SET legacy_bubble_id = :b WHERE id = :s"),
         {"b": f"legacy-{uuid4()}", "s": legacy},
@@ -101,7 +111,7 @@ async def test_the_drawer_scores_what_the_mentor_kept_and_missed(
             f"/api/v1/admin/mentors/{few}", headers={"Authorization": f"Bearer {token}"}
         )
     assert scored.status_code == 200, scored.text
-    assert scored.json()["stats"]["reliability"] == {"score": 57.1, "kept": 4, "missed": 3}
+    assert scored.json()["stats"]["reliability"] == {"score": 50.0, "kept": 4, "missed": 4}
     assert short.json()["stats"]["reliability"] == {"score": None, "kept": 4, "missed": 0}
 
 
@@ -130,7 +140,7 @@ async def test_sessions_lists_the_least_reliable_in_the_window(
     assert answer.status_code == 200, answer.text
     listed = answer.json()["least_reliable"]
     assert [(m["mentor_id"], m["score"], m["kept"], m["missed"]) for m in listed] == [
-        (str(shaky), 57.1, 4, 3),
+        (str(shaky), 50.0, 4, 4),
         (str(steady), 100.0, 5, 0),
     ]
     assert set(listed[0]) == {"mentor_id", "first_name", "last_name", "score", "kept", "missed"}
