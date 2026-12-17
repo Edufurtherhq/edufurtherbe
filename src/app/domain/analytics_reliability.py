@@ -34,15 +34,31 @@ LEAST_RELIABLE = 5
 @dataclass(frozen=True, slots=True)
 class Reliability:
     kept: int
-    missed: int
+    #: What was missed, by kind: absent where the provider saw the room, a
+    #: late cancel by the mentor, a request never answered.
+    mentor_absent: int
+    late_cancel: int
+    expired: int
     score: float | None
 
+    @property
+    def missed(self) -> int:
+        return self.mentor_absent + self.late_cancel + self.expired
 
-def reliability(kept: int, missed: int) -> Reliability:
+
+def reliability(
+    kept: int, *, mentor_absent: int = 0, late_cancel: int = 0, expired: int = 0
+) -> Reliability:
     """Kept over kept and missed, as `rate` has it; null under `MIN_COUNTED`."""
-    counted = kept + missed
+    counted = kept + mentor_absent + late_cancel + expired
     score = rate(kept, counted) if counted >= MIN_COUNTED else None
-    return Reliability(kept=kept, missed=missed, score=score)
+    return Reliability(
+        kept=kept,
+        mentor_absent=mentor_absent,
+        late_cancel=late_cancel,
+        expired=expired,
+        score=score,
+    )
 
 
 @dataclass(frozen=True, slots=True)

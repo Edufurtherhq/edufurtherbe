@@ -157,13 +157,31 @@ class ReliabilityRead(BaseModel):
     missed: int = Field(
         description=(
             "The mentor absent where the provider saw the room, a late cancel by "
-            "the mentor (inside the mentee refund window), or a request never answered."
+            "the mentor (inside the mentee refund window), or a request never answered. "
+            "The sum of `mentor_absent`, `late_cancel` and `expired`."
         )
+    )
+    mentor_absent: int | None = Field(
+        default=None, description="Missed: absent where the video provider saw the room."
+    )
+    late_cancel: int | None = Field(
+        default=None,
+        description="Missed: cancelled by the mentor inside the mentee refund window.",
+    )
+    expired: int | None = Field(
+        default=None, description="Missed: a request the mentor never answered."
     )
 
     @classmethod
     def of(cls, reliability: Reliability) -> ReliabilityRead:
-        return cls(score=reliability.score, kept=reliability.kept, missed=reliability.missed)
+        return cls(
+            score=reliability.score,
+            kept=reliability.kept,
+            missed=reliability.missed,
+            mentor_absent=reliability.mentor_absent,
+            late_cancel=reliability.late_cancel,
+            expired=reliability.expired,
+        )
 
 
 class AdminMentorStatsRead(BaseModel):
