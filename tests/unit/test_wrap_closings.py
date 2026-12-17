@@ -157,6 +157,35 @@ def test_tied_days_are_all_named_the_stamp_s_first(
     assert day_keys(earned(figures, doc)) == [Closing("day_tied", {"tied_days": said})]
 
 
+@pytest.mark.parametrize(
+    ("weekdays", "favourite", "key"),
+    [
+        ([0, 0, 0, 0, 0, 9, 9], 7, "day_weekend"),  # Saturday and Sunday: both weekend
+        ([0, 2, 0, 2, 0, 0, 0], 4, "day_midweek"),  # Tuesday and Thursday: both midweek
+    ],
+)
+def test_a_tie_inside_one_part_of_the_week_keeps_the_stamp_s_sentence(
+    weekdays: list[int], favourite: int, key: str
+) -> None:
+    figures = replace(GOODNESS, sessions=sum(weekdays), weekdays=weekdays, favourite_day=favourite)
+    doc = replace(ACTIVE, stamps=[day_badge(favourite)])
+
+    assert day_keys(earned(figures, doc)) == [Closing(key)]
+
+
+@pytest.mark.parametrize(("sessions", "first"), [(2, True), (3, False)])
+def test_a_day_sentence_under_three_sessions_goes_first(sessions: int, first: bool) -> None:
+    """Two Fridays had no sentence before 17 Dec, so theirs never pushes out
+    an approved one; from three sessions it keeps its usual place."""
+    week = [0, 0, 0, 0, sessions, 0, 0]
+    figures = replace(GOODNESS, sessions=sessions, weekdays=week, favourite_day=5)
+    doc = replace(ACTIVE, stamps=[day_badge(5)])
+
+    [line] = day_keys(earned(figures, doc))
+    assert line.key == "day_friday"
+    assert (line.drop == 0) is first
+
+
 def test_a_single_session_names_its_day_and_not_the_count() -> None:
     figures = replace(GOODNESS, sessions=1, weekdays=[0, 0, 0, 0, 0, 0, 1], favourite_day=7)
     doc = replace(ACTIVE, stamps=[day_badge(7)])

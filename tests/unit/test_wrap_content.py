@@ -397,6 +397,32 @@ def test_a_clear_favourite_day_fills_its_name() -> None:
     assert content(raw)["letter"][2] == "Wednesday, 33% of sessions."
 
 
+def test_one_session_is_a_clear_favourite_day() -> None:
+    raw = a_file()
+    raw["mentors"][0]["personal_line"] = "{favourite_day}."
+    one = replace(GOODNESS, sessions=1, weekdays=[0, 0, 0, 0, 0, 0, 1], favourite_day=7)
+
+    assert content(raw, replace(LETTER, figures=one))["letter"][2] == "Sunday."
+
+
+@pytest.mark.parametrize(
+    ("closing", "sentence"),
+    [
+        ("day_monday", "It came on a {day_name}."),
+        ("day_one", "Much of it came on {tied_days}."),
+        ("share", "{review_text}"),
+    ],
+)
+def test_a_closing_only_name_is_refused_in_any_other_closing(closing: str, sentence: str) -> None:
+    """Checked at load: figures stay live, so a name its closing cannot fill
+    would only fail once the mentor earns that closing."""
+    raw = a_file()
+    raw["defaults"]["closings"] = {closing: sentence}
+
+    with pytest.raises(ContentError, match="only for closings"):
+        parse_file(raw, edition="mentor_2026")
+
+
 @pytest.mark.parametrize(("mentees", "noun"), [(1, "student"), (2, "students"), (21, "students")])
 def test_the_students_noun_agrees_with_the_mentee_count(mentees: int, noun: str) -> None:
     raw = a_file()

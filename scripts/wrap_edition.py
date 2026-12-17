@@ -310,8 +310,8 @@ async def report(
                     f.all_time.months,
                     wrap.doc.tier,
                     "" if wrap.doc.archetype is None else wrap.doc.archetype.key,
-                    # One column per category: a letter with no clear favourite
-                    # day has no day badge, and its column stays, empty.
+                    # One column per category: a year with no session has no
+                    # day badge, and its column stays, empty.
                     *(
                         {b.category: b.key for b in wrap.doc.stamps}.get(category, "")
                         for category in ("joining", "activity", "day")

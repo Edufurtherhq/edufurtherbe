@@ -15,6 +15,7 @@ still gets a sensible letter.
 
 from __future__ import annotations
 
+import calendar
 import datetime as dt
 import math
 from collections import Counter
@@ -58,6 +59,7 @@ __all__ = [
     "top_days",
     "top_topic",
     "topic_shares",
+    "weekday_name",
     "with_picks",
     "worth_showing",
 ]
@@ -75,6 +77,11 @@ def top_days(weekdays: Sequence[int]) -> frozenset[int]:
         return frozenset()
     most = max(weekdays)
     return frozenset(day for day, n in enumerate(weekdays, start=1) if n == most)
+
+
+def weekday_name(day: int) -> str:
+    """ISO weekday ``day`` (1 Monday) as its English name."""
+    return calendar.day_name[day - 1]
 
 
 def clear_favourite_day(weekdays: Sequence[int]) -> bool:

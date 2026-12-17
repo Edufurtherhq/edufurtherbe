@@ -17,18 +17,19 @@ report (`over_limit`).
 
 from __future__ import annotations
 
-import calendar
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
 from app.domain.analytics import whole
-from app.domain.wrap_badges import WrapDoc
-from app.domain.wrap_figures import LetterFigures, top_days
+from app.domain.wrap_badges import WrapDoc, day_badge
+from app.domain.wrap_figures import LetterFigures, top_days, weekday_name
 
 __all__ = [
     "BODY_MAX_WORDS",
     "CLOSING_KEYS",
+    "CLOSING_ONLY",
     "CLOSING_PLACEHOLDERS",
+    "DAY_PATTERN_FROM",
     "LATE_FROM_MONTH",
     "QUOTE_MAX_CHARS",
     "RETURNING_FROM",
@@ -72,10 +73,19 @@ CLOSING_KEYS = (
     "recommend_named",
     "recommend",
 )
-#: The names only a closing may hold.
-CLOSING_PLACEHOLDERS = frozenset(
-    {"review_text", "one_in", "archetype_name", "tied_days", "day_name"}
-)
+#: The names only a closing may hold, and the closings each may appear in:
+#: a name in any other closing could not fill once that closing is earned.
+CLOSING_ONLY: dict[str, frozenset[str]] = {
+    "review_text": frozenset({"five_star_quote", "mentee_quote"}),
+    "one_in": frozenset({"share"}),
+    "archetype_name": frozenset({"recommend_named"}),
+    "tied_days": frozenset({"day_tied"}),
+    "day_name": frozenset({"day_one"}),
+}
+CLOSING_PLACEHOLDERS = frozenset(CLOSING_ONLY)
+#: Under this many sessions the week shows no pattern: a day sentence there
+#: is new (owner, 17 Dec) and goes first, so it never pushes out approved words.
+DAY_PATTERN_FROM = 3
 
 #: Where each goes: 1 and 2 extend the PM's second and third paragraphs; the
 #: rest are new paragraphs after the PM's, in this order (the design's P4, P5
@@ -138,6 +148,8 @@ class Closing:
 
     key: str
     values: dict[str, str] = field(default_factory=dict)
+    #: Dropped before any other when the body runs over.
+    first_to_go: bool = False
 
     @property
     def paragraph(self) -> int:
@@ -145,7 +157,7 @@ class Closing:
 
     @property
     def drop(self) -> int:
-        return _DROP[self.key]
+        return 0 if self.first_to_go else _DROP[self.key]
 
 
 def words(text: str) -> int:
@@ -191,27 +203,28 @@ def _one_in(share_pct: float | None) -> str | None:
 def _days(days: Sequence[int], *, many: bool) -> str:
     """``days`` (ISO weekdays) as words: "Saturdays and Wednesdays", or
     "a Sunday and a Wednesday" when each came once."""
-    names = [
-        f"{calendar.day_name[d - 1]}s" if many else f"a {calendar.day_name[d - 1]}" for d in days
-    ]
+    names = [f"{weekday_name(d)}s" if many else f"a {weekday_name(d)}" for d in days]
     return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
 
 
 def _day_line(figures: LetterFigures, stamps: set[str]) -> Closing | None:
     """The day sentence (owner, 17 Dec). One session: that day, without the
-    count. Days tied for the most: each of them, the stamp's day first, since
-    "much of it came" on one would not be true. Else the stamp's own."""
+    count. Days tied for the most across two stamps: each of them, the
+    stamp's day first, since "much of it came" on one would not be true.
+    Else the stamp's own, as for nine Saturdays and nine Sundays."""
     if not figures.sessions:
         return None
     if figures.sessions == 1:
-        return Closing("day_one", {"day_name": calendar.day_name[figures.favourite_day - 1]})
+        return Closing("day_one", {"day_name": weekday_name(figures.favourite_day)})
     tied = top_days(figures.weekdays)
-    if len(tied) > 1:
+    if len({day_badge(day).key for day in tied}) > 1:
         first = figures.favourite_day
         order = [first, *sorted(tied - {first})]
         return Closing("day_tied", {"tied_days": _days(order, many=max(figures.weekdays) > 1)})
     key = next((_DAY[stamp] for stamp in _DAY if stamp in stamps), None)
-    return None if key is None else Closing(key)
+    if key is None:
+        return None
+    return Closing(key, first_to_go=figures.sessions < DAY_PATTERN_FROM)
 
 
 def earned(figures: LetterFigures, doc: WrapDoc) -> list[Closing]:

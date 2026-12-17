@@ -130,7 +130,7 @@ async def test_the_letter_is_the_mentor_s_own_year_in_the_team_s_words(
     db_engine: AsyncEngine, client: httpx.AsyncClient, letter: str, tmp_path: Any
 ) -> None:
     # Three Wednesdays: a week with a clear favourite, so the day stamp and
-    # the rhythm scene are in (`test_one_session_has_no_favourite_day` below).
+    # the rhythm scene are in (one session has them too: see below).
     mentor, auth = await a_letter(db_engine, tmp_path, letter, reviewed=QUOTE, wednesdays=3)
     review = await review_of(db_engine, mentor)
     raw = content_file(letter, mentor, quote_review_ids=[review], carousel_quote_review_id=review)
