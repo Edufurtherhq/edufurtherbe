@@ -216,8 +216,10 @@ _PACE = {
     "target": "Minutes to deliver over the whole span; null for a year with no targets.",
     "delivered": "Minutes delivered from its first day through the window's last day.",
     "expected_by_now": (
-        "The target pro rata by whole days through the window's last day, rounded "
-        "down; null without a target."
+        "Where the plan expects to be by the window's last day; null without a target. "
+        "A quarter: its target pro rata by whole days, rounded down. A year: every "
+        "earlier quarter's whole target plus this quarter's figure (the plan is "
+        "back-loaded)."
     ),
     "on_pace": "`delivered` is at least `expected_by_now`; null without a target.",
 }

@@ -5,11 +5,14 @@ completed session are the longer of booked and measured
 (`session_stats.counted_minutes`), over the sessions `north_star.completed`
 counts. This module holds only the targets and the pace arithmetic.
 
-**Pace is the target pro rata by whole days**: a quarter's target times the days
-from its first day through the window's last day, over the quarter's days,
-rounded down. The quarter and the year are those holding the window's last
-day, in the viewer's zone, like every window on the page. A year with no
-targets has no pace, only what was delivered.
+**Pace is the target pro rata by whole days within a quarter**: the quarter's
+target times the days from its first day through the window's last day, over
+the quarter's days, rounded down. **The year follows its quarters**, since the
+plan is back-loaded (75,000 of 100,000 in Q3 and Q4): it expects every earlier
+quarter's whole target plus this quarter's pro rata, so 30 June expects
+25,000, the strategy's own check. The quarter and the year are those holding
+the window's last day, in the viewer's zone, like every window on the page. A
+year with no targets has no pace, only what was delivered.
 """
 
 from __future__ import annotations
@@ -21,10 +24,11 @@ from types import MappingProxyType
 
 from app.domain.analytics import Metric, SeriesPoint
 
-#: Minutes to deliver each quarter, Q1 first (EduFurther strategy, 2027
-#: direction; owner, 2026-12-17). A new year's targets are a new entry.
+#: Minutes to deliver in each quarter (not running totals), Q1 first
+#: (EduFurther strategy, 2027 direction, "Quarterly targets"; owner,
+#: 2026-12-17). A new year's targets are a new entry.
 MINUTES_TARGETS: Mapping[int, tuple[int, int, int, int]] = MappingProxyType(
-    {2027: (15_000, 20_000, 28_000, 37_000)}
+    {2027: (8_000, 17_000, 30_000, 45_000)}
 )
 
 
@@ -66,21 +70,23 @@ class Pace:
     on_pace: bool | None
 
 
+def _judged(target: int | None, delivered: int, expected: int | None) -> Pace:
+    if target is None or expected is None:
+        return Pace(target=None, delivered=delivered, expected_by_now=None, on_pace=None)
+    return Pace(
+        target=target, delivered=delivered, expected_by_now=expected, on_pace=delivered >= expected
+    )
+
+
 def pace(
     first: dt.date, last: dt.date, target: int | None, *, delivered: int, through: dt.date
 ) -> Pace:
     """``delivered`` from ``first`` through ``through`` against ``target`` over
-    ``first`` to ``last``, both inclusive."""
+    ``first`` to ``last``, both inclusive, pro rata by whole days."""
     if target is None:
-        return Pace(target=None, delivered=delivered, expected_by_now=None, on_pace=None)
+        return _judged(None, delivered, None)
     elapsed = (through - first).days + 1
-    expected = target * elapsed // ((last - first).days + 1)
-    return Pace(
-        target=target,
-        delivered=delivered,
-        expected_by_now=expected,
-        on_pace=delivered >= expected,
-    )
+    return _judged(target, delivered, target * elapsed // ((last - first).days + 1))
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,26 +122,24 @@ def standing(
 ) -> tuple[QuarterPace, YearPace]:
     """The pace of the quarter and the year holding ``through``."""
     quarter = quarter_of(through)
-    year_first, year_last = dt.date(through.year, 1, 1), dt.date(through.year, 12, 31)
+    so_far = pace(
+        quarter.first,
+        quarter.last,
+        quarter_target(quarter),
+        delivered=quarter_delivered,
+        through=through,
+    )
+    targets = MINUTES_TARGETS.get(through.year)
+    before = None if targets is None else sum(targets[: quarter.number - 1])
+    expected = (
+        None
+        if before is None or so_far.expected_by_now is None
+        else before + so_far.expected_by_now
+    )
     return (
-        QuarterPace(
-            quarter=quarter,
-            pace=pace(
-                quarter.first,
-                quarter.last,
-                quarter_target(quarter),
-                delivered=quarter_delivered,
-                through=through,
-            ),
-        ),
+        QuarterPace(quarter=quarter, pace=so_far),
         YearPace(
             year=through.year,
-            pace=pace(
-                year_first,
-                year_last,
-                year_target(through.year),
-                delivered=year_delivered,
-                through=through,
-            ),
+            pace=_judged(year_target(through.year), year_delivered, expected),
         ),
     )

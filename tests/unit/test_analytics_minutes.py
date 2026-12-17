@@ -25,7 +25,7 @@ def test_quarter_of_a_day(day: dt.date, label: str, first: dt.date, last: dt.dat
 
 
 def test_the_2027_targets_add_up_to_a_hundred_thousand() -> None:
-    assert m.MINUTES_TARGETS[2027] == (15_000, 20_000, 28_000, 37_000)
+    assert m.MINUTES_TARGETS[2027] == (8_000, 17_000, 30_000, 45_000)
     assert m.year_target(2027) == 100_000
 
 
@@ -64,16 +64,28 @@ def test_no_target_leaves_only_what_was_delivered() -> None:
 
 
 def test_standing_through_a_day_in_2027() -> None:
-    """31 January: 31 of Q1's 90 days and 31 of the year's 365."""
-    quarter, year = m.standing(dt.date(2027, 1, 31), quarter_delivered=6_000, year_delivered=6_000)
+    """31 January: 31 of Q1's 90 days. The year expects only what Q1 does so
+    far, since the plan is back-loaded, not 31/365 of 100,000."""
+    quarter, year = m.standing(dt.date(2027, 1, 31), quarter_delivered=2_800, year_delivered=2_800)
     assert quarter.quarter.label == "2027-Q1"
     assert quarter.pace == m.Pace(
-        target=15_000, delivered=6_000, expected_by_now=5_166, on_pace=True
+        target=8_000, delivered=2_800, expected_by_now=2_755, on_pace=True
     )
     assert year.year == 2027
-    assert year.pace == m.Pace(
-        target=100_000, delivered=6_000, expected_by_now=8_493, on_pace=False
+    assert year.pace == m.Pace(target=100_000, delivered=2_800, expected_by_now=2_755, on_pace=True)
+
+
+def test_the_year_expects_the_quarters_before_and_this_one_pro_rata() -> None:
+    """The strategy's check: under 25,000 minutes by 30 June is off track."""
+    _, june = m.standing(dt.date(2027, 6, 30), quarter_delivered=16_000, year_delivered=24_999)
+    assert june.pace == m.Pace(
+        target=100_000, delivered=24_999, expected_by_now=25_000, on_pace=False
     )
+    # 15 August: Q1 and Q2 whole (25,000), plus 46 of Q3's 92 days of 30,000.
+    _, august = m.standing(dt.date(2027, 8, 15), quarter_delivered=0, year_delivered=0)
+    assert august.pace.expected_by_now == 25_000 + 15_000
+    _, last = m.standing(dt.date(2027, 12, 31), quarter_delivered=0, year_delivered=0)
+    assert last.pace.expected_by_now == 100_000
 
 
 def test_standing_windows_start_with_the_quarter_and_the_year() -> None:
@@ -88,7 +100,7 @@ def test_the_response_carries_a_2027_target_and_its_pace() -> None:
     from app.api.schemas.admin_analytics import MinutesRead
     from app.domain.analytics import Metric, SeriesPoint
 
-    quarter, year = m.standing(dt.date(2027, 1, 31), quarter_delivered=6_000, year_delivered=6_000)
+    quarter, year = m.standing(dt.date(2027, 1, 31), quarter_delivered=2_800, year_delivered=2_800)
     body = MinutesRead.of(
         m.Minutes(
             delivered=Metric(value=1_200, previous=900),
@@ -104,16 +116,16 @@ def test_the_response_carries_a_2027_target_and_its_pace() -> None:
             "label": "2027-Q1",
             "first": "2027-01-01",
             "last": "2027-03-31",
-            "target": 15_000,
-            "delivered": 6_000,
-            "expected_by_now": 5_166,
+            "target": 8_000,
+            "delivered": 2_800,
+            "expected_by_now": 2_755,
             "on_pace": True,
         },
         "year": {
             "year": 2027,
             "target": 100_000,
-            "delivered": 6_000,
-            "expected_by_now": 8_493,
-            "on_pace": False,
+            "delivered": 2_800,
+            "expected_by_now": 2_755,
+            "on_pace": True,
         },
     }
