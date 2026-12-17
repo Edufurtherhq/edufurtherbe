@@ -32,8 +32,8 @@ from app.api.schemas.admin_analytics import (
     AnalyticsGrowthRead,
     AnalyticsOverviewRead,
     AnalyticsSessionsRead,
-    AnalyticsSupplyRead,
 )
+from app.api.schemas.admin_analytics_supply import AnalyticsSupplyRead
 from app.core.errors import AnalyticsUpstreamError, NotFoundError
 from app.domain.analytics import (
     Alert,

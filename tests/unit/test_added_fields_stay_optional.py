@@ -175,7 +175,9 @@ ADDED = {
     # Active members by role and the weekly trend (decision 343).
     "AnalyticsOverviewRead": ("active_members", "minutes"),
     # Delivery rate (decision 384).
-    "AnalyticsSessionsRead": ("delivery",),
+    "AnalyticsSessionsRead": ("delivery", "least_reliable"),
+    # Mentor reliability on the drawer (decision 385).
+    "AdminMentorStatsRead": ("reliability",),
     # Delivering mentors and help areas (decision 386).
     "AnalyticsSupplyRead": ("by_help_area", "mentors"),
     # The first full day of recorded activity (decision 343).

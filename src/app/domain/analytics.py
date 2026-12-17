@@ -48,6 +48,7 @@ if TYPE_CHECKING:
     from app.domain.analytics_delivery import Delivery
     from app.domain.analytics_mentors import MentorSupply
     from app.domain.analytics_minutes import Minutes
+    from app.domain.analytics_reliability import ReliableMentor
 
 #: The presets the window control offers, in days ending today.
 PRESETS: Mapping[str, int] = MappingProxyType({"7d": 7, "30d": 30, "90d": 90})
@@ -676,6 +677,7 @@ class SessionsTab:
     guardrails: dict[str, Metric]
     #: Decision 384.
     delivery: Delivery
+    least_reliable: list[ReliableMentor]
 
 
 # --- Growth ------------------------------------------------------------------

@@ -45,6 +45,7 @@ from app.infra.db import analytics_features as f
 from app.infra.db import analytics_sessions as s
 from app.infra.db.analytics_credits import credits_tab
 from app.infra.db.analytics_delivery import delivery_counts
+from app.infra.db.analytics_reliability import least_reliable_in
 from app.infra.db.analytics_scope import Measure, per_window, per_window_each
 from app.infra.db.models.sessions import Session
 from app.infra.db.user_activity import activity
@@ -299,4 +300,5 @@ async def sessions_tab(
         top_no_show_reason=top,
         guardrails=guardrails,
         delivery=await _delivery(session, period, compare, notice),
+        least_reliable=await least_reliable_in(session, period.window, notice),
     )

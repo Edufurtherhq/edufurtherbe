@@ -29,8 +29,8 @@ from app.api.schemas.admin_analytics import (
     AnalyticsGrowthRead,
     AnalyticsOverviewRead,
     AnalyticsSessionsRead,
-    AnalyticsSupplyRead,
 )
+from app.api.schemas.admin_analytics_supply import AnalyticsSupplyRead
 from app.domain.analytics_behaviour import FUNNELS, MEDIAN_MIN_PEOPLE
 
 router = APIRouter(

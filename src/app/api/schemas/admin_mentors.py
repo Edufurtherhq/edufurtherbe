@@ -26,6 +26,7 @@ from app.domain.admin_mentors import (
     show_up_tier,
     waiting_days,
 )
+from app.domain.analytics_reliability import Reliability
 from app.domain.enums import CoverColor, SessionStatus
 
 
@@ -144,14 +145,38 @@ class AdminMentorRowRead(_AdminMentorBase):
         )
 
 
+class ReliabilityRead(BaseModel):
+    """Of the sessions a mentor could keep or miss, how many they kept
+    (decision 385). New-app sessions only, and only where the mentor's part is
+    known: an absence counts only when the video provider saw the room."""
+
+    score: float | None = Field(
+        description="`kept` over `kept` and `missed`, a percentage to one decimal; null under 5."
+    )
+    kept: int = Field(description="Completed, or only the mentee was absent.")
+    missed: int = Field(
+        description=(
+            "The mentor absent where the provider saw the room, a late cancel by "
+            "the mentor (inside the mentee refund window), or a request never answered."
+        )
+    )
+
+    @classmethod
+    def of(cls, reliability: Reliability) -> ReliabilityRead:
+        return cls(score=reliability.score, kept=reliability.kept, missed=reliability.missed)
+
+
 class AdminMentorStatsRead(BaseModel):
-    """The drawer's four figures, all time."""
+    """The drawer's figures, all time."""
 
     completed: int
     upcoming: int
     missed_by_mentor: int
     show_up_rate: int | None
     show_up_tier: ShowUpTier | None
+    reliability: ReliabilityRead | None = Field(
+        default=None, description="Decision 385's reliability. Always sent."
+    )
 
 
 class AdminRecentBookingRead(BaseModel):
@@ -246,6 +271,7 @@ class AdminMentorRead(_AdminMentorBase):
                 missed_by_mentor=row["missed_by_mentor"],
                 show_up_rate=row["show_up_rate"],
                 show_up_tier=show_up_tier(row["show_up_rate"]),
+                reliability=ReliabilityRead.of(row["reliability"]),
             ),
             recent_bookings=[
                 AdminRecentBookingRead(
