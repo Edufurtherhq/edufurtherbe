@@ -696,3 +696,32 @@ def test_an_item_listed_in_another_order_is_unchanged(
     plan = sync(posthog.admin(), internal, apply=True)
 
     assert {c.action for c in plan.changes} == {"unchanged"}
+
+
+def test_an_insight_on_a_retired_dashboard_moves_off_it(
+    posthog: FakePostHog, internal: list[UUID]
+) -> None:
+    """The layout by bet (2026-12-17) retired four dashboards: an insight on
+    one keeps none of its id once the sync deletes it."""
+    retired = posthog.add(
+        "dashboards",
+        name="Engagement",
+        tags=[MANAGED_TAG],
+        description=described("x", "engagement"),
+    )
+    posthog.add(
+        "insights",
+        name="Messages sent by role",
+        tags=[MANAGED_TAG],
+        description=described("x", "messages_sent"),
+        dashboards=[retired["id"]],
+    )
+
+    sync(posthog.admin(), internal, apply=True)
+
+    assert retired["deleted"] is True
+    supply = next(
+        d["id"] for d in posthog.rows["dashboards"] if d["name"] == "Bet: supply and community"
+    )
+    moved = [i for i in posthog.rows["insights"] if i["name"] == "Messages sent by role"]
+    assert [i["dashboards"] for i in moved if not i["deleted"]] == [[supply]]
