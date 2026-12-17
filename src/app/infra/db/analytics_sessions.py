@@ -34,7 +34,7 @@ from app.infra.db.models.reviews import Review
 from app.infra.db.models.sessions import Session, SessionEvent
 from app.infra.db.predicates import during
 from app.infra.db.review_stats import published, review_value
-from app.infra.db.session_stats import completed
+from app.infra.db.session_stats import completed, minutes_total
 
 #: The statuses a request can be decided into, from waiting on the mentor.
 ACCEPTED = SessionStatus.CONFIRMED
@@ -111,6 +111,17 @@ def completed_in(window: Window, *, distinct: Any = None) -> Any:
     """Completed sessions starting in ``window``, or the distinct ``distinct``
     among them (a mentee or a mentor column)."""
     return _count(is_completed_in(window), of=distinct)
+
+
+def minutes_in(window: Window) -> Any:
+    """Minutes delivered in ``window`` (decision 383): `minutes_total()`,
+    decision 281's rule, over the sessions `completed_in` counts."""
+    return (
+        select(minutes_total())
+        .select_from(Session)
+        .where(is_completed_in(window))
+        .scalar_subquery()
+    )
 
 
 def no_shows_in(window: Window) -> Any:

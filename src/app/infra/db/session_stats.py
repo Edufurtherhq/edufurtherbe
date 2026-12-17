@@ -335,6 +335,24 @@ def canceller(actor_id: Any, actor_type: Any, *, other: str | None = BY_OTHER) -
     )
 
 
+def newest_cancellation(*columns: Any) -> Any:
+    """``columns`` of the enclosing session's newest `cancelled` event, newest
+    by `created_at` then `id`: the one event every reader of *who cancelled
+    and when* takes (the dashboard, the session read, the credit log, the
+    Analytics delivery rate), so they cannot disagree. Correlated to
+    `Session`; served by `ix_session_events_session`."""
+    return (
+        select(*columns)
+        .where(
+            SessionEvent.session_id == Session.id,
+            SessionEvent.to_status == SessionStatus.CANCELLED,
+        )
+        .order_by(SessionEvent.created_at.desc(), SessionEvent.id.desc())
+        .limit(1)
+        .correlate(Session)
+    )
+
+
 def cancellations(mentor: Any, window: Bounds | None) -> Any:
     """The mentor's cancelled sessions whose cancellation happened inside
     ``window`` (ever, for ``None``), one row each, with when (`cancelled_at`)
@@ -365,20 +383,11 @@ def cancellations(mentor: Any, window: Bounds | None) -> Any:
     sessions, so the event lookup (`ix_session_events_session`) runs for
     cancelled sessions only.
     """
-    event = (
-        select(
-            SessionEvent.actor_id,
-            SessionEvent.actor_type,
-            SessionEvent.created_at.label("cancelled_at"),
-        )
-        .where(
-            SessionEvent.session_id == Session.id,
-            SessionEvent.to_status == SessionStatus.CANCELLED,
-        )
-        .order_by(SessionEvent.created_at.desc(), SessionEvent.id.desc())
-        .limit(1)
-        .lateral("cancellation")
-    )
+    event = newest_cancellation(
+        SessionEvent.actor_id,
+        SessionEvent.actor_type,
+        SessionEvent.created_at.label("cancelled_at"),
+    ).lateral("cancellation")
     return (
         select(
             canceller(event.c.actor_id, event.c.actor_type).label("canceller"),
@@ -564,6 +573,15 @@ def counted_minutes() -> Any:
     return func.greatest(Session.duration_minutes, Session.measured_minutes)
 
 
+def minutes_total(among: Any = None) -> Any:
+    """`counted_minutes()` summed over the sessions a statement reads, or
+    those matching ``among`` (a `FILTER`). `SUM` over no rows is `NULL`; zero
+    is the real answer, and a nullable count makes every client write the
+    same fallback."""
+    total = func.sum(counted_minutes())
+    return func.coalesce(total if among is None else total.filter(among), 0)
+
+
 def _held_figures(counterpart: Any, among: Any = None) -> tuple[Any, Any, Any]:
     """Count, counted minutes and distinct ``counterpart`` of the sessions a
     statement reads, or of those matching ``among`` (a `FILTER`, so several
@@ -575,9 +593,7 @@ def _held_figures(counterpart: Any, among: Any = None) -> tuple[Any, Any, Any]:
 
     return (
         of(func.count()),
-        # `SUM` over no rows is `NULL`; zero is the real answer, and a nullable
-        # count makes every client write the same fallback.
-        func.coalesce(of(func.sum(counted_minutes())), 0),
+        minutes_total(among),
         of(func.count(func.distinct(counterpart))),
     )
 

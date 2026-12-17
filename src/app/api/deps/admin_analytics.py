@@ -24,6 +24,7 @@ from app.api.deps.core import (
     SessionDep,
     _configured,
 )
+from app.api.deps.sessions import RefundPolicyDep
 from app.api.schemas.admin_analytics import (
     AnalyticsBehaviourRead,
     AnalyticsCreditsRead,
@@ -223,11 +224,15 @@ async def _login_alert(
 
 
 async def analytics_alerts(
-    request: Request, ask: AnalyticsAskDep, session: SessionDep, reader: AnalyticsReaderDep
+    request: Request,
+    ask: AnalyticsAskDep,
+    session: SessionDep,
+    reader: AnalyticsReaderDep,
+    refunds: RefundPolicyDep,
 ) -> list[Alert]:
     """Every alert firing now: the database's, and the log-in alert when the
     product-analytics source answers."""
-    alerts = await active_alerts(session, ask.now)
+    alerts = await active_alerts(session, ask.now, refunds.mentee_cancel_notice)
     return newest_first([*alerts, await _login_alert(request, reader, session, ask.now)])
 
 
@@ -295,10 +300,17 @@ AnalyticsOverviewDep = Annotated[AnalyticsOverviewRead, Depends(analytics_overvi
 
 
 async def analytics_sessions(
-    request: Request, ask: AnalyticsAskDep, alerts: AlertsDep, session: SessionDep
+    request: Request,
+    ask: AnalyticsAskDep,
+    alerts: AlertsDep,
+    session: SessionDep,
+    refunds: RefundPolicyDep,
 ) -> AnalyticsSessionsRead:
     tab = await _cached(
-        request, "sessions", ask, lambda: sessions_tab(session, ask.period, ask.compare)
+        request,
+        "sessions",
+        ask,
+        lambda: sessions_tab(session, ask.period, ask.compare, refunds.mentee_cancel_notice),
     )
     return AnalyticsSessionsRead.of(ask.period, alerts, tab)
 

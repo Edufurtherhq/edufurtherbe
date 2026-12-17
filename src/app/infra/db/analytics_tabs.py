@@ -4,6 +4,7 @@ this module reads them for the right windows and turns counts into rates."""
 
 from __future__ import annotations
 
+import datetime as dt
 from typing import Any
 
 from sqlalchemy import select
@@ -35,12 +36,15 @@ from app.domain.analytics import (
     series_unit,
     spark_buckets,
 )
+from app.domain.analytics_delivery import MISSED_KEYS, Delivery, missed_target, off_target
+from app.domain.analytics_minutes import Minutes, standing, to_date
 from app.domain.availability import BookingWindow
 from app.domain.enums import MissedReason, PrimaryRole, SessionStatus
 from app.domain.mentor_stats import Window
 from app.infra.db import analytics_features as f
 from app.infra.db import analytics_sessions as s
 from app.infra.db.analytics_credits import credits_tab
+from app.infra.db.analytics_delivery import delivery_counts
 from app.infra.db.analytics_scope import Measure, per_window, per_window_each
 from app.infra.db.models.sessions import Session
 from app.infra.db.user_activity import activity
@@ -93,6 +97,35 @@ async def overview_tab(
         lambda w: s.completed_in(w, distinct=Session.mentor_id),
     )
     count = len(buckets)
+    (quarter_first, after), (year_first, _) = to_date(period.last)
+    spent = await per_window(
+        session,
+        [
+            current,
+            previous,
+            *buckets,
+            *series_buckets(period.previous()),
+            period.between(quarter_first, after),
+            period.between(year_first, after),
+        ],
+        s.minutes_in,
+    )
+    quarter, year = standing(
+        period.last, quarter_delivered=int(spent[-2]), year_delivered=int(spent[-1])
+    )
+    minutes = Minutes(
+        delivered=compared(int(spent[0]), int(spent[1]), compare),
+        series=[
+            SeriesPoint(
+                start=period.day_of(bucket.since),
+                value=int(spent[2 + i]),
+                previous=int(spent[2 + count + i]) if compare else None,
+            )
+            for i, bucket in enumerate(buckets)
+        ],
+        quarter=quarter,
+        year=year,
+    )
     series = [
         SeriesPoint(
             start=period.day_of(bucket.since),
@@ -163,10 +196,32 @@ async def overview_tab(
             ),
             history_from=history_from(active.earliest),
         ),
+        minutes=minutes,
     )
 
 
-async def sessions_tab(session: AsyncSession, period: Period, compare: bool) -> SessionsTab:
+async def _delivery(
+    session: AsyncSession, period: Period, compare: bool, notice: dt.timedelta
+) -> Delivery:
+    windows = [period.window, period.previous().window]
+    delivered, missed = await delivery_counts(session, windows, notice)
+    due = [d + sum(counts[i] for counts in missed.values()) for i, d in enumerate(delivered)]
+    target = missed_target(period.last)
+    return Delivery(
+        due=compared(due[0], due[1], compare),
+        delivered=compared(delivered[0], delivered[1], compare),
+        rate=compared(rate(delivered[0], due[0]), rate(delivered[1], due[1]), compare),
+        missed_target=target,
+        off_target=off_target(delivered=delivered[0], due=due[0], target=target),
+        missed={key: compared(missed[key][0], missed[key][1], compare) for key in MISSED_KEYS},
+    )
+
+
+async def sessions_tab(
+    session: AsyncSession, period: Period, compare: bool, notice: dt.timedelta
+) -> SessionsTab:
+    """The Sessions tab; ``notice`` is the mentee refund window, which decides
+    a late cancel (decision 384)."""
     periods = [period, period.previous()]
     windows = [p.window for p in periods]
     repeat = [p.ending(p.last, REPEAT_DAYS).window for p in periods]
@@ -243,4 +298,5 @@ async def sessions_tab(session: AsyncSession, period: Period, compare: bool) -> 
         },
         top_no_show_reason=top,
         guardrails=guardrails,
+        delivery=await _delivery(session, period, compare, notice),
     )
