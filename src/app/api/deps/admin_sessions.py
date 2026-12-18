@@ -130,12 +130,13 @@ async def admin_session_rows(
 async def admin_session(
     session_id: UUID, admin: QueueViewerDep, session: SessionDep
 ) -> AdminSessionRead:
-    """One session for the drawer, any id in a chain; 404 when there is none.
-    The intake is the mentor's own read (`session_answers`), as an admin."""
+    """The drawer for any id in a chain, as its latest session; 404 when there
+    is none. The intake is the mentor's own read (`session_answers`), as an
+    admin, of that latest session."""
     detail = await session_detail(session, session_id)
     if detail is None:
         raise NotFoundError("no such session")
-    answers = await session_answers(session, session_id, caller_id=admin, caller_is_admin=True)
+    answers = await session_answers(session, detail["id"], caller_id=admin, caller_is_admin=True)
     return AdminSessionRead.from_detail(detail, answers or [])
 
 

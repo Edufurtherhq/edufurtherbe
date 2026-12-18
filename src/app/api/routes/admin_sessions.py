@@ -76,7 +76,8 @@ async def admin_session_rows(rows: AdminSessionRowsDep) -> Page[AdminSessionRowR
     response_model=AdminSessionRead,
     summary="One session in full, for the drawer",
     description=(
-        "The list's row for any session id, a moved one included, plus the "
+        "The list's row for any session id: an id of a session that was moved "
+        "reads the chain's latest session, as `q` does on the list. Plus the "
         "topic, the booking message, the intake answers, the measured minutes, "
         "each party's leaving, time in the room and missed reason, and "
         "`events`: the timeline, oldest first, across the session's whole move "

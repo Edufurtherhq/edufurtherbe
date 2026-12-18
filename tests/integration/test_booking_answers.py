@@ -23,60 +23,13 @@ import pytest_asyncio
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.conftest import build_api_app, client_for
+from tests.integration.factories import add_question
 from tests.integration.test_api_booking import a_bookable_offering, a_mentee, body, first_slot, key
 
 from app.core.config import Settings
 from app.infra.storage.supabase import SupabaseStorage
 
 pytestmark = [pytest.mark.db, pytest.mark.anyio]
-
-
-async def add_question(
-    engine: AsyncEngine,
-    session_type: UUID,
-    question_text: str,
-    *,
-    question_type: str = "free_text",
-    required: bool = False,
-    order: int = 0,
-    allows_multiple: bool = False,
-    options: tuple[str, ...] = (),
-    deleted: bool = False,
-) -> tuple[UUID, list[UUID]]:
-    async with engine.begin() as conn:
-        question = (
-            await conn.execute(
-                text(
-                    "INSERT INTO session_type_questions (session_type_id, question_text, "
-                    " question_type, is_required, display_order, allows_multiple, deleted_at) "
-                    "VALUES (:t, :q, :k, :r, :o, :m, CASE WHEN :d THEN now() END) RETURNING id"
-                ),
-                {
-                    "t": session_type,
-                    "q": question_text,
-                    "k": question_type,
-                    "r": required,
-                    "o": order,
-                    "m": allows_multiple,
-                    "d": deleted,
-                },
-            )
-        ).scalar_one()
-        option_ids = []
-        for position, option_text in enumerate(options):
-            option_ids.append(
-                (
-                    await conn.execute(
-                        text(
-                            "INSERT INTO session_type_question_options "
-                            "(question_id, option_text, sort_order) VALUES (:q, :t, :p) "
-                            "RETURNING id"
-                        ),
-                        {"q": question, "t": option_text, "p": position},
-                    )
-                ).scalar_one()
-            )
-    return question, option_ids
 
 
 async def stored_answers(engine: AsyncEngine, mentor: UUID) -> list[dict[str, Any]]:

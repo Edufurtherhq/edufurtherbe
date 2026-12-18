@@ -190,7 +190,9 @@ async def session_rows(
 
 
 async def session_detail(session: AsyncSession, session_id: UUID) -> dict[str, Any] | None:
-    """One session for the drawer, or ``None`` when there is no such id.
+    """The drawer for any id in a move chain, or ``None`` when there is no such
+    id. **The chain's latest session**, found as the list's `q` finds it
+    (`_matching` on the id), so an old id reads the same drawer as the new one.
 
     The list row's columns plus what was booked (`topic`, `booking_message`),
     the counted minutes, each party's `left_at`, their time in the room and
@@ -214,7 +216,7 @@ async def session_detail(session: AsyncSession, session_id: UUID) -> dict[str, A
                             Session.mentee_id, SessionParticipant.left_at, "mentee_left_at"
                         ),
                     )
-                ).where(Session.id == session_id)
+                ).where(*_matching(AdminSessionSearch.of(str(session_id), None, None)))
             )
         )
         .mappings()
@@ -223,6 +225,8 @@ async def session_detail(session: AsyncSession, session_id: UUID) -> dict[str, A
     if row is None:
         return None
     detail = dict(row)
+    # From here on, the chain's latest session, the one the row describes.
+    session_id = row["id"]
     # Walked once, over this mentee's sessions only, and read by each statement below.
     chain = list(await session.scalars(_chain_of(session_id, row["mentee_id"])))
     reasons = [

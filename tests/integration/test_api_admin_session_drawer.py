@@ -15,10 +15,9 @@ import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.integration.factories import admin_token, mentee_of
+from tests.integration.factories import add_question, admin_token, mentee_of
 from tests.integration.test_api_admin import make_user
 from tests.integration.test_api_admin_sessions import ADMIN, NOW, booked, mentor, page
-from tests.integration.test_booking_answers import add_question
 from tests.integration.test_intake_schema import add_answer, add_submission
 
 from conftest import api_token, bearer
@@ -304,7 +303,7 @@ async def moved_chain(engine: AsyncEngine) -> tuple[UUID, UUID, UUID, UUID]:
 async def test_the_timeline_spans_the_move_chain_oldest_first(
     api_client: httpx.AsyncClient, db_engine: AsyncEngine
 ) -> None:
-    first, moved, made, mentee = await moved_chain(db_engine)
+    _, moved, made, mentee = await moved_chain(db_engine)
     # Another booking between the same two people is not this chain's.
     other = await booked(db_engine, made, "no_show", starts_in=dt.timedelta(days=-1), mentee=mentee)
     await event(db_engine, other, None, "confirmed", at(3), actor=mentee)
@@ -326,12 +325,32 @@ async def test_the_timeline_spans_the_move_chain_oldest_first(
     assert [dt.datetime.fromisoformat(card["at"]) for card in body["events"]] == [
         at(minutes) for minutes in (0, 5, 10, 20, 25, 70, 80)
     ]
-    # Read from any session in the chain, the same timeline; the parties are
-    # that session's own, so the moved-on one has no missed reason.
-    earlier = await drawer(api_client, token, first)
-    assert earlier["events"] == body["events"]
     assert body["mentor"]["missed_reason"] is not None
-    assert earlier["mentor"]["missed_reason"] is None
+
+
+async def test_an_old_id_in_a_chain_reads_the_chains_latest_session(
+    api_client: httpx.AsyncClient, db_engine: AsyncEngine
+) -> None:
+    """As the list's `q` does with a chain's id: the latest session's row,
+    people and timeline, whichever id of the chain is asked for."""
+    first, moved, _, mentee = await moved_chain(db_engine)
+    async with db_engine.begin() as conn:
+        offering = (
+            await conn.execute(
+                text("SELECT session_type_id FROM sessions WHERE id = :s"), {"s": moved}
+            )
+        ).scalar_one()
+    question, _ = await add_question(db_engine, offering)
+    await add_answer(
+        db_engine, await add_submission(db_engine, moved, mentee), question, answer_text="Hi"
+    )
+    token = await admin_token(db_engine)
+
+    earlier = await drawer(api_client, token, first)
+
+    assert earlier == await drawer(api_client, token, moved)
+    assert (earlier["id"], earlier["status"]) == (str(moved), "completed")
+    assert [answer["text"] for answer in earlier["answers"]] == ["Hi"]
 
 
 async def test_a_move_is_one_card_with_both_times(

@@ -694,3 +694,53 @@ async def approved(engine: AsyncEngine, tag: str) -> UUID:
     await status_event(engine, mentor, "approved", by=None, days_ago=10)
     await status_event(engine, mentor, "listed", by=None, days_ago=10)
     return mentor
+
+
+async def add_question(
+    engine: AsyncEngine,
+    session_type: UUID,
+    question_text: str = "What do you want to cover?",
+    *,
+    question_type: str = "free_text",
+    required: bool = False,
+    order: int = 0,
+    allows_multiple: bool = False,
+    options: tuple[str, ...] = (),
+    deleted: bool = False,
+) -> tuple[UUID, list[UUID]]:
+    """A question on ``session_type``, and its options' ids in order. The one
+    copy: the intake, booking and drawer tests all write questions with it."""
+    async with engine.begin() as conn:
+        question = (
+            await conn.execute(
+                text(
+                    "INSERT INTO session_type_questions (session_type_id, question_text, "
+                    " question_type, is_required, display_order, allows_multiple, deleted_at) "
+                    "VALUES (:t, :q, :k, :r, :o, :m, CASE WHEN :d THEN now() END) RETURNING id"
+                ),
+                {
+                    "t": session_type,
+                    "q": question_text,
+                    "k": question_type,
+                    "r": required,
+                    "o": order,
+                    "m": allows_multiple,
+                    "d": deleted,
+                },
+            )
+        ).scalar_one()
+        option_ids = []
+        for position, option_text in enumerate(options):
+            option_ids.append(
+                (
+                    await conn.execute(
+                        text(
+                            "INSERT INTO session_type_question_options "
+                            "(question_id, option_text, sort_order) VALUES (:q, :t, :p) "
+                            "RETURNING id"
+                        ),
+                        {"q": question, "t": option_text, "p": position},
+                    )
+                ).scalar_one()
+            )
+    return question, option_ids
