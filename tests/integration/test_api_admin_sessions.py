@@ -182,6 +182,25 @@ async def test_the_summary_counts_every_status_and_the_two_notes(
     }
 
 
+async def test_a_request_with_no_deadline_waits_on_its_start(
+    api_client: httpx.AsyncClient, db_engine: AsyncEngine
+) -> None:
+    """A migrated request has no `respond_by`, and its deadline is its start
+    (`pending_requests.request_deadline`): one starting in half an hour is to
+    respond to soon, one starting in two days is not."""
+    token = await admin_token(db_engine)
+    mentor_id, tag = await mentor(db_engine)
+    await booked(
+        db_engine, mentor_id, "pending_mentor_approval", starts_in=dt.timedelta(minutes=30)
+    )
+    await booked(db_engine, mentor_id, "pending_mentor_approval", starts_in=dt.timedelta(days=2))
+
+    body = await summary(api_client, token, q=tag)
+
+    assert body["counts"]["pending_mentor_approval"] == 2
+    assert body["respond_soon"] == 1
+
+
 async def test_the_summary_follows_the_dates_inclusively(
     api_client: httpx.AsyncClient, db_engine: AsyncEngine
 ) -> None:

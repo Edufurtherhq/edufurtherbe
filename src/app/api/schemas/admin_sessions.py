@@ -38,8 +38,9 @@ class AdminSessionsSummaryRead(BaseModel):
     total: int = Field(description="Every session the search finds, all statuses.")
     respond_soon: int = Field(
         description=(
-            "Waiting on the mentor (`pending_mentor_approval`) with `respond_by` "
-            "two hours away or less, including any already past."
+            "Waiting on the mentor (`pending_mentor_approval`) with its deadline "
+            "two hours away or less, including any already past. The deadline is "
+            "`respond_by`, or the start for a request with none (a migrated one)."
         )
     )
     starting_soon: int = Field(description="Confirmed and starting within the next 24 hours.")

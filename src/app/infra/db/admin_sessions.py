@@ -30,6 +30,7 @@ from app.domain.enums import SessionStatus
 from app.infra.db import keyset
 from app.infra.db.credit_store import paying_sessions
 from app.infra.db.models.sessions import Session, SessionType
+from app.infra.db.pending_requests import request_deadline
 from app.infra.db.predicates import moved_on, person_like, session_ends
 from app.infra.db.session_store import (
     MENTEE_USER,
@@ -45,14 +46,13 @@ __all__ = ["session_rows", "sessions_summary"]
 
 def _sort_key(sort: AdminSessionSort) -> tuple[Any, bool]:
     """The instant ``sort`` orders by, and whether ascending; the id breaks ties
-    the same way. A request with no deadline waits on its start."""
+    the same way. `waiting_longest` is the request's deadline
+    (`pending_requests.request_deadline`), its start when it has no
+    `respond_by`."""
     return {
         AdminSessionSort.NEWEST_BOOKING: (Session.created_at, False),
         AdminSessionSort.OLDEST_BOOKING: (Session.created_at, True),
-        AdminSessionSort.WAITING_LONGEST: (
-            func.coalesce(Session.respond_by, Session.starts_at),
-            True,
-        ),
+        AdminSessionSort.WAITING_LONGEST: (request_deadline(), True),
         AdminSessionSort.STARTS_SOONEST: (Session.starts_at, True),
     }[sort]
 
@@ -87,9 +87,10 @@ async def sessions_summary(
     session: AsyncSession, search: AdminSessionSearch, *, now: dt.datetime
 ) -> dict[str, int]:
     """How many sessions each status holds, the total, and the two tile notes:
-    `respond_soon` (waiting on the mentor, deadline within `RESPOND_SOON` or
-    past) and `starting_soon` (confirmed, starting within `STARTING_SOON`).
-    One statement, so the figures describe the same rows."""
+    `respond_soon` (waiting on the mentor, its deadline,
+    `pending_requests.request_deadline`, within `RESPOND_SOON` or past) and
+    `starting_soon` (confirmed, starting within `STARTING_SOON`). One
+    statement, so the figures describe the same rows."""
 
     def count(condition: Any) -> Any:
         return func.count().filter(condition)
@@ -101,7 +102,7 @@ async def sessions_summary(
             count(
                 and_(
                     Session.status == SessionStatus.PENDING_MENTOR_APPROVAL,
-                    Session.respond_by <= now + RESPOND_SOON,
+                    request_deadline() <= now + RESPOND_SOON,
                 )
             ).label("respond_soon"),
             count(
