@@ -12,7 +12,7 @@ from uuid import UUID
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.integration.factories import add_session_type, make_public_mentor
+from tests.integration.factories import add_question, add_session_type, make_public_mentor
 
 from app.domain.intake import DEFAULT_SESSION_TYPE_NAME
 from app.domain.transform.sessions import GENERAL_MENTORSHIP
@@ -55,18 +55,6 @@ async def _row(engine: AsyncEngine, type_id: UUID) -> tuple[str, str | None, int
         )
         name, description, minutes = row.one()
     return name, description, minutes
-
-
-async def _add_question(engine: AsyncEngine, type_id: UUID, *, deleted: bool) -> None:
-    async with engine.begin() as conn:
-        await conn.execute(
-            text(
-                "INSERT INTO session_type_questions "
-                "(session_type_id, question_text, question_type, deleted_at) "
-                "VALUES (:t, 'Mine', 'free_text', CASE WHEN :d THEN now() END)"
-            ),
-            {"t": type_id, "d": deleted},
-        )
 
 
 async def _give_help_area(engine: AsyncEngine, mentor: UUID) -> None:
@@ -139,7 +127,7 @@ async def test_a_default_the_mentor_changed_is_left_alone(
     mentor = await make_public_mentor(db_engine, "changed")
     type_id = await add_session_type(db_engine, mentor, name=name, description=description)
     if question is not None:
-        await _add_question(db_engine, type_id, deleted=question == "deleted")
+        await add_question(db_engine, type_id, "Mine", deleted=question == "deleted")
 
     assert await _due(db_engine) == []
     assert await _adopt(db_engine, type_id) == "changed"

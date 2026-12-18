@@ -57,7 +57,7 @@ from app.infra.db.room_stays import in_room
 from app.infra.db.session_answer_rows import answer_previews
 from app.infra.db.session_stats import (
     MENTEE,
-    admin_canceller,
+    actor_side,
     attendance_rate,
     attendance_sessions,
     canceller,
@@ -65,6 +65,7 @@ from app.infra.db.session_stats import (
 )
 
 __all__ = [
+    "EVENT_COLUMNS",
     "MENTEE_USER",
     "MENTOR_USER",
     "PARTY_COLUMNS",
@@ -74,6 +75,7 @@ __all__ = [
     "legacy_session_id",
     "list_session_events",
     "list_sessions",
+    "party_attendance",
     "with_parties",
     "with_people",
 ]
@@ -83,14 +85,14 @@ def cancelled_by(*, admin: bool = False) -> Any:
     """The party who cancelled, from the newest `cancelled` event, by the rule
     the dashboard counts with (`canceller`); `NULL` for anybody else and for
     any other status. ``admin`` names the rest too, for the admin Sessions page
-    (`admin_canceller`, decision 388): `admin`, `system`, and `NULL` only for a
+    (`actor_side`, decision 388): `admin`, `system`, and `NULL` only for a
     person nobody recorded. The status is required too, so a row contradicting its
     own event is read by the column it is about (decision 101). The credit log
     reads it too, to say who a refunded cancellation was by (decision 299). Correlated
     rather than joined, so a page is not multiplied; served by
     `ix_session_events_session`."""
     who = (
-        admin_canceller(SessionEvent.actor_id, SessionEvent.actor_type)
+        actor_side(SessionEvent.actor_id, SessionEvent.actor_type)
         if admin
         else canceller(SessionEvent.actor_id, SessionEvent.actor_type, other=None)
     )
@@ -190,7 +192,9 @@ MENTEE_QUALIFICATION = top_qualification(MENTEE_USER.id, name="mentee_qualificat
 #: since a missing row is not an arrival.
 
 
-def _attendance(side: Any, column: Any, label: str) -> Any:
+def party_attendance(side: Any, column: Any, label: str) -> Any:
+    """One column of ``side``'s participant row, correlated on the session, so
+    a page is not multiplied."""
     return (
         select(column)
         .where(
@@ -233,14 +237,14 @@ PARTY_COLUMNS = (
     MENTOR_QUALIFICATION.c.institution.label("mentor_institution"),
     MENTEE_QUALIFICATION.c.degree.label("mentee_degree"),
     MENTEE_QUALIFICATION.c.institution.label("mentee_institution"),
-    _attendance(Session.mentor_id, SessionParticipant.joined_at, "mentor_joined_at"),
-    _attendance(Session.mentor_id, SessionParticipant.in_room_at, "mentor_in_room_at"),
-    _attendance(
+    party_attendance(Session.mentor_id, SessionParticipant.joined_at, "mentor_joined_at"),
+    party_attendance(Session.mentor_id, SessionParticipant.in_room_at, "mentor_in_room_at"),
+    party_attendance(
         Session.mentor_id, SessionParticipant.attendance_status, "mentor_attendance_status"
     ),
-    _attendance(Session.mentee_id, SessionParticipant.joined_at, "mentee_joined_at"),
-    _attendance(Session.mentee_id, SessionParticipant.in_room_at, "mentee_in_room_at"),
-    _attendance(
+    party_attendance(Session.mentee_id, SessionParticipant.joined_at, "mentee_joined_at"),
+    party_attendance(Session.mentee_id, SessionParticipant.in_room_at, "mentee_in_room_at"),
+    party_attendance(
         Session.mentee_id, SessionParticipant.attendance_status, "mentee_attendance_status"
     ),
     # Who is in the Daily room now (#394), an `EXISTS` per side for the same
@@ -291,7 +295,7 @@ def with_parties(statement: Select[Any]) -> Select[Any]:
     )
 
 
-_EVENT_COLUMNS = (
+EVENT_COLUMNS = (
     SessionEvent.id,
     SessionEvent.from_status,
     SessionEvent.to_status,
@@ -528,7 +532,7 @@ async def list_session_events(
         return None
 
     result = await session.execute(
-        select(*_EVENT_COLUMNS)
+        select(*EVENT_COLUMNS)
         .where(SessionEvent.session_id == session_id)
         .order_by(SessionEvent.created_at, SessionEvent.id)
     )

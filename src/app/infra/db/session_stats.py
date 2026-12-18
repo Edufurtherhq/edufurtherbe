@@ -338,7 +338,7 @@ def canceller(actor_id: Any, actor_type: Any, *, other: str | None = BY_OTHER) -
     )
 
 
-def admin_canceller(actor_id: Any, actor_type: Any) -> Any:
+def actor_side(actor_id: Any, actor_type: Any) -> Any:
     """`canceller` with the rest named, for the admin Sessions page (decision
     388): `BY_ADMIN` for an admin acting through the console, `BY_SYSTEM` for
     the system or the API, else the party by `canceller`'s own rule, and `NULL`

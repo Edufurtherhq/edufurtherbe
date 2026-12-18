@@ -14,7 +14,17 @@ from dataclasses import dataclass
 from enum import StrEnum
 from uuid import UUID
 
-__all__ = ["RESPOND_SOON", "STARTING_SOON", "AdminSessionSearch", "AdminSessionSort"]
+from app.domain.enums import SessionReasonCode, SessionRole, SessionStatus
+from app.domain.sessions import TRANSITIONS
+
+__all__ = [
+    "RESPOND_SOON",
+    "STARTING_SOON",
+    "AdminSessionEventKind",
+    "AdminSessionSearch",
+    "AdminSessionSort",
+    "event_kind",
+]
 
 
 class AdminSessionSort(StrEnum):
@@ -74,3 +84,73 @@ class AdminSessionSearch:
             starts_from=starts_from,
             starts_until=starts_until,
         )
+
+
+class AdminSessionEventKind(StrEnum):
+    """One card on the drawer's timeline (decision 389)."""
+
+    REQUESTED = "requested"
+    #: Booked on an offering that confirms instantly: no request to answer.
+    CONFIRMED = "confirmed"
+    ACCEPTED = "accepted"
+    DECLINED = "declined"
+    #: A move: the old session ending and the new one starting, as one card.
+    MOVED = "moved"
+    CANCELLED = "cancelled"
+    WITHDRAWN = "withdrawn"
+    EXPIRED = "expired"
+    #: A party's first Join press.
+    JOINED = "joined"
+    SETTLED_COMPLETED = "settled_completed"
+    SETTLED_NO_SHOW = "settled_no_show"
+    #: A party said why they missed it.
+    MISSED_REASON_GIVEN = "missed_reason_given"
+
+
+#: **The one table from a transition to its card**, by the status it entered.
+#: Leaving `pending_mentor_approval` for `confirmed` is the mentor accepting;
+#: a creation event (no prior status) is `event_kind`'s own case. A legacy
+#: session settled without a recorded acceptance still reads by where it went.
+_ENTERED = {
+    SessionStatus.CONFIRMED: AdminSessionEventKind.ACCEPTED,
+    SessionStatus.DECLINED: AdminSessionEventKind.DECLINED,
+    SessionStatus.WITHDRAWN: AdminSessionEventKind.WITHDRAWN,
+    SessionStatus.CANCELLED: AdminSessionEventKind.CANCELLED,
+    SessionStatus.EXPIRED: AdminSessionEventKind.EXPIRED,
+    SessionStatus.COMPLETED: AdminSessionEventKind.SETTLED_COMPLETED,
+    SessionStatus.NO_SHOW: AdminSessionEventKind.SETTLED_NO_SHOW,
+}
+
+#: How a move ends the old session: the way the mentee may end it
+#: (`ending_for`), so `cancelled`, or `withdrawn` while still a request, coded
+#: `rescheduled` (`session_writer.transitions`).
+_MOVE_ENDINGS = frozenset(
+    rule.to
+    for rule in TRANSITIONS.values()
+    if SessionRole.MENTEE in rule.by and rule.to != SessionStatus.CONFIRMED
+)
+
+
+def event_kind(
+    from_status: SessionStatus | None,
+    to_status: SessionStatus,
+    reason_code: SessionReasonCode | None,
+    *,
+    starts_a_move: bool = False,
+) -> AdminSessionEventKind | None:
+    """The card one `session_events` row draws, or ``None``. A creation is a
+    request, or a confirmation when it was booked straight into `confirmed`,
+    and nothing when it ``starts_a_move``: the ending it replaced is that
+    move's one card. An ending coded `rescheduled` is the move; everything
+    else is `_ENTERED`'s."""
+    if from_status is None and starts_a_move:
+        return None
+    if from_status is None:
+        return (
+            AdminSessionEventKind.CONFIRMED
+            if to_status == SessionStatus.CONFIRMED
+            else AdminSessionEventKind.REQUESTED
+        )
+    if to_status in _MOVE_ENDINGS and reason_code == SessionReasonCode.RESCHEDULED:
+        return AdminSessionEventKind.MOVED
+    return _ENTERED[SessionStatus(to_status)]

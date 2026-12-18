@@ -40,7 +40,11 @@ from app.api.deps.admin_mentors import (
     AdminMentorRowsDep,
     AdminMentorsSummaryDep,
 )
-from app.api.deps.admin_sessions import AdminSessionRowsDep, AdminSessionsSummaryDep
+from app.api.deps.admin_sessions import (
+    AdminSessionDep,
+    AdminSessionRowsDep,
+    AdminSessionsSummaryDep,
+)
 from app.api.deps.admin_users import AdminUsersDep
 from app.api.deps.attribution import RecordedAcquisitionDep, RecordedConsentDep
 from app.api.deps.availability import (
@@ -234,6 +238,7 @@ __all__ = [
     "AdminMentorDep",
     "AdminMentorRowsDep",
     "AdminMentorsSummaryDep",
+    "AdminSessionDep",
     "AdminSessionRowsDep",
     "AdminSessionsSummaryDep",
     "AdminUsersDep",

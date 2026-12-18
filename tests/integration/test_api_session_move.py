@@ -15,7 +15,7 @@ import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.integration.factories import token_for
+from tests.integration.factories import add_question, token_for
 from tests.integration.meeting_fakes import FakeCalendar, FakeRooms
 from tests.integration.test_api_booking import a_bookable_offering, a_mentee, body, key
 from tests.integration.test_api_credit_refunds import balance_of
@@ -25,7 +25,6 @@ from tests.integration.test_api_meeting_provisioning import (  # noqa: F401 - fa
     venue_of,
 )
 from tests.integration.test_api_meeting_provisioning import book as book_on
-from tests.integration.test_booking_answers import add_question
 
 from app.core.config import Settings
 from app.domain.credits import credit_ladder
