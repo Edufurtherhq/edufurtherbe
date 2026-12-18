@@ -1,4 +1,5 @@
-"""The admin Sessions page's reads: the counts and the paged list (decision 388).
+"""The admin Sessions page's reads: the counts and the paged list (decision 388),
+and one session's drawer (decision 389).
 
 Every live grant may look (`QueueViewerDep`), as on the Mentors page.
 """
@@ -13,7 +14,11 @@ from fastapi import Depends, Query
 from pydantic import AwareDatetime
 
 from app.api.deps.core import QueueViewerDep, SessionDep
-from app.api.schemas.admin_sessions import AdminSessionRowRead, AdminSessionsSummaryRead
+from app.api.schemas.admin_sessions import (
+    AdminSessionRead,
+    AdminSessionRowRead,
+    AdminSessionsSummaryRead,
+)
 from app.api.schemas.common import (
     MAX_PAGE_SIZE,
     MAX_QUERY_LENGTH,
@@ -23,10 +28,11 @@ from app.api.schemas.common import (
     decode_cursor,
     encode_cursor,
 )
-from app.core.errors import ValidationError
+from app.core.errors import NotFoundError, ValidationError
 from app.domain.admin_sessions import AdminSessionSearch, AdminSessionSort
 from app.domain.enums import SessionStatus
-from app.infra.db.admin_sessions import session_rows, sessions_summary
+from app.infra.db.admin_sessions import session_detail, session_rows, sessions_summary
+from app.infra.db.session_answers_store import session_answers
 
 _Q = Annotated[
     str | None,
@@ -121,5 +127,18 @@ async def admin_session_rows(
     return Page(data=[AdminSessionRowRead.from_row(row) for row in rows], next_cursor=next_cursor)
 
 
+async def admin_session(
+    session_id: UUID, admin: QueueViewerDep, session: SessionDep
+) -> AdminSessionRead:
+    """One session for the drawer, any id in a chain; 404 when there is none.
+    The intake is the mentor's own read (`session_answers`), as an admin."""
+    detail = await session_detail(session, session_id)
+    if detail is None:
+        raise NotFoundError("no such session")
+    answers = await session_answers(session, session_id, caller_id=admin, caller_is_admin=True)
+    return AdminSessionRead.from_detail(detail, answers or [])
+
+
 AdminSessionsSummaryDep = Annotated[AdminSessionsSummaryRead, Depends(admin_sessions_summary)]
 AdminSessionRowsDep = Annotated[Page[AdminSessionRowRead], Depends(admin_session_rows)]
+AdminSessionDep = Annotated[AdminSessionRead, Depends(admin_session)]

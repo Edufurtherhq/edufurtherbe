@@ -36,7 +36,7 @@ from app.infra.db.models.sessions import Session
 from app.infra.db.session_stats import missed_by
 from app.infra.db.session_store import is_a_party
 
-__all__ = ["ONE_PER_PARTY", "missed_reasons_of", "send_missed_reason"]
+__all__ = ["ONE_PER_PARTY", "missed_reason_rows", "missed_reasons_of", "send_missed_reason"]
 
 #: The pair a second send lands on, matched by name so a different integrity
 #: failure is re-raised rather than reported as a duplicate (decision 169).
@@ -104,8 +104,17 @@ async def missed_reasons_of(session: AsyncSession, session_id: UUID) -> list[dic
     found = await session.scalar(select(Session.id).where(Session.id == session_id))
     if found is None:
         return None
-    rows = await session.execute(
+    rows = await session.execute(missed_reason_rows(SessionMissedReason.session_id == session_id))
+    return [dict(row) for row in rows.mappings()]
+
+
+def missed_reason_rows(*filters: Any) -> Any:
+    """The reasons ``filters`` pick, oldest first, each with its session and the
+    sender's role: the admin read above, and the Sessions drawer's across a
+    move chain (decision 389). Admins only, as above."""
+    return (
         select(
+            SessionMissedReason.session_id,
             SessionMissedReason.user_id,
             # The writer only accepts a party, so the sender is one side or the other.
             case(
@@ -118,7 +127,6 @@ async def missed_reasons_of(session: AsyncSession, session_id: UUID) -> list[dic
             *_READ,
         )
         .join(Session, Session.id == SessionMissedReason.session_id)
-        .where(SessionMissedReason.session_id == session_id)
+        .where(*filters)
         .order_by(SessionMissedReason.created_at, SessionMissedReason.id)
     )
-    return [dict(row) for row in rows.mappings()]
