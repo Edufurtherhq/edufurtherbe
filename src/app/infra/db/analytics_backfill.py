@@ -34,6 +34,7 @@ from app.infra.db.models.referrals import ReferralUnlock
 from app.infra.db.models.reviews import Review
 from app.infra.db.models.sessions import Session, SessionEvent
 from app.infra.db.models.user import User
+from app.infra.db.predicates import moved_on
 from app.infra.db.review_stats import review_value
 from app.infra.db.session_stats import canceller
 
@@ -101,7 +102,6 @@ def session_event_facts(
     creation event's time, as Bubble never recorded the acceptance, so the
     funnel still reads requested, confirmed, outcome."""
     ended = aliased(SessionEvent)
-    successor = aliased(Session)
     mentee, mentor = aliased(User), aliased(User)
     mentee_counted, mentor_counted = sendable(mentee), sendable(mentor)
     entered = aliased(SessionEvent)
@@ -131,9 +131,6 @@ def session_event_facts(
         .limit(1)
         .scalar_subquery()
     )
-    moved_on = (
-        select(successor.id).where(successor.rescheduled_from_session_id == Session.id).exists()
-    )
     statement = (
         select(
             SessionEvent.id.label("id"),
@@ -150,7 +147,7 @@ def session_event_facts(
             SessionEvent.reason_code,
             canceller(SessionEvent.actor_id, SessionEvent.actor_type).label("by"),
             moved_from.label("moved_from"),
-            moved_on.label("moved_on"),
+            moved_on().label("moved_on"),
             confirmed_at.label("confirmed_at"),
         )
         .select_from(SessionEvent)

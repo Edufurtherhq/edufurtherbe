@@ -161,6 +161,9 @@ BOOKED = (SessionStatus.CONFIRMED, *TERMINAL)
 BY_MENTOR = "mentor"
 BY_MENTEE = "mentee"
 BY_OTHER = "other"
+#: Who else can cancel, as the admin Sessions page names them (decision 388).
+BY_ADMIN = "admin"
+BY_SYSTEM = "system"
 
 
 def delivered(mentor: Any) -> Any:
@@ -332,6 +335,19 @@ def canceller(actor_id: Any, actor_type: Any, *, other: str | None = BY_OTHER) -
         (and_(as_user, actor_id == Session.mentor_id), BY_MENTOR),
         (and_(as_user, actor_id == Session.mentee_id), BY_MENTEE),
         else_=other,
+    )
+
+
+def admin_canceller(actor_id: Any, actor_type: Any) -> Any:
+    """`canceller` with the rest named, for the admin Sessions page (decision
+    388): `BY_ADMIN` for an admin acting through the console, `BY_SYSTEM` for
+    the system or the API, else the party by `canceller`'s own rule, and `NULL`
+    for a person nobody recorded (a migrated cancellation whose canceller did
+    not resolve)."""
+    return case(
+        (actor_type == ActorType.ADMIN, BY_ADMIN),
+        (actor_type.in_([ActorType.SYSTEM, ActorType.API]), BY_SYSTEM),
+        else_=canceller(actor_id, actor_type, other=None),
     )
 
 
