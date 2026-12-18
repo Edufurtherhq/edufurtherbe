@@ -13,7 +13,8 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.integration.test_intake_schema import add_answer, add_option, add_question, form
+from tests.integration.factories import add_question
+from tests.integration.test_intake_schema import add_answer, add_option, form
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
@@ -31,7 +32,7 @@ async def _offering(engine: AsyncEngine, position: int = 0) -> UUID:
 
 
 async def _help_area_question(engine: AsyncEngine, session_type: UUID) -> UUID:
-    question = await add_question(engine, session_type, question_type="multi_choice")
+    question, _ = await add_question(engine, session_type, question_type="multi_choice")
     async with engine.begin() as conn:
         await conn.execute(
             text("UPDATE session_type_questions SET options_source = 'help_areas' WHERE id = :q"),
@@ -59,7 +60,7 @@ async def test_a_help_area_beside_another_form_is_refused(
     db_engine: AsyncEngine, form: tuple[UUID, UUID, UUID]
 ) -> None:
     session_type, _, submission = form
-    question = await add_question(db_engine, session_type, question_type="multi_choice")
+    question, _ = await add_question(db_engine, session_type, question_type="multi_choice")
     option = await add_option(db_engine, question)
 
     with pytest.raises(IntegrityError, match="exactly_one_answer_form"):
@@ -110,7 +111,7 @@ async def test_an_options_source_is_known_and_only_on_a_choice(
     constraint: str,
 ) -> None:
     session_type, _, _ = form
-    question = await add_question(db_engine, session_type, question_type=question_type)
+    question, _ = await add_question(db_engine, session_type, question_type=question_type)
 
     with pytest.raises(IntegrityError, match=constraint):
         async with db_engine.begin() as conn:

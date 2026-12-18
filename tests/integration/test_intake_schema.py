@@ -22,31 +22,11 @@ import pytest_asyncio
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.integration.factories import add_session_type, make_public_mentor
+from tests.integration.factories import add_question, add_session_type, make_public_mentor
 
 from conftest import add_user
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
-
-
-async def add_question(
-    engine: AsyncEngine,
-    session_type: UUID,
-    *,
-    question_type: str = "free_text",
-    text_: str = "What do you want to cover?",
-) -> UUID:
-    async with engine.begin() as conn:
-        return (
-            await conn.execute(
-                text(
-                    "INSERT INTO session_type_questions "
-                    "(session_type_id, question_text, question_type) "
-                    "VALUES (:t, :q, :k) RETURNING id"
-                ),
-                {"t": session_type, "q": text_, "k": question_type},
-            )
-        ).scalar_one()
 
 
 async def add_option(engine: AsyncEngine, question: UUID, label: str = "Yes") -> UUID:
@@ -137,7 +117,7 @@ async def form(db_engine: AsyncEngine) -> tuple[UUID, UUID, UUID]:
     """
     mentor = await make_public_mentor(db_engine, f"intake-{uuid4().hex[:8]}")
     session_type = await add_session_type(db_engine, mentor)
-    question = await add_question(db_engine, session_type)
+    question, _ = await add_question(db_engine, session_type)
     session, mentee = await add_session(db_engine, mentor, session_type)
     submission = await add_submission(db_engine, session, mentee)
     return session_type, question, submission
@@ -184,9 +164,7 @@ async def test_a_selected_option_is_accepted_on_its_own(
     """The third form, which needs an option row to point at — the reason
     `session_type_question_options` ships even though nothing writes it yet."""
     session_type, _, submission = form
-    question = await add_question(
-        db_engine, session_type, question_type="multi_choice", text_="Pick"
-    )
+    question, _ = await add_question(db_engine, session_type, "Pick", question_type="multi_choice")
     option = await add_option(db_engine, question)
 
     await add_answer(db_engine, submission, question, selected_option_id=option)
@@ -410,9 +388,7 @@ async def test_an_option_in_use_cannot_be_deleted(
     """`RESTRICT` on `selected_option_id`: which choice was made is evidence too,
     and it is the reason the options table needs no `deleted_at` of its own."""
     session_type, _, submission = form
-    question = await add_question(
-        db_engine, session_type, question_type="multi_choice", text_="Pick"
-    )
+    question, _ = await add_question(db_engine, session_type, "Pick", question_type="multi_choice")
     option = await add_option(db_engine, question)
     await add_answer(db_engine, submission, question, selected_option_id=option)
 

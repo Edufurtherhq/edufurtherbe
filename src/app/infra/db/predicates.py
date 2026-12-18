@@ -16,7 +16,8 @@ from __future__ import annotations
 
 from typing import Any, Protocol
 
-from sqlalchemy import and_, exists, func, not_, or_, true
+from sqlalchemy import and_, exists, func, not_, or_, select, true
+from sqlalchemy.orm import aliased
 
 from app.domain.attendance import PRESENCE_REPORTING
 from app.domain.enums import ApprovalStatus, ListingStatus, PrimaryRole, SignupSource
@@ -33,6 +34,18 @@ def session_ends() -> Any:
     has one definition. Read by the calendar retries, the offering retirement,
     met-mentors and measured minutes."""
     return func.upper(func.session_window(Session.starts_at, Session.duration_minutes))
+
+
+def moved_on(session: Any = Session) -> Any:
+    """A later session was moved from ``session`` (`Session` or an alias): a
+    move ended it, and the session the move made carries the booking on. The
+    one test of "superseded by a move", read by the analytics backfill (whose
+    ending was the move's) and the admin Sessions page, which lists each move
+    chain once, as its latest session (decision 388). Served by the foreign
+    key's own lookups at this size; only a move writes
+    `rescheduled_from_session_id`."""
+    successor = aliased(Session)
+    return select(successor.id).where(successor.rescheduled_from_session_id == session.id).exists()
 
 
 def presence_decides_sql() -> Any:

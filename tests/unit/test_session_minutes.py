@@ -10,7 +10,7 @@ import datetime as dt
 
 import pytest
 
-from app.domain.session_minutes import co_present_minutes
+from app.domain.session_minutes import co_present_minutes, stay_minutes
 
 T0 = dt.datetime(2026, 10, 21, 14, 0, tzinfo=dt.UTC)
 
@@ -53,3 +53,21 @@ def test_an_overrun_counts_beyond_the_booking() -> None:
 
 def test_partial_minutes_round_down() -> None:
     assert co_present_minutes([stay(0, 30.9)], [stay(0, 31)]) == 30
+
+
+# --------------------------------------------------------------------------
+# stay_minutes: one person's time in the room (the admin drawer, decision 389)
+# --------------------------------------------------------------------------
+
+
+def test_one_persons_stays_add_up() -> None:
+    assert stay_minutes([stay(0, 20), stay(30, 45)]) == 35
+
+
+def test_an_overlapping_rejoin_is_counted_once() -> None:
+    # 0-30 and a rejoin at 20 that runs to 40: forty minutes, not fifty.
+    assert stay_minutes([stay(20, 40), stay(0, 30)]) == 40
+
+
+def test_part_minutes_round_down() -> None:
+    assert stay_minutes([stay(0, 10.9)]) == 10

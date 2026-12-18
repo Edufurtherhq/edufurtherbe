@@ -29,14 +29,23 @@ __all__ = [
     "awaiting_mentor",
     "booking_counts",
     "lapsed_request",
+    "request_deadline",
     "request_reminder_state",
     "upcoming_session",
 ]
 
 
+def request_deadline() -> Any:
+    """When a request lapses, in SQL: `domain.sessions.request_deadline`,
+    `respond_by` or, with none (every migrated request), the start. The one
+    expression the sweep, the decisions, `/me` and the admin Sessions page
+    (decision 388) read."""
+    return func.coalesce(Session.respond_by, Session.starts_at)
+
+
 def _past_deadline(now: dt.datetime) -> Any:
     # `domain.sessions.request_deadline` in SQL; pinned by `test_request_deadline`.
-    return func.coalesce(Session.respond_by, Session.starts_at) <= now
+    return request_deadline() <= now
 
 
 def lapsed_request(now: dt.datetime) -> list[Any]:

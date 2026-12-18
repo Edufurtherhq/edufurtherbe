@@ -19,9 +19,9 @@ import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.integration.factories import token_for
+from tests.integration.factories import add_question, token_for
 from tests.integration.test_api_booking import a_bookable_offering, a_mentee, body, first_slot, key
-from tests.integration.test_booking_answers import add_question, enforcing_client
+from tests.integration.test_booking_answers import enforcing_client
 
 from conftest import bearer
 

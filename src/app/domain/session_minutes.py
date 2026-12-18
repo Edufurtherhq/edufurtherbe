@@ -24,7 +24,7 @@ from collections.abc import Iterable
 from app.domain.attendance import JOIN_LEAD_CEILING, PRESENCE_RECORDS_PATIENCE
 from app.domain.availability import SESSION_DURATION_MINUTES
 
-__all__ = ["LONGEST_STAY", "Interval", "co_present_minutes"]
+__all__ = ["LONGEST_STAY", "Interval", "co_present_minutes", "stay_minutes"]
 
 #: One person in the room, from one instant to another.
 Interval = tuple[dt.datetime, dt.datetime]
@@ -61,3 +61,11 @@ def co_present_minutes(mentor: Iterable[Interval], mentee: Iterable[Interval]) -
             if overlap > dt.timedelta():
                 together += overlap
     return int(together.total_seconds() // 60)
+
+
+def stay_minutes(stays: Iterable[Interval]) -> int:
+    """Whole minutes one person was in the room, rounded down: their stays
+    merged first (`_joined`), so a rejoin that overlaps is not counted twice.
+    The admin Sessions drawer's time in room (decision 389)."""
+    total = sum((end - start for start, end in _joined(stays)), dt.timedelta())
+    return int(total.total_seconds() // 60)

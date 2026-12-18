@@ -57,6 +57,7 @@ from app.infra.db.room_stays import in_room
 from app.infra.db.session_answer_rows import answer_previews
 from app.infra.db.session_stats import (
     MENTEE,
+    actor_side,
     attendance_rate,
     attendance_sessions,
     canceller,
@@ -64,26 +65,38 @@ from app.infra.db.session_stats import (
 )
 
 __all__ = [
+    "EVENT_COLUMNS",
+    "MENTEE_USER",
+    "MENTOR_USER",
+    "PARTY_COLUMNS",
     "cancelled_by",
     "get_session",
     "is_a_party",
     "legacy_session_id",
     "list_session_events",
     "list_sessions",
+    "party_attendance",
+    "with_parties",
+    "with_people",
 ]
 
 
-def cancelled_by() -> Any:
+def cancelled_by(*, admin: bool = False) -> Any:
     """The party who cancelled, from the newest `cancelled` event, by the rule
     the dashboard counts with (`canceller`); `NULL` for anybody else and for
-    any other status. The status is required too, so a row contradicting its
+    any other status. ``admin`` names the rest too, for the admin Sessions page
+    (`actor_side`, decision 388): `admin`, `system`, and `NULL` only for a
+    person nobody recorded. The status is required too, so a row contradicting its
     own event is read by the column it is about (decision 101). The credit log
     reads it too, to say who a refunded cancellation was by (decision 299). Correlated
     rather than joined, so a page is not multiplied; served by
     `ix_session_events_session`."""
-    newest = newest_cancellation(
-        canceller(SessionEvent.actor_id, SessionEvent.actor_type, other=None)
-    ).scalar_subquery()
+    who = (
+        actor_side(SessionEvent.actor_id, SessionEvent.actor_type)
+        if admin
+        else canceller(SessionEvent.actor_id, SessionEvent.actor_type, other=None)
+    )
+    newest = newest_cancellation(who).scalar_subquery()
     return case((Session.status == SessionStatus.CANCELLED, newest), else_=None).label(
         "cancelled_by"
     )
@@ -158,12 +171,12 @@ _SESSION_COLUMNS = (
 #: the row stays, its ids stay, and the leaver's name and avatar come back null
 #: with `{side}_deleted` saying why. Before this, a review's session link named
 #: a reviewer who had deleted their account (#285's review).
-_MENTOR = aliased(User, name="mentor_user")
-_MENTEE = aliased(User, name="mentee_user")
-_MENTOR_PROFILE = aliased(UserProfile, name="mentor_profile")
-_MENTEE_PROFILE = aliased(UserProfile, name="mentee_profile")
-_MENTOR_QUALIFICATION = top_qualification(_MENTOR.id, name="mentor_qualification")
-_MENTEE_QUALIFICATION = top_qualification(_MENTEE.id, name="mentee_qualification")
+MENTOR_USER = aliased(User, name="mentor_user")
+MENTEE_USER = aliased(User, name="mentee_user")
+MENTOR_PROFILE = aliased(UserProfile, name="mentor_profile")
+MENTEE_PROFILE = aliased(UserProfile, name="mentee_profile")
+MENTOR_QUALIFICATION = top_qualification(MENTOR_USER.id, name="mentor_qualification")
+MENTEE_QUALIFICATION = top_qualification(MENTEE_USER.id, name="mentee_qualification")
 
 #: Each party's attendance, correlated per side.
 #:
@@ -179,7 +192,9 @@ _MENTEE_QUALIFICATION = top_qualification(_MENTEE.id, name="mentee_qualification
 #: since a missing row is not an arrival.
 
 
-def _attendance(side: Any, column: Any, label: str) -> Any:
+def party_attendance(side: Any, column: Any, label: str) -> Any:
+    """One column of ``side``'s participant row, correlated on the session, so
+    a page is not multiplied."""
     return (
         select(column)
         .where(
@@ -192,54 +207,67 @@ def _attendance(side: Any, column: Any, label: str) -> Any:
     )
 
 
-_PARTY_COLUMNS = (
+PARTY_COLUMNS = (
     # `mentor_id` is NOT NULL with a foreign key, so the only way the outer
     # join finds no user is `live()` refusing one.
-    _MENTOR.id.is_(None).label("mentor_deleted"),
-    _MENTEE.id.is_(None).label("mentee_deleted"),
-    _MENTOR.first_name.label("mentor_first_name"),
-    _MENTOR.last_name.label("mentor_last_name"),
-    _MENTOR_PROFILE.avatar_url.label("mentor_avatar_url"),
-    _MENTOR_PROFILE.avatar_focus_x.label("mentor_avatar_focus_x"),
-    _MENTOR_PROFILE.avatar_focus_y.label("mentor_avatar_focus_y"),
-    _MENTOR_PROFILE.cover_color.label("mentor_cover_color"),
-    _MENTOR_PROFILE.cover_art.label("mentor_cover_art"),
+    MENTOR_USER.id.is_(None).label("mentor_deleted"),
+    MENTEE_USER.id.is_(None).label("mentee_deleted"),
+    MENTOR_USER.first_name.label("mentor_first_name"),
+    MENTOR_USER.last_name.label("mentor_last_name"),
+    MENTOR_PROFILE.avatar_url.label("mentor_avatar_url"),
+    MENTOR_PROFILE.avatar_focus_x.label("mentor_avatar_focus_x"),
+    MENTOR_PROFILE.avatar_focus_y.label("mentor_avatar_focus_y"),
+    MENTOR_PROFILE.cover_color.label("mentor_cover_color"),
+    MENTOR_PROFILE.cover_art.label("mentor_cover_art"),
     # Through the same `live()` join as the name, so a party who left takes
     # their zone with them.
-    _MENTOR.timezone.label("mentor_timezone"),
-    _MENTEE.first_name.label("mentee_first_name"),
-    _MENTEE.last_name.label("mentee_last_name"),
-    _MENTEE_PROFILE.avatar_url.label("mentee_avatar_url"),
-    _MENTEE_PROFILE.avatar_focus_x.label("mentee_avatar_focus_x"),
-    _MENTEE_PROFILE.avatar_focus_y.label("mentee_avatar_focus_y"),
-    _MENTEE_PROFILE.cover_color.label("mentee_cover_color"),
-    _MENTEE_PROFILE.cover_art.label("mentee_cover_art"),
-    _MENTEE.timezone.label("mentee_timezone"),
+    MENTOR_USER.timezone.label("mentor_timezone"),
+    MENTEE_USER.first_name.label("mentee_first_name"),
+    MENTEE_USER.last_name.label("mentee_last_name"),
+    MENTEE_PROFILE.avatar_url.label("mentee_avatar_url"),
+    MENTEE_PROFILE.avatar_focus_x.label("mentee_avatar_focus_x"),
+    MENTEE_PROFILE.avatar_focus_y.label("mentee_avatar_focus_y"),
+    MENTEE_PROFILE.cover_color.label("mentee_cover_color"),
+    MENTEE_PROFILE.cover_art.label("mentee_cover_art"),
+    MENTEE_USER.timezone.label("mentee_timezone"),
     # Each party's top qualification, the pending card's "BSc Student at
     # FUTA". Correlated on the **live** alias, so a party who left loses it
     # with their name.
-    _MENTOR_QUALIFICATION.c.degree.label("mentor_degree"),
-    _MENTOR_QUALIFICATION.c.institution.label("mentor_institution"),
-    _MENTEE_QUALIFICATION.c.degree.label("mentee_degree"),
-    _MENTEE_QUALIFICATION.c.institution.label("mentee_institution"),
-    _attendance(Session.mentor_id, SessionParticipant.joined_at, "mentor_joined_at"),
-    _attendance(Session.mentor_id, SessionParticipant.in_room_at, "mentor_in_room_at"),
-    _attendance(
+    MENTOR_QUALIFICATION.c.degree.label("mentor_degree"),
+    MENTOR_QUALIFICATION.c.institution.label("mentor_institution"),
+    MENTEE_QUALIFICATION.c.degree.label("mentee_degree"),
+    MENTEE_QUALIFICATION.c.institution.label("mentee_institution"),
+    party_attendance(Session.mentor_id, SessionParticipant.joined_at, "mentor_joined_at"),
+    party_attendance(Session.mentor_id, SessionParticipant.in_room_at, "mentor_in_room_at"),
+    party_attendance(
         Session.mentor_id, SessionParticipant.attendance_status, "mentor_attendance_status"
     ),
-    _attendance(Session.mentee_id, SessionParticipant.joined_at, "mentee_joined_at"),
-    _attendance(Session.mentee_id, SessionParticipant.in_room_at, "mentee_in_room_at"),
-    _attendance(
+    party_attendance(Session.mentee_id, SessionParticipant.joined_at, "mentee_joined_at"),
+    party_attendance(Session.mentee_id, SessionParticipant.in_room_at, "mentee_in_room_at"),
+    party_attendance(
         Session.mentee_id, SessionParticipant.attendance_status, "mentee_attendance_status"
     ),
     # Who is in the Daily room now (#394), an `EXISTS` per side for the same
     # reason as attendance: a join would multiply the page's rows.
-    in_room(Session.mentor_id, "mentor_in_room", party_left=_MENTOR.id.is_(None)),
-    in_room(Session.mentee_id, "mentee_in_room", party_left=_MENTEE.id.is_(None)),
+    in_room(Session.mentor_id, "mentor_in_room", party_left=MENTOR_USER.id.is_(None)),
+    in_room(Session.mentee_id, "mentee_in_room", party_left=MENTEE_USER.id.is_(None)),
 )
 
 
-def _with_parties(statement: Select[Any]) -> Select[Any]:
+def with_people(statement: Select[Any]) -> Select[Any]:
+    """Both people joined to a session query, as `MENTOR_USER` and
+    `MENTEE_USER`, outer and through `live()`: the joins `with_parties` starts
+    from, alone for a read that needs only who the people are (the admin
+    Sessions counts search them, decision 388). Many-to-one on the primary key,
+    so no row is gained."""
+    return (
+        statement.select_from(Session)
+        .outerjoin(MENTOR_USER, and_(MENTOR_USER.id == Session.mentor_id, live(MENTOR_USER)))
+        .outerjoin(MENTEE_USER, and_(MENTEE_USER.id == Session.mentee_id, live(MENTEE_USER)))
+    )
+
+
+def with_parties(statement: Select[Any]) -> Select[Any]:
     """Attach both people to a session query.
 
     Written once and applied by both readers, so a client cannot get a named
@@ -254,14 +282,12 @@ def _with_parties(statement: Select[Any]) -> Select[Any]:
     who left would still come back beside their nulled name.
     """
     return (
-        statement.select_from(Session)
-        .outerjoin(_MENTOR, and_(_MENTOR.id == Session.mentor_id, live(_MENTOR)))
-        .outerjoin(_MENTEE, and_(_MENTEE.id == Session.mentee_id, live(_MENTEE)))
-        .outerjoin(_MENTOR_PROFILE, _MENTOR_PROFILE.user_id == _MENTOR.id)
-        .outerjoin(_MENTEE_PROFILE, _MENTEE_PROFILE.user_id == _MENTEE.id)
+        with_people(statement)
+        .outerjoin(MENTOR_PROFILE, MENTOR_PROFILE.user_id == MENTOR_USER.id)
+        .outerjoin(MENTEE_PROFILE, MENTEE_PROFILE.user_id == MENTEE_USER.id)
         # One row each by construction (`limit 1`), so a page is not multiplied.
-        .outerjoin(_MENTOR_QUALIFICATION, true())
-        .outerjoin(_MENTEE_QUALIFICATION, true())
+        .outerjoin(MENTOR_QUALIFICATION, true())
+        .outerjoin(MENTEE_QUALIFICATION, true())
         # On its primary key and unfiltered, so no row is gained or lost.
         .outerjoin(SessionType, SessionType.id == Session.session_type_id)
         # Unique on `session_id`, so at most one row joins and the page holds.
@@ -269,7 +295,7 @@ def _with_parties(statement: Select[Any]) -> Select[Any]:
     )
 
 
-_EVENT_COLUMNS = (
+EVENT_COLUMNS = (
     SessionEvent.id,
     SessionEvent.from_status,
     SessionEvent.to_status,
@@ -309,8 +335,8 @@ def _viewer_email(viewer_id: UUID) -> Any:
     and reads null, and neither party ever reads the other's.
     """
     return case(
-        (Session.mentee_id == viewer_id, _MENTEE.email),
-        (Session.mentor_id == viewer_id, _MENTOR.email),
+        (Session.mentee_id == viewer_id, MENTEE_USER.email),
+        (Session.mentor_id == viewer_id, MENTOR_USER.email),
         else_=None,
     ).label("viewer_email")
 
@@ -392,10 +418,10 @@ async def list_sessions(
     """
     keys = (Session.starts_at, Session.id)
     statement = (
-        _with_parties(
+        with_parties(
             select(
                 *_SESSION_COLUMNS,
-                *_PARTY_COLUMNS,
+                *PARTY_COLUMNS,
                 _missed_reason_sent(viewer_id),
                 _viewer_email(viewer_id),
             )
@@ -434,10 +460,10 @@ async def get_session(
     can enumerate ids which sessions exist.
     """
     result = await session.execute(
-        _with_parties(
+        with_parties(
             select(
                 *_SESSION_COLUMNS,
-                *_PARTY_COLUMNS,
+                *PARTY_COLUMNS,
                 _missed_reason_sent(viewer_id),
                 _viewer_email(viewer_id),
             )
@@ -506,7 +532,7 @@ async def list_session_events(
         return None
 
     result = await session.execute(
-        select(*_EVENT_COLUMNS)
+        select(*EVENT_COLUMNS)
         .where(SessionEvent.session_id == session_id)
         .order_by(SessionEvent.created_at, SessionEvent.id)
     )
