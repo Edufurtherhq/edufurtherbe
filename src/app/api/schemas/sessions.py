@@ -480,8 +480,8 @@ class SessionRead(BaseModel):
             id=str(row["id"]),
             mentor_id=str(row["mentor_id"]),
             mentee_id=str(row["mentee_id"]),
-            mentor=_party(row, "mentor"),
-            mentee=_party(row, "mentee"),
+            mentor=party_of(row, "mentor"),
+            mentee=party_of(row, "mentee"),
             session_type_id=str(row["session_type_id"]) if row["session_type_id"] else None,
             session_type=SessionTypeRefRead.of(
                 row["session_type_id"], row.get("session_type_name")
@@ -542,7 +542,7 @@ def _suggestion(row: dict[str, object]) -> SuggestionRead | None:
     )
 
 
-def _party(row: dict[str, object], side: str) -> PartyRead:
+def party_of(row: dict[str, object], side: str) -> PartyRead:
     """Assemble one side from the flat row the store returns.
 
     One function rather than the same four lines twice: a mentor and a mentee

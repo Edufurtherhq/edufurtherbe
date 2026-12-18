@@ -24,6 +24,7 @@ from app.api.routes import (
     admin_emails,
     admin_mentors,
     admin_preview,
+    admin_sessions,
     admin_thank_you_videos,
     admin_users,
     availability,
@@ -710,6 +711,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(admin_analytics.router)
     application.include_router(admin_credits.router)
     application.include_router(admin_mentors.router)
+    application.include_router(admin_sessions.router)
     application.include_router(admin_preview.router)
     application.include_router(admin_users.router)
     application.include_router(admin_thank_you_videos.router)
