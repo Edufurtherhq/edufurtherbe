@@ -279,17 +279,24 @@ class Notification(StrEnum):
     #: emailed again as unread.
     MESSAGE_IN_SESSION_WINDOW = "message_in_session_window"
 
-    #: **An approved mentor with no letter this year is invited to the Platform
-    #: wrap** (decision 379). Queued once per mentor and edition by
-    #: `scripts/wrap_edition.py invite`, carrying the link's path and three
-    #: platform figures; dropped at send time once the edition stops inviting
-    #: (`domain.wraps.check_entry_email`) or the mentor is no longer approved.
+    #: **Every approved mentor is invited to the Platform wrap** (decision 379;
+    #: letter mentors too, owner 2026-12-20). Queued once per mentor and
+    #: edition by `scripts/wrap_edition.py invite`, carrying the link's path
+    #: and three platform figures; dropped at send time once the edition stops
+    #: inviting (`domain.wraps.check_entry_email`), the mentor is no longer
+    #: approved, or they unsubscribed from marketing (decision 381).
     WRAP_PLATFORM_INVITE = "wrap_platform_invite"
+
+    #: **The Platform wrap reminder** (owner, 2026-12-20): every approved mentor
+    #: not unsubscribed, whether or not an invitation went (the invitation's
+    #: rules, not its sent rows), sent once by `invite --reminder`.
+    WRAP_PLATFORM_REMINDER = "wrap_platform_reminder"
 
     #: **A letter mentor is told their letter is ready** (decision 379). Queued
     #: once per mentor and edition by the same `invite` command on a letter
     #: edition, carrying the members-only letter's path; dropped at send time
-    #: once the edition stops sending or the mentor's letter no longer shows.
+    #: once the edition stops sending, the mentor's letter no longer shows, or
+    #: they unsubscribed from marketing (decision 381).
     WRAP_LETTER_READY = "wrap_letter_ready"
 
 

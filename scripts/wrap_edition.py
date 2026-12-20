@@ -109,7 +109,7 @@ from app.infra.db.wrap_editions import (
     set_override,
     states,
 )
-from app.infra.db.wrap_email_state import check_entry_edition, check_template
+from app.infra.db.wrap_email_state import check_entry_edition, check_template, entry_email
 from app.infra.db.wrap_emails import entry_email_status, queue_emails, recipients
 from app.infra.db.wrap_figures import audience_figures, quote_candidates
 from app.infra.db.wrap_platform import booked_went_ahead, platform_year
@@ -279,7 +279,9 @@ async def report(
             return EXIT_OK
         row(MENTOR_COLUMNS)
         progress = await states(session, edition.id)
-        emailed = await entry_email_status(session, edition)
+        emailed = await entry_email_status(
+            session, edition, entry_email(edition.kind, reminder=False)
+        )
         for found in await letter_rows(session, edition, now=now, app_base_url=app_base_url):
             wrap, override = found.wrap, found.override
             f, hidden = wrap.figures, override.hide_scenes if override else ()
@@ -365,11 +367,13 @@ async def invite(
     *,
     apply: bool,
     allow_preview: bool,
+    reminder: bool,
     now: dt.datetime,
     app_base_url: str | None,
 ) -> int:
     """Count, or with ``apply`` queue, the edition's entry email: the Platform
-    wrap's invitation, or the letter's "your letter is ready"."""
+    wrap's invitation (or with ``reminder`` its reminder), or the letter's
+    "your letter is ready"."""
     factory = create_session_factory(engine)
     async with factory() as session:
         edition = await edition_by_key(session, key)
@@ -377,18 +381,19 @@ async def invite(
             if edition is None:
                 raise WrapRuleError(f"no edition {key!r}")
             check_entry_edition(edition, settings, allow_preview=allow_preview)
+            email = entry_email(edition.kind, reminder=reminder)
             if apply:
-                check_template(settings, edition.kind)
+                check_template(settings, email)
         except WrapRuleError as refused:
             print(f"refused: {refused}")
             return EXIT_REFUSED
-        found = await recipients(session, edition, path, now=now, app_base_url=app_base_url)
+        found = await recipients(session, edition, email, path, now=now, app_base_url=app_base_url)
         for name, count in found.counts.items():
             print(f"{name:<15}{count}")
         print(f"{'already_queued':<15}{len(found.recipients) - len(found.new)}")
         print(f"{'queued' if apply else 'would_queue':<15}{len(found.new)}")
         if apply:
-            await queue_emails(session, edition, found, allow_preview=allow_preview)
+            await queue_emails(session, edition, email, found, allow_preview=allow_preview)
             await session.commit()
     return EXIT_OK
 
@@ -409,6 +414,7 @@ async def run(
             settings or get_settings(),
             apply=args.apply,
             allow_preview=args.allow_preview,
+            reminder=args.reminder,
             now=now,
             app_base_url=app_base_url,
         )
@@ -535,6 +541,11 @@ def parser() -> argparse.ArgumentParser:
         help="The email's page in the app: the Platform wrap's, or /dashboard?wrap=2026.",
     )
     invitation.add_argument("--apply", action="store_true", help="Queue them; else a dry run.")
+    invitation.add_argument(
+        "--reminder",
+        action="store_true",
+        help="The Platform wrap's reminder, once per mentor, to every approved mentor.",
+    )
     invitation.add_argument(
         "--allow-preview", action="store_true", help="Accept a preview edition outside production."
     )

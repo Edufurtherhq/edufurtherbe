@@ -919,8 +919,10 @@ STILL_DUE = {
     # A mentee's nudge (decision 294): not once the mentor has answered.
     Notification.MENTEE_REQUEST_REMINDER: request_reminder_state,
     # Decision 379: not once the edition stops sending, or the mentor is no
-    # longer owed it (gone, unapproved, or with a letter that no longer shows).
+    # longer owed it (gone, unapproved, unsubscribed, or with a letter that no
+    # longer shows).
     Notification.WRAP_PLATFORM_INVITE: entry_email_state,
+    Notification.WRAP_PLATFORM_REMINDER: entry_email_state,
     Notification.WRAP_LETTER_READY: entry_email_state,
 }
 
