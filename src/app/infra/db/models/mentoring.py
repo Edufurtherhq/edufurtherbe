@@ -33,6 +33,7 @@ from app.domain.enums import (
     ListingStatus,
     MentorStatusType,
     OptionSource,
+    PauseReason,
 )
 from app.domain.goals import (
     FIELD_OF_STUDY_MAX_LENGTH,
@@ -40,6 +41,7 @@ from app.domain.goals import (
     SCHOOL_NAME_MAX_LENGTH,
 )
 from app.domain.guide_countries import MAX_GUIDE_COUNTRIES
+from app.domain.listing import PAUSE_NOTE_MAX_LENGTH
 from app.domain.session_type_limit import SESSION_TYPE_LIMIT_CEILING
 from app.infra.db.base import Base, TimestampMixin
 from app.infra.db.types import check_is_known, str_enum
@@ -206,6 +208,12 @@ class MentorProfile(TimestampMixin, Base):
     #: pause to the first stage still ahead; stepped by the claim; cleared by
     #: any listing.
     return_reminder_stage: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
+    #: Why a self-paused mentor is away, as they chose it, and their optional
+    #: note (decision 390). The current pause's mutable state, like `return_on`:
+    #: changing the date may change it too. Cleared by any listing; admins read
+    #: it; the purge clears the note.
+    pause_reason: Mapped[PauseReason | None] = mapped_column(str_enum(PauseReason))
+    pause_note: Mapped[str | None] = mapped_column(Text)
     #: When the mentor submitted their application, or null while they are
     #: still filling it in. Only a submitted application reaches the admin
     #: queue (Mentor Onboarding PRD, B1).
@@ -239,6 +247,17 @@ class MentorProfile(TimestampMixin, Base):
     legacy_bubble_id: Mapped[str | None] = mapped_column(Text, unique=True)
 
     __table_args__ = (
+        CheckConstraint(check_is_known("pause_reason", PauseReason), name="pause_reason_is_known"),
+        CheckConstraint(
+            f"pause_reason IS NULL OR listing_status = '{ListingStatus.UNLISTED.value}'",
+            name="pause_reason_while_unlisted",
+        ),
+        CheckConstraint(
+            "pause_note IS NULL OR pause_reason IS NOT NULL", name="pause_note_has_reason"
+        ),
+        CheckConstraint(
+            f"char_length(pause_note) <= {PAUSE_NOTE_MAX_LENGTH}", name="pause_note_length"
+        ),
         CheckConstraint(
             "booking_window_days IS NULL OR booking_window_days BETWEEN 1 AND 365",
             name="booking_window_days_sane",

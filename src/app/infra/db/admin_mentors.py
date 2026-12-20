@@ -31,7 +31,7 @@ from app.domain.enums import MentorStatusType
 from app.domain.refunds import BOOKED_STATUSES
 from app.infra.db.analytics_reliability import mentor_reliability
 from app.infra.db.availability_store import list_rules
-from app.infra.db.mentor_listing import newest_unlisting, paused_by_mentor
+from app.infra.db.mentor_listing import newest_unlisting, own_pause, paused_by_mentor
 from app.infra.db.models.mentoring import MentorProfile, MentorStatusEvent
 from app.infra.db.models.sessions import Session
 from app.infra.db.models.user import User, UserProfile
@@ -154,6 +154,14 @@ def _row_statement(now: dt.datetime) -> Any:
             case(
                 (paused & ~self_paused, newest_unlisting(MentorStatusEvent.reason)), else_=None
             ).label("paused_reason"),
+            # The mentor's own pause: their reason, note and return date (decision 390).
+            case((paused, own_pause(MentorProfile.pause_reason)), else_=None).label(
+                "mentor_pause_reason"
+            ),
+            case((paused, own_pause(MentorProfile.pause_note)), else_=None).label(
+                "mentor_pause_note"
+            ),
+            case((paused & self_paused, MentorProfile.return_on), else_=None).label("return_on"),
             school.c.institution.label("school_name"),
             school.c.institution_country.label("school_country"),
             _completed().label("completed_sessions"),

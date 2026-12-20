@@ -72,6 +72,7 @@ from app.domain.enums import (
     MissedReason,
     NotificationPreferenceType,
     OptionSource,
+    PauseReason,
     PreviewEndReason,
     PreviewEventKind,
     PreviewRevealField,
@@ -250,6 +251,8 @@ TEXT_CHECK_ENUMS: dict[type[StrEnum], frozenset[str]] = {
     LinkKind: frozenset({"ck_user_links_kind_is_known"}),
     # Why a party missed a session (Session Join PRD); internal, admins only.
     MissedReason: frozenset({"ck_session_missed_reasons_reason_is_known"}),
+    # Why a mentor paused themselves (decision 390); internal, admins only.
+    PauseReason: frozenset({"ck_mentor_profiles_pause_reason_is_known"}),
     # Messages (ADR 0010): a chat's status, a message's kind, a file's scan.
     ConversationStatus: frozenset({"ck_conversations_status_is_known"}),
     MessageType: frozenset({"ck_messages_message_type_is_known"}),

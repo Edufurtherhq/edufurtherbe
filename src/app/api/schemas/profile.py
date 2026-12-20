@@ -42,7 +42,14 @@ from app.domain.availability import (
     SESSION_DURATION_MINUTES,
     BookingWindow,
 )
-from app.domain.enums import AwardFunding, CoverArt, CoverColor, LanguageProficiency, PrimaryRole
+from app.domain.enums import (
+    AwardFunding,
+    CoverArt,
+    CoverColor,
+    LanguageProficiency,
+    PauseReason,
+    PrimaryRole,
+)
 from app.domain.goals import (
     FIELD_OF_STUDY_MAX_LENGTH,
     MAX_GOAL_COUNTRIES,
@@ -51,6 +58,7 @@ from app.domain.goals import (
     SCHOOL_NAME_MAX_LENGTH,
 )
 from app.domain.guide_countries import MAX_GUIDE_COUNTRIES
+from app.domain.listing import PAUSE_NOTE_MAX_LENGTH
 from app.domain.names import split_full_name
 from app.domain.profile_text import ABOUT_ME_MAX_LENGTH, PROMPT_VERSION_MAX_LENGTH
 from app.domain.text import has_letter, hidden_characters
@@ -259,7 +267,8 @@ class AwardRead(BaseModel):
 
 
 class PauseRequest(Normalised):
-    """An optional return date when a mentor pauses themselves."""
+    """An optional return date and an optional reason when a mentor pauses
+    themselves. Trimmed; a blank note is stored as none."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -270,6 +279,28 @@ class PauseRequest(Normalised):
             "or omitted means not sure yet. Sending it again while paused changes it."
         ),
     )
+    reason: PauseReason | None = Field(
+        default=None,
+        description=(
+            "Why you're pausing, or null. Read by EduFurther only. Sent again while "
+            "paused, it replaces the reason and note; left out, they stay."
+        ),
+    )
+    note: str | None = Field(
+        default=None,
+        max_length=PAUSE_NOTE_MAX_LENGTH,
+        description=(
+            "Anything you want to add, in your words, with a `reason`. Read by "
+            f"EduFurther only. At most {PAUSE_NOTE_MAX_LENGTH} characters."
+        ),
+    )
+
+    @model_validator(mode="after")
+    def _note_has_reason(self) -> PauseRequest:
+        """The `pause_note_has_reason` CHECK refuses this too; here it is a 422."""
+        if self.note is not None and self.reason is None:
+            raise ValueError("a note needs a reason")
+        return self
 
 
 class MentorProfileRead(BaseModel):
@@ -343,9 +374,19 @@ class MentorProfileRead(BaseModel):
     return_on: date | None = Field(
         default=None,
         description=(
-            "The date you expect to be back, in your own zone, or null. A reminder "
-            "only: you are emailed that morning and stay paused until you resume."
+            "The date you expect to be back, in your own zone, or null. Reminders "
+            "only: you are emailed 7 days and 3 days before it and that morning, at "
+            "08:00 your time, and nothing after it; with no date, 30 and 59 days "
+            "after you paused. You stay paused until you resume."
         ),
+    )
+    # Optional in the spec: added after clients read this (decision 390).
+    pause_reason: PauseReason | None = Field(
+        default=None,
+        description="While you paused yourself: the reason you gave, or null. Yours only.",
+    )
+    pause_note: str | None = Field(
+        default=None, description="While you paused yourself: your note, or null. Yours only."
     )
     #: The platform's window, so the "Bookable up to" options come from it
     #: rather than a hard-coded list (Round 5). Configuration, not the mentor's.
@@ -419,6 +460,8 @@ class MentorProfileRead(BaseModel):
             guide_countries=[LookupRef.model_validate(c) for c in row["guide_countries"]],
             paused_by_mentor=bool(row.get("paused_by_mentor")),
             return_on=row.get("return_on"),
+            pause_reason=row.get("pause_reason") if owner else None,
+            pause_note=row.get("pause_note") if owner else None,
             max_booking_window_days=window.max_days,
             default_booking_window_days=window.default_days,
             response_window_hours=response_window_hours,

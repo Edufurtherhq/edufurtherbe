@@ -36,7 +36,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.enums import ApprovalStatus, MentorStatusType
 from app.infra.db.guide_countries import guide_countries_of
-from app.infra.db.mentor_listing import paused_by_mentor
+from app.infra.db.mentor_listing import own_pause, paused_by_mentor
 from app.infra.db.models.education import DegreeLevel, EducationEntry, Institution
 from app.infra.db.models.mentoring import (
     MenteeGoal,
@@ -315,6 +315,8 @@ async def get_mentor_profile(session: AsyncSession, user_id: UUID) -> dict[str, 
                     MentorProfile.default_min_notice_minutes,
                     MentorProfile.return_on,
                     paused_by_mentor().label("paused_by_mentor"),
+                    own_pause(MentorProfile.pause_reason).label("pause_reason"),
+                    own_pause(MentorProfile.pause_note).label("pause_note"),
                     MentorProfile.submitted_at,
                     MentorProfile.approved_seen_at,
                     effective_limit().label("session_type_limit"),
