@@ -168,18 +168,17 @@ async def _set_return(
     user_id: UUID,
     return_on: dt.date | None,
     stage: int | None,
-    reason: PauseReason | None,
+    reason: PauseReason,
     note: str | None,
 ) -> bool:
-    """Set the pause's return date, its first pending reminder and, when one is
-    sent, its reason and note (decision 390). ``False`` if gone."""
-    values: dict[str, Any] = {"return_on": return_on, "return_reminder_stage": stage}
-    if reason is not None:
-        values |= {"pause_reason": reason, "pause_note": note}
+    """Set the pause's return date, its first pending reminder, its reason and
+    note (decision 390). ``False`` if gone."""
     changed = await session.execute(
         update(MentorProfile)
         .where(MentorProfile.user_id == user_id, MentorProfile.deleted_at.is_(None))
-        .values(**values)
+        .values(
+            return_on=return_on, return_reminder_stage=stage, pause_reason=reason, pause_note=note
+        )
     )
     return bool(changed.rowcount)  # type: ignore[attr-defined]
 
@@ -387,8 +386,8 @@ async def pause(
     *,
     user_id: UUID,
     now: dt.datetime,
+    reason: PauseReason,
     return_on: dt.date | None = None,
-    reason: PauseReason | None = None,
     note: str | None = None,
 ) -> PauseOutcome:
     """A mentor taking themselves out of the listing, optionally saying when
@@ -405,7 +404,7 @@ async def pause(
     **Already paused by themselves: only the date changes.** "Change return
     date" calls this again, and a second `unlisted` event would record a
     transition that never happened. **The reason goes with the date** (decision
-    390): sent, it replaces the reason and note; omitted, they stay.
+    390): every pause sends one, and it replaces the reason and note.
     """
     if not await lock_mentor(session, user_id):
         return "absent"

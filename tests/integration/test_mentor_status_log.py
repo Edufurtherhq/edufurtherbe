@@ -25,6 +25,8 @@ from conftest import add_user, api_token, bearer
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
 ADMIN = "/api/v1/admin"
+#: The smallest pause a mentor can send: a reason is required (decision 390).
+PAUSE_BODY = {"reason": "taking_a_break"}
 
 
 async def make_user(
@@ -221,7 +223,9 @@ async def test_a_mentor_can_pause_and_resume_themselves(
     await add_mentor(db_engine, mentor, approved=True)
     headers = bearer(api_token(auth_id))
 
-    paused = await api_client.post(f"/api/v1/users/{mentor}/mentor-profile/pause", headers=headers)
+    paused = await api_client.post(
+        f"/api/v1/users/{mentor}/mentor-profile/pause", json=PAUSE_BODY, headers=headers
+    )
     after_pause = await status_of(db_engine, mentor)
     resumed = await api_client.post(
         f"/api/v1/users/{mentor}/mentor-profile/resume", headers=headers
@@ -290,7 +294,9 @@ async def test_a_pending_mentor_cannot_resume_their_own_pause(
     mentor = await make_user(db_engine, auth_id, "mentor@example.com")
     await add_mentor(db_engine, mentor)
     headers = bearer(api_token(auth_id))
-    await api_client.post(f"/api/v1/users/{mentor}/mentor-profile/pause", headers=headers)
+    await api_client.post(
+        f"/api/v1/users/{mentor}/mentor-profile/pause", json=PAUSE_BODY, headers=headers
+    )
 
     response = await api_client.post(
         f"/api/v1/users/{mentor}/mentor-profile/resume", headers=headers
@@ -316,7 +322,9 @@ async def test_only_the_newest_unlisting_decides(
     await add_mentor(db_engine, mentor, approved=True)
 
     await api_client.post(
-        f"/api/v1/users/{mentor}/mentor-profile/pause", headers=bearer(api_token(mentor_auth))
+        f"/api/v1/users/{mentor}/mentor-profile/pause",
+        json=PAUSE_BODY,
+        headers=bearer(api_token(mentor_auth)),
     )
     await api_client.post(
         f"{ADMIN}/mentors/{mentor}/listing",
@@ -347,7 +355,9 @@ async def test_a_user_with_no_mentor_profile_writes_no_event(
     user_id = await make_user(db_engine, auth_id, "notamentor@example.com")
 
     response = await api_client.post(
-        f"/api/v1/users/{user_id}/mentor-profile/pause", headers=bearer(api_token(auth_id))
+        f"/api/v1/users/{user_id}/mentor-profile/pause",
+        json=PAUSE_BODY,
+        headers=bearer(api_token(auth_id)),
     )
 
     assert response.status_code == 404
@@ -364,7 +374,9 @@ async def test_pausing_records_the_mentor_as_the_actor(
     await add_mentor(db_engine, mentor, approved=True)
 
     await api_client.post(
-        f"/api/v1/users/{mentor}/mentor-profile/pause", headers=bearer(api_token(auth_id))
+        f"/api/v1/users/{mentor}/mentor-profile/pause",
+        json=PAUSE_BODY,
+        headers=bearer(api_token(auth_id)),
     )
 
     async with db_engine.connect() as conn:
@@ -432,7 +444,9 @@ async def test_a_mentor_cannot_pause_somebody_else(
     await add_mentor(db_engine, other, approved=True)
 
     response = await api_client.post(
-        f"/api/v1/users/{other}/mentor-profile/pause", headers=bearer(api_token(caller_auth))
+        f"/api/v1/users/{other}/mentor-profile/pause",
+        json=PAUSE_BODY,
+        headers=bearer(api_token(caller_auth)),
     )
 
     assert response.status_code == 404
@@ -460,7 +474,9 @@ async def test_a_mentor_cannot_pause_over_an_admin_unlisting(
         headers=bearer(api_token(admin_auth)),
     )
 
-    paused = await api_client.post(f"/api/v1/users/{mentor}/mentor-profile/pause", headers=headers)
+    paused = await api_client.post(
+        f"/api/v1/users/{mentor}/mentor-profile/pause", json=PAUSE_BODY, headers=headers
+    )
     resumed = await api_client.post(
         f"/api/v1/users/{mentor}/mentor-profile/resume", headers=headers
     )
@@ -505,7 +521,9 @@ async def test_a_pending_mentor_with_no_unlisting_may_still_pause(
     await add_mentor(db_engine, mentor)
 
     response = await api_client.post(
-        f"/api/v1/users/{mentor}/mentor-profile/pause", headers=bearer(api_token(auth_id))
+        f"/api/v1/users/{mentor}/mentor-profile/pause",
+        json=PAUSE_BODY,
+        headers=bearer(api_token(auth_id)),
     )
 
     assert response.status_code == 200, response.text

@@ -77,8 +77,10 @@ async def test_a_pause_keeps_its_reason_and_note_and_admins_read_them(
     assert (paused["mentor_reason"], paused["mentor_note"]) == ("other", "Moving house")
 
 
-@pytest.mark.parametrize("reason", [member.value for member in PauseReason])
-async def test_every_reason_may_be_given_without_a_note(
+@pytest.mark.parametrize(
+    "reason", [member.value for member in PauseReason if member is not PauseReason.OTHER]
+)
+async def test_every_reason_but_other_may_be_given_without_a_note(
     api_client: httpx.AsyncClient, db_engine: AsyncEngine, reason: str
 ) -> None:
     mentor, headers = await a_mentor(db_engine, f"reason-{reason}")
@@ -123,15 +125,32 @@ async def test_an_undated_pause_shows_no_return_date_to_admins(
     assert (row["mentor_pause_reason"], row["return_on"]) == ("taking_a_break", None)
 
 
-async def test_a_pause_without_a_reason_still_pauses(
+async def test_a_pause_without_a_reason_is_refused_and_nothing_pauses(
     api_client: httpx.AsyncClient, db_engine: AsyncEngine
 ) -> None:
+    """Required since the FE sends one on every pause (decision 390, enforced)."""
     mentor, headers = await a_mentor(db_engine, "no-reason")
 
-    assert (await api_client.post(pause_url(mentor), headers=headers)).status_code == 200
-    assert await stored(db_engine, mentor) == ("unlisted", None, None)
-    row = await admin_row(api_client, await admin_token(db_engine), mentor)
-    assert (row["mentor_pause_reason"], row["mentor_pause_note"]) == (None, None)
+    for body in (None, {}, {"return_on": str(local_today() + dt.timedelta(days=3))}):
+        response = await api_client.post(pause_url(mentor), json=body, headers=headers)
+        assert response.status_code == 422, (body, response.text)
+
+    assert await stored(db_engine, mentor) == ("listed", None, None)
+
+
+async def test_other_needs_a_note_and_any_other_reason_does_not(
+    api_client: httpx.AsyncClient, db_engine: AsyncEngine
+) -> None:
+    mentor, headers = await a_mentor(db_engine, "other-note")
+
+    for body in ({"reason": "other"}, {"reason": "other", "note": "   "}):
+        response = await api_client.post(pause_url(mentor), json=body, headers=headers)
+        assert response.status_code == 422, (body, response.text)
+    assert await stored(db_engine, mentor) == ("listed", None, None)
+
+    ok = await api_client.post(pause_url(mentor), json={"reason": "work_or_study"}, headers=headers)
+    assert ok.status_code == 200, ok.text
+    assert await stored(db_engine, mentor) == ("unlisted", "work_or_study", None)
 
 
 @pytest.mark.parametrize(
@@ -168,20 +187,20 @@ async def test_the_longest_note_is_kept_whole(
     assert await stored(db_engine, mentor) == ("unlisted", "other", note)
 
 
-async def test_changing_the_date_may_change_the_reason_and_otherwise_keeps_it(
+async def test_changing_the_date_replaces_the_reason_and_note(
     api_client: httpx.AsyncClient, db_engine: AsyncEngine
 ) -> None:
     mentor, headers = await a_mentor(db_engine, "changes-reason")
     day = local_today()
     first = {"reason": "other", "note": "Exams", "return_on": str(day + dt.timedelta(days=5))}
     changed = {"reason": "travel_or_time_off", "return_on": str(day + dt.timedelta(days=9))}
-    date_only = {"return_on": str(day + dt.timedelta(days=12))}
+    resent = {"reason": "travel_or_time_off", "return_on": str(day + dt.timedelta(days=12))}
 
-    for body in (first, changed, date_only):
+    for body in (first, changed, resent):
         response = await api_client.post(pause_url(mentor), json=body, headers=headers)
         assert response.status_code == 200, response.text
 
-    # The new reason replaced the old one and its note; a date alone kept it.
+    # The new reason replaced the old one and its note; one pause, one event.
     assert await stored(db_engine, mentor) == ("unlisted", "travel_or_time_off", None)
     async with db_engine.connect() as conn:
         events = await conn.scalar(
@@ -205,8 +224,6 @@ async def test_a_new_pause_starts_without_the_last_pauses_reason(
     assert (await api_client.post(resume, headers=headers)).status_code == 200
     # Resuming ends the pause, and its reason with it.
     assert await stored(db_engine, mentor) == ("listed", None, None)
-    await api_client.post(pause_url(mentor), headers=headers)
-    assert await stored(db_engine, mentor) == ("unlisted", None, None)
     await api_client.post(pause_url(mentor), json={"reason": "too_few_requests"}, headers=headers)
 
     assert await stored(db_engine, mentor) == ("unlisted", "too_few_requests", None)
