@@ -43,7 +43,12 @@ class ThankYouRevealRead(BaseModel):
         )
     )
     seen: bool = Field(description="Whether the caller already closed it (`notice_key`).")
-    team_video: RevealVideoRead = Field(description="The team's video, the same for every mentor.")
+    team_video: RevealVideoRead | None = Field(
+        description=(
+            "The team's video, the same for every mentor; `null` when the team "
+            "has none, and then `clips` is never empty."
+        )
+    )
     clips: list[RevealClipRead] = Field(
         description="The caller's approved clips, the first approved first. Often empty."
     )

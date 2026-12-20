@@ -1,11 +1,13 @@
 """A mentor's thank-you reveal, `GET /me/thank-you` (decision 373).
 
 **Every way it is not there is one `404`**, the one an unknown admin route
-gives: switched off (`THANK_YOU_REVEAL_ENABLED`), not ready (no team video,
-no video host to sign it), or a caller who never delivered a session. Off
-and not ready answer before the token is read, so nothing says whether it
-exists. `CurrentUserDep` is the only identity; nothing comes from the path. An
-admin's preview of the mentor is refused `403` (decision 313).
+gives: switched off (`THANK_YOU_REVEAL_ENABLED`), not ready (no video host to
+sign it), a caller who never delivered a session, or nothing to play (no team
+video and no clip). Off and not ready answer before the token is read, so
+nothing says whether it exists. The team video is optional (owner,
+2026-12-20): unset, the clips play alone. `CurrentUserDep` is the only
+identity; nothing comes from the path. An admin's preview of the mentor is
+refused `403` (decision 313).
 """
 
 from __future__ import annotations
@@ -39,14 +41,9 @@ __all__ = ["OwnThankYouDep", "require_reveal_ready"]
 
 
 def require_reveal_ready(request: Request) -> None:
-    """`404` while the reveal is off or cannot be played: a mentor never sees
-    half a thank-you."""
+    """`404` while the reveal is off or nothing could sign its videos."""
     settings = _configured(request)
-    if (
-        not settings.thank_you_reveal_enabled
-        or settings.thank_you_team_playback_id is None
-        or video_host(request).video_provider is None
-    ):
+    if not settings.thank_you_reveal_enabled or video_host(request).video_provider is None:
         raise NotFoundError(NO_SUCH_ENDPOINT)
 
 
@@ -68,7 +65,8 @@ def _clip(clip: RevealClip, token: str) -> RevealClipRead:
 async def own_thank_you(
     request: Request, user: CurrentUserDep, session: SessionDep, refused: RefuseInPreviewDep
 ) -> ThankYouRevealRead:
-    """The caller's reveal, or the one `404` if they never delivered a session.
+    """The caller's reveal, or the one `404` if they never delivered a session
+    or there is nothing to play.
 
     **Refused in a preview** (decision 313), as push and calendar are: the
     mentees consented to their mentor seeing the clips, not an admin, and the
@@ -78,16 +76,24 @@ async def own_thank_you(
     caller = user["id"]
     if not await has_delivered(session, caller):
         raise NotFoundError(NO_SUCH_ENDPOINT)
-    team = str(_configured(request).thank_you_team_playback_id)
+    team = _configured(request).thank_you_team_playback_id
     clips = await approved_clips(session, caller, campaign=REVEAL_CAMPAIGN)
+    if team is None and not clips:
+        raise NotFoundError(NO_SUCH_ENDPOINT)
     seen = REVEAL_NOTICE_KEY in await dismissed_notices(session, caller)
-    team_token, *clip_tokens = await asyncio.to_thread(
-        _tokens, video_host(request), [team, *(clip.video_playback_id for clip in clips)]
+    teams = [] if team is None else [team]
+    tokens = await asyncio.to_thread(
+        _tokens, video_host(request), [*teams, *(clip.video_playback_id for clip in clips)]
     )
+    team_tokens, clip_tokens = tokens[: len(teams)], tokens[len(teams) :]
     return ThankYouRevealRead(
         notice_key=REVEAL_NOTICE_KEY,
         seen=seen,
-        team_video=RevealVideoRead(playback_id=team, playback_token=team_token),
+        team_video=(
+            None
+            if team is None
+            else RevealVideoRead(playback_id=team, playback_token=team_tokens[0])
+        ),
         clips=[_clip(clip, token) for clip, token in zip(clips, clip_tokens, strict=True)],
     )
 
