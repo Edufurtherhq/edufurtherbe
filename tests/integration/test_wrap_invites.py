@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import random
 import uuid
 from collections.abc import AsyncIterator
@@ -20,7 +21,7 @@ from app.core.config import Settings
 from app.domain.messages import build_variables
 from app.infra.db import wrap_email_state
 from app.infra.db.outbox import drain
-from app.infra.db.wrap_email_state import INVITE_KIND
+from app.infra.db.wrap_email_state import INVITE_KIND, REMINDER_KIND
 from app.infra.etl.cli import EXIT_OK, EXIT_REFUSED
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
@@ -36,7 +37,10 @@ def settings(migrated_database: str, **values: Any) -> Settings:
         database_url=SecretStr(migrated_database),
         app_base_url=APP,
         platform_wrap_enabled=True,
-        email_templates={"wrap_platform_invite": "emailit:tem_test"},
+        email_templates={
+            "wrap_platform_invite": "emailit:tem_test",
+            "wrap_platform_reminder": "emailit:tem_remind",
+        },
     )
     return base.model_copy(update=values)
 
@@ -92,15 +96,17 @@ async def edition(db_engine: AsyncEngine, migrated_database: str) -> AsyncIterat
         await conn.execute(text("DELETE FROM wrap_editions WHERE key = :k"), {"k": key})
 
 
-async def queued(engine: AsyncEngine, key: str) -> list[dict[str, Any]]:
+async def queued(
+    engine: AsyncEngine, key: str, email: str = "wrap_platform_invite"
+) -> list[dict[str, Any]]:
     async with engine.connect() as conn:
         rows = await conn.execute(
             text(
                 "SELECT o.payload, o.status FROM outbox_events o "
                 "JOIN wrap_editions e ON e.id = o.entity_id "
-                "WHERE e.key = :k AND o.event_type = 'wrap_platform_invite'"
+                "WHERE e.key = :k AND o.event_type = :t"
             ),
-            {"k": key},
+            {"k": key, "t": email},
         )
         return [dict(row) for row in rows.mappings().all()]
 
@@ -147,7 +153,22 @@ async def test_a_dry_run_counts_and_queues_nothing(
     assert await queued(db_engine, edition.key) == []
 
 
-async def test_apply_invites_each_dormant_mentor_once(
+async def unsubscribe(engine: AsyncEngine, user: uuid.UUID, choice: str = "unsubscribed") -> None:
+    """Record the mentor's latest Emailit choice (decision 381), an unsubscribe
+    unless told otherwise."""
+    async with engine.begin() as conn:
+        email = await conn.scalar(text("SELECT email FROM users WHERE id = :u"), {"u": user})
+        digest = hashlib.sha256(str(email).strip().lower().encode()).digest()
+        await conn.execute(
+            text(
+                "INSERT INTO marketing_choices (address_hash, choice, chosen_at) "
+                "VALUES (:h, :c, now())"
+            ),
+            {"h": digest, "c": choice},
+        )
+
+
+async def test_apply_invites_every_approved_mentor_once(
     db_engine: AsyncEngine,
     migrated_database: str,
     edition: Edition,
@@ -163,8 +184,9 @@ async def test_apply_invites_each_dormant_mentor_once(
     again = capsys.readouterr().out
 
     invited = recipients(first)
-    assert found["dormant"] in invited
-    assert {found["lettered"], found["applicant"], found["internal"]}.isdisjoint(invited)
+    # Letter mentors are invited too (owner, 2026-12-20).
+    assert {found["dormant"], found["lettered"]} <= set(invited)
+    assert {found["applicant"], found["internal"]}.isdisjoint(invited)
     assert recipients(await queued(db_engine, edition.key)) == invited
     assert dict(line.split() for line in again.splitlines())["queued"] == "0"
     mine = next(r for r in first if r["payload"]["recipient_id"] == str(found["dormant"]))
@@ -247,7 +269,12 @@ class Capture:
 
 
 async def sent(
-    engine: AsyncEngine, edition: Edition, config: Settings, monkeypatch: pytest.MonkeyPatch
+    engine: AsyncEngine,
+    edition: Edition,
+    config: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    kind: str = INVITE_KIND,
 ) -> list[tuple[str, Any]]:
     monkeypatch.setattr(wrap_email_state, "get_settings", lambda: config)
     async with engine.connect() as conn:
@@ -262,7 +289,7 @@ async def sent(
             now=dt.datetime.now(dt.UTC),
             settings=config,
             entity_id=edition_id,
-            kind=INVITE_KIND,
+            kind=kind,
         )
         await session.commit()
     return notifier.sent
@@ -326,3 +353,76 @@ async def test_a_mentor_no_longer_approved_is_skipped(
     rows = await queued(db_engine, edition.key)
     mine = next(r for r in rows if r["payload"]["recipient_id"] == str(found["dormant"]))
     assert mine["status"] == "skipped"
+
+
+async def test_an_unsubscribed_mentor_is_never_invited(
+    db_engine: AsyncEngine,
+    migrated_database: str,
+    edition: Edition,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    found = await people(db_engine, edition)
+    await unsubscribe(db_engine, found["dormant"])
+    # A resubscribe is their latest choice, so they are emailed (decision 382).
+    await unsubscribe(db_engine, found["lettered"], "resubscribed")
+    capsys.readouterr()
+
+    assert await call(db_engine, settings(migrated_database), *edition.invite("--apply")) == EXIT_OK
+
+    out = dict(line.split() for line in capsys.readouterr().out.splitlines())
+    invited = recipients(await queued(db_engine, edition.key))
+    assert found["dormant"] not in invited
+    assert found["lettered"] in invited
+    assert int(out["unsubscribed"]) >= 1
+
+
+async def test_a_mentor_who_unsubscribes_after_the_queue_is_skipped(
+    db_engine: AsyncEngine,
+    migrated_database: str,
+    edition: Edition,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    found = await people(db_engine, edition)
+    config = settings(migrated_database)
+    assert await call(db_engine, config, *edition.invite("--apply")) == EXIT_OK
+    await unsubscribe(db_engine, found["dormant"])
+
+    await sent(db_engine, edition, config, monkeypatch)
+
+    rows = await queued(db_engine, edition.key)
+    mine = next(r for r in rows if r["payload"]["recipient_id"] == str(found["dormant"]))
+    theirs = next(r for r in rows if r["payload"]["recipient_id"] == str(found["lettered"]))
+    assert (mine["status"], theirs["status"]) == ("skipped", "sent")
+
+
+async def test_the_reminder_goes_once_to_the_same_mentors_apart_from_the_invite(
+    db_engine: AsyncEngine,
+    migrated_database: str,
+    edition: Edition,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    found = await people(db_engine, edition)
+    config = settings(migrated_database)
+    assert await call(db_engine, config, *edition.invite("--apply")) == EXIT_OK
+
+    assert await call(db_engine, config, *edition.invite("--apply", "--reminder")) == EXIT_OK
+    assert await call(db_engine, config, *edition.invite("--apply", "--reminder")) == EXIT_OK
+
+    reminded = await queued(db_engine, edition.key, "wrap_platform_reminder")
+    assert recipients(reminded) == recipients(await queued(db_engine, edition.key))
+    assert {found["dormant"], found["lettered"]} <= set(recipients(reminded))
+    assert {row["payload"]["kind"] for row in reminded} == {REMINDER_KIND}
+    out = await sent(db_engine, edition, config, monkeypatch, kind=REMINDER_KIND)
+    assert {name for name, _ in out} == {"wrap_platform_reminder"}
+
+
+async def test_the_reminder_waits_for_its_own_template(
+    db_engine: AsyncEngine, migrated_database: str, edition: Edition
+) -> None:
+    await people(db_engine, edition)
+    config = settings(
+        migrated_database, email_templates={"wrap_platform_invite": "emailit:tem_test"}
+    )
+
+    assert await call(db_engine, config, *edition.invite("--apply", "--reminder")) == EXIT_REFUSED
+    assert await queued(db_engine, edition.key, "wrap_platform_reminder") == []

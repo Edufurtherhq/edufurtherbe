@@ -2,17 +2,19 @@
 
 **Who.** A platform edition invites every approved mentor on a live profile
 (`application_approved`) whom an email may be about (`sendable`: not deleted,
-not internal) and who has no letter in the edition's window; the letter
-mentors are `platform_year`'s own, so the two cannot disagree on who held a
-session. A letter edition tells each letter mentor whose letter shows (not
-excluded, with words that fill: `LetterRow.shows`, as the report's
-``cannot_fill`` column reads them); the letter audience already holds only
+not internal), letter mentors too (owner, 2026-12-20), and its reminder goes
+to the same audience, whether or not the invitation went to them. A letter
+edition tells each letter mentor whose letter shows (not excluded, with words
+that fill: `LetterRow.shows`, as the report's ``cannot_fill`` column reads
+them); the letter audience already holds only
 mentors an email may be about (`wrap_figures.counted`: live, not internal).
+**Nobody who unsubscribed** is emailed (`wrap_email_state.subscribed`).
 
-**Once per mentor and edition.** Each email is an outbox row carrying
+**Once per mentor and email.** Each email is an outbox row carrying
 ``kind``, so `uq_outbox_events_reminder` (edition, kind, recipient, channel)
-turns a second run into a no-op; the hourly drain sends them, through
-whichever sender ``EMAIL_TEMPLATES`` maps the email to.
+turns a second run into a no-op, and the reminder's own ``kind`` sends it
+once beside the invitation; the hourly drain sends them, through whichever
+sender ``EMAIL_TEMPLATES`` maps the email to.
 
 **Checked again when sent** (`wrap_email_state.entry_email_state`): a row
 whose edition stopped sending (`domain.wraps.check_entry_email`), or whose
@@ -40,7 +42,7 @@ from app.infra.db.models.user import User
 from app.infra.db.models.wraps import WrapEdition
 from app.infra.db.outbox import enqueue
 from app.infra.db.wrap_content import letter_rows
-from app.infra.db.wrap_email_state import ENTRY_EMAILS, invitable_mentor
+from app.infra.db.wrap_email_state import EntryEmail, invitable_mentor, subscribed
 from app.infra.db.wrap_platform import platform_year
 
 __all__ = ["EDITION_ENTITY", "Recipients", "entry_email_status", "queue_emails", "recipients"]
@@ -65,10 +67,11 @@ class Recipients:
         return [mentor for mentor in self.recipients if mentor not in self.already]
 
 
-async def entry_email_status(session: AsyncSession, edition: WrapEdition) -> dict[UUID, str]:
-    """The outbox status of the edition's entry email for each mentor it was
+async def entry_email_status(
+    session: AsyncSession, edition: WrapEdition, email: EntryEmail
+) -> dict[UUID, str]:
+    """The outbox status of the edition's ``email`` for each mentor it was
     queued for: ``pending``, ``sent``, ``failed`` or ``skipped``."""
-    email = ENTRY_EMAILS[edition.kind]
     queued = await session.execute(
         select(OutboxEvent.payload["recipient_id"].astext, OutboxEvent.status).where(
             OutboxEvent.entity_id == edition.id,
@@ -79,11 +82,27 @@ async def entry_email_status(session: AsyncSession, edition: WrapEdition) -> dic
     return {UUID(str(recipient)): status for recipient, status in queued.all()}
 
 
-async def _already(session: AsyncSession, edition: WrapEdition) -> set[UUID]:
-    return set(await entry_email_status(session, edition))
+async def _found(
+    session: AsyncSession,
+    edition: WrapEdition,
+    email: EntryEmail,
+    owed: list[UUID],
+    counts: dict[str, int],
+    variables: dict[str, str],
+) -> Recipients:
+    """``owed`` less the unsubscribed, counted, with those already queued."""
+    kept = await subscribed(session, owed)
+    return Recipients(
+        recipients=kept,
+        already=set(await entry_email_status(session, edition, email)),
+        counts={**counts, "unsubscribed": len(owed) - len(kept)},
+        variables=variables,
+    )
 
 
-async def _invitations(session: AsyncSession, edition: WrapEdition, path: str) -> Recipients:
+async def _invitations(
+    session: AsyncSession, edition: WrapEdition, email: EntryEmail, path: str
+) -> Recipients:
     figures, letters = await platform_year(
         session, Window(edition.window_start, edition.window_end)
     )
@@ -95,13 +114,13 @@ async def _invitations(session: AsyncSession, edition: WrapEdition, path: str) -
             .order_by(MentorProfile.user_id)
         )
     ).all()
-    lettered = set(letters)
-    invitees = [mentor for mentor in approved if mentor not in lettered]
-    return Recipients(
-        recipients=invitees,
-        already=await _already(session, edition),
-        counts={"letter_mentors": len(lettered), "invitees": len(invitees)},
-        variables={
+    return await _found(
+        session,
+        edition,
+        email,
+        list(approved),
+        {"letter_mentors": len(set(letters)), "invitees": len(approved)},
+        {
             "wrap_path": path,
             "wrap_sessions": str(figures.sessions),
             "wrap_mentees": str(figures.mentees),
@@ -113,6 +132,7 @@ async def _invitations(session: AsyncSession, edition: WrapEdition, path: str) -
 async def _readers(
     session: AsyncSession,
     edition: WrapEdition,
+    email: EntryEmail,
     path: str,
     *,
     now: dt.datetime,
@@ -121,41 +141,48 @@ async def _readers(
     rows = await letter_rows(session, edition, now=now, app_base_url=app_base_url)
     kept = [row for row in rows if not row.excluded]
     readers = [row.wrap.mentor_id for row in kept if row.shows]
-    return Recipients(
-        recipients=readers,
-        already=await _already(session, edition),
-        counts={
+    return await _found(
+        session,
+        edition,
+        email,
+        readers,
+        {
             "letter_mentors": len(rows),
             "excluded": len(rows) - len(kept),
             "without_words": sum(row.entry is None for row in kept),
             "cannot_fill": sum(row.entry is not None and bool(row.unfilled) for row in kept),
             "readers": len(readers),
         },
-        variables={"wrap_path": path},
+        {"wrap_path": path},
     )
 
 
 async def recipients(
     session: AsyncSession,
     edition: WrapEdition,
+    email: EntryEmail,
     path: str,
     *,
     now: dt.datetime,
     app_base_url: str | None,
 ) -> Recipients:
-    """``edition``'s entry email recipients, those already queued, and what
+    """``edition``'s ``email`` recipients, those already queued, and what
     each email carries."""
     if edition.kind is WrapKind.PLATFORM:
-        return await _invitations(session, edition, path)
-    return await _readers(session, edition, path, now=now, app_base_url=app_base_url)
+        return await _invitations(session, edition, email, path)
+    return await _readers(session, edition, email, path, now=now, app_base_url=app_base_url)
 
 
 async def queue_emails(
-    session: AsyncSession, edition: WrapEdition, found: Recipients, *, allow_preview: bool
+    session: AsyncSession,
+    edition: WrapEdition,
+    email: EntryEmail,
+    found: Recipients,
+    *,
+    allow_preview: bool,
 ) -> None:
-    """Queue ``found``'s new emails. Does not commit. ``allow_preview`` is
+    """Queue ``found``'s new ``email``s. Does not commit. ``allow_preview`` is
     kept on each row, so the send-time check asks what the queue did."""
-    email = ENTRY_EMAILS[edition.kind]
     for mentor in found.new:
         await enqueue(
             session,
