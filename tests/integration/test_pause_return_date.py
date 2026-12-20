@@ -18,9 +18,10 @@ from pydantic import SecretStr
 from sqlalchemy import Integer, literal, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from tests.integration.factories import token_for
-from tests.integration.test_mentor_status_log import ADMIN, add_mentor, make_user
+from tests.integration.test_mentor_status_log import ADMIN, PAUSE_BODY, add_mentor, make_user
 
 from app.core.config import Settings
+from app.domain.enums import PauseReason
 from app.domain.listing import RETURN_REMINDER_HOUR
 from app.domain.messages import build_variables
 from app.infra.db.mentor_listing import stage_due
@@ -56,6 +57,10 @@ async def a_mentor(engine: AsyncEngine, tag: str, zone: str = ZONE) -> tuple[UUI
 
 async def headers_of(engine: AsyncEngine, user_id: UUID) -> dict[str, str]:
     return bearer(await token_for(engine, user_id))
+
+
+#: The same reason `PAUSE_BODY` sends, for the store's own calls.
+REASON = PauseReason(PAUSE_BODY["reason"])
 
 
 def local_today() -> dt.date:
@@ -101,7 +106,7 @@ async def test_a_pause_carries_its_return_date(
     back = local_today() + dt.timedelta(days=7)
 
     response = await api_client.post(
-        pause_url(mentor), json={"return_on": back.isoformat()}, headers=headers
+        pause_url(mentor), json={**PAUSE_BODY, "return_on": back.isoformat()}, headers=headers
     )
     read = await profile(api_client, mentor, headers)
 
@@ -116,7 +121,7 @@ async def test_a_pause_without_a_body_is_not_sure_yet(
 ) -> None:
     mentor, headers = await a_mentor(db_engine, "no-body")
 
-    response = await api_client.post(pause_url(mentor), headers=headers)
+    response = await api_client.post(pause_url(mentor), json=PAUSE_BODY, headers=headers)
     read = await profile(api_client, mentor, headers)
 
     assert response.status_code == 200, response.text
@@ -132,7 +137,7 @@ async def test_a_return_date_must_be_after_the_mentors_today(
     when = local_today() + dt.timedelta(days=days)
 
     response = await api_client.post(
-        pause_url(mentor), json={"return_on": when.isoformat()}, headers=headers
+        pause_url(mentor), json={**PAUSE_BODY, "return_on": when.isoformat()}, headers=headers
     )
 
     assert response.status_code == 422, response.text
@@ -147,10 +152,12 @@ async def test_pausing_again_changes_only_the_date(
     mentor, headers = await a_mentor(db_engine, "again")
     first = local_today() + dt.timedelta(days=3)
     second = local_today() + dt.timedelta(days=10)
-    await api_client.post(pause_url(mentor), json={"return_on": first.isoformat()}, headers=headers)
+    await api_client.post(
+        pause_url(mentor), json={**PAUSE_BODY, "return_on": first.isoformat()}, headers=headers
+    )
 
     response = await api_client.post(
-        pause_url(mentor), json={"return_on": second.isoformat()}, headers=headers
+        pause_url(mentor), json={**PAUSE_BODY, "return_on": second.isoformat()}, headers=headers
     )
 
     assert response.status_code == 200, response.text
@@ -163,7 +170,9 @@ async def test_resuming_clears_the_return_date(
 ) -> None:
     mentor, headers = await a_mentor(db_engine, "resume")
     back = local_today() + dt.timedelta(days=2)
-    await api_client.post(pause_url(mentor), json={"return_on": back.isoformat()}, headers=headers)
+    await api_client.post(
+        pause_url(mentor), json={**PAUSE_BODY, "return_on": back.isoformat()}, headers=headers
+    )
 
     resumed = await api_client.post(
         f"/api/v1/users/{mentor}/mentor-profile/resume", headers=headers
@@ -207,7 +216,7 @@ async def paused_until(
     """A self-paused mentor whose return date is `back` with `stage` pending
     (the day-of by default), set directly so a test may use a fixed date."""
     mentor, headers = await a_mentor(engine, tag)
-    await client.post(pause_url(mentor), headers=headers)
+    await client.post(pause_url(mentor), json=PAUSE_BODY, headers=headers)
     async with engine.begin() as conn:
         await conn.execute(
             text(
@@ -409,7 +418,7 @@ async def test_a_new_date_rearms_the_reminder(
     later = local_today() + dt.timedelta(days=5)
     await api_client.post(
         pause_url(mentor),
-        json={"return_on": later.isoformat()},
+        json={**PAUSE_BODY, "return_on": later.isoformat()},
         headers=await headers_of(db_engine, mentor),
     )
 
@@ -425,7 +434,7 @@ async def test_a_pending_applicant_is_not_reminded(
     auth_id = uuid4()
     mentor = await make_user(db_engine, auth_id, "pending-remind@example.com")
     await add_mentor(db_engine, mentor)
-    await api_client.post(pause_url(mentor), headers=bearer(api_token(auth_id)))
+    await api_client.post(pause_url(mentor), json=PAUSE_BODY, headers=bearer(api_token(auth_id)))
     back = dt.date(2026, 10, 14)
     async with db_engine.begin() as conn:
         await conn.execute(
@@ -558,7 +567,7 @@ async def test_a_queued_reminder_is_not_sent_for_an_old_date(
     later = dt.date.today() + dt.timedelta(days=9)
     await api_client.post(
         pause_url(mentor),
-        json={"return_on": later.isoformat()},
+        json={**PAUSE_BODY, "return_on": later.isoformat()},
         headers=await headers_of(db_engine, mentor),
     )
 
@@ -573,7 +582,7 @@ async def test_a_deleted_account_cannot_be_paused(db_engine: AsyncEngine) -> Non
         await conn.execute(text("UPDATE users SET deleted_at = now() WHERE id = :u"), {"u": mentor})
 
     async with AsyncSession(db_engine) as session:
-        outcome = await pause(session, user_id=mentor, now=dt.datetime.now(dt.UTC))
+        outcome = await pause(session, user_id=mentor, reason=REASON, now=dt.datetime.now(dt.UTC))
         await session.commit()
 
     assert outcome == "absent"
@@ -703,7 +712,9 @@ async def test_a_pause_ten_days_out_sends_each_stage_once_on_its_morning(
 ) -> None:
     mentor, headers = await a_mentor(db_engine, "three-stages")
     back = local_today() + dt.timedelta(days=10)
-    await api_client.post(pause_url(mentor), json={"return_on": back.isoformat()}, headers=headers)
+    await api_client.post(
+        pause_url(mentor), json={**PAUSE_BODY, "return_on": back.isoformat()}, headers=headers
+    )
     week, three = back - dt.timedelta(days=7), back - dt.timedelta(days=3)
 
     runs = [
@@ -726,7 +737,9 @@ async def test_a_two_day_pause_gets_only_the_day_of_email(
     """The week and three-day stages are already behind it: no late sends."""
     mentor, headers = await a_mentor(db_engine, "short-pause")
     back = local_today() + dt.timedelta(days=2)
-    await api_client.post(pause_url(mentor), json={"return_on": back.isoformat()}, headers=headers)
+    await api_client.post(
+        pause_url(mentor), json={**PAUSE_BODY, "return_on": back.isoformat()}, headers=headers
+    )
 
     assert await stage_of(db_engine, mentor) == 0
     await sweep(db_engine, local(back, 8))
@@ -738,12 +751,14 @@ async def test_a_new_date_restarts_the_stages_and_drops_the_old_ones(
 ) -> None:
     mentor, headers = await a_mentor(db_engine, "restart")
     first = local_today() + dt.timedelta(days=10)
-    await api_client.post(pause_url(mentor), json={"return_on": first.isoformat()}, headers=headers)
+    await api_client.post(
+        pause_url(mentor), json={**PAUSE_BODY, "return_on": first.isoformat()}, headers=headers
+    )
     first_week = first - dt.timedelta(days=7)
     assert await sweep(db_engine, local(first_week, 8)) == 1
     second = local_today() + dt.timedelta(days=12)
     await api_client.post(
-        pause_url(mentor), json={"return_on": second.isoformat()}, headers=headers
+        pause_url(mentor), json={**PAUSE_BODY, "return_on": second.isoformat()}, headers=headers
     )
 
     stale = await drained(db_engine, migrated_database, local(first_week, 9))
@@ -763,7 +778,9 @@ async def test_a_resume_cancels_every_pending_stage(
 ) -> None:
     mentor, headers = await a_mentor(db_engine, "cancel-all")
     back = local_today() + dt.timedelta(days=10)
-    await api_client.post(pause_url(mentor), json={"return_on": back.isoformat()}, headers=headers)
+    await api_client.post(
+        pause_url(mentor), json={**PAUSE_BODY, "return_on": back.isoformat()}, headers=headers
+    )
     week = back - dt.timedelta(days=7)
     assert await sweep(db_engine, local(week, 8)) == 1
     await api_client.post(f"/api/v1/users/{mentor}/mentor-profile/resume", headers=headers)
@@ -780,7 +797,7 @@ async def test_a_same_date_re_pause_sends_the_rearmed_stage_once(
     before that must not also go out, or the mentor hears it twice."""
     mentor, headers = await a_mentor(db_engine, "same-date")
     back = local_today() + dt.timedelta(days=10)
-    body = {"return_on": back.isoformat()}
+    body = {**PAUSE_BODY, "return_on": back.isoformat()}
     await api_client.post(pause_url(mentor), json=body, headers=headers)
     week = back - dt.timedelta(days=7)
     assert await sweep(db_engine, local(week, 8)) == 1
@@ -853,7 +870,7 @@ async def test_an_undated_pause_is_nudged_on_day_thirty_and_day_fifty_nine(
     api_client: httpx.AsyncClient, db_engine: AsyncEngine
 ) -> None:
     mentor, headers = await a_mentor(db_engine, "undated")
-    await api_client.post(pause_url(mentor), headers=headers)
+    await api_client.post(pause_url(mentor), json=PAUSE_BODY, headers=headers)
     began = local_today()
 
     assert await stage_of(db_engine, mentor) == 30
@@ -875,7 +892,7 @@ async def test_a_resume_before_day_thirty_sends_no_nudge(
     api_client: httpx.AsyncClient, db_engine: AsyncEngine
 ) -> None:
     mentor, headers = await a_mentor(db_engine, "undated-resume")
-    await api_client.post(pause_url(mentor), headers=headers)
+    await api_client.post(pause_url(mentor), json=PAUSE_BODY, headers=headers)
     await api_client.post(f"/api/v1/users/{mentor}/mentor-profile/resume", headers=headers)
 
     assert await sweep(db_engine, local(local_today() + dt.timedelta(days=30), 9)) == 0
@@ -888,9 +905,11 @@ async def test_setting_a_date_switches_to_the_dated_cadence(
     """Paused with no date, then a date set: 7/3/0 for that date, and no
     30-day nudge any more."""
     mentor, headers = await a_mentor(db_engine, "undated-then-dated")
-    await api_client.post(pause_url(mentor), headers=headers)
+    await api_client.post(pause_url(mentor), json=PAUSE_BODY, headers=headers)
     back = local_today() + dt.timedelta(days=20)
-    await api_client.post(pause_url(mentor), json={"return_on": back.isoformat()}, headers=headers)
+    await api_client.post(
+        pause_url(mentor), json={**PAUSE_BODY, "return_on": back.isoformat()}, headers=headers
+    )
 
     assert await stage_of(db_engine, mentor) == 7
     assert await sweep(db_engine, local(back - dt.timedelta(days=7), 8)) == 1
@@ -928,7 +947,10 @@ async def test_the_due_moment_agrees_in_python_and_sql(
     when = local(back - dt.timedelta(days=7), 7) + dt.timedelta(minutes=minute)
 
     async with AsyncSession(db_engine) as session:
-        assert await pause(session, user_id=mentor, now=when, return_on=back) == "paused"
+        assert (
+            await pause(session, user_id=mentor, reason=REASON, now=when, return_on=back)
+            == "paused"
+        )
         await session.commit()
         week_due = (
             await session.execute(
@@ -953,7 +975,7 @@ async def test_an_undated_run_on_day_sixty_one_sends_nothing(
     api_client: httpx.AsyncClient, db_engine: AsyncEngine
 ) -> None:
     mentor, headers = await a_mentor(db_engine, "undated-outage")
-    await api_client.post(pause_url(mentor), headers=headers)
+    await api_client.post(pause_url(mentor), json=PAUSE_BODY, headers=headers)
 
     assert await sweep(db_engine, local(local_today() + dt.timedelta(days=61), 9)) == 0
     assert await reminders(db_engine, mentor) == 0
@@ -965,7 +987,7 @@ async def test_an_undated_run_after_a_gap_sends_only_day_fifty_nine(
 ) -> None:
     """Day 30 missed; on day 59, after its 08:00, only the 59 nudge goes."""
     mentor, headers = await a_mentor(db_engine, "undated-gap")
-    await api_client.post(pause_url(mentor), headers=headers)
+    await api_client.post(pause_url(mentor), json=PAUSE_BODY, headers=headers)
 
     assert await sweep(db_engine, local(local_today() + dt.timedelta(days=59), 9)) == 1
     assert [p["days_paused"] for p in await payload_of(db_engine, mentor)] == ["59"]
@@ -1018,7 +1040,7 @@ async def test_an_undated_re_pause_keeps_the_original_start(
         on=dt.datetime.combine(today - dt.timedelta(days=10), dt.time(12), ZoneInfo(zone)),
         listed=False,
     )
-    await api_client.post(pause_url(mentor), headers=headers)
+    await api_client.post(pause_url(mentor), json=PAUSE_BODY, headers=headers)
 
     assert await stage_of(db_engine, mentor) == 30
     due = dt.datetime.combine(today + dt.timedelta(days=20), dt.time(8), ZoneInfo(zone))
@@ -1042,7 +1064,7 @@ async def test_a_resume_then_a_pause_starts_the_count_again(
             ),
             listed=listed,
         )
-    await api_client.post(pause_url(mentor), headers=headers)
+    await api_client.post(pause_url(mentor), json=PAUSE_BODY, headers=headers)
 
     assert await stage_of(db_engine, mentor) == 30
     due = dt.datetime.combine(today + dt.timedelta(days=30), dt.time(8), ZoneInfo(zone))
@@ -1064,10 +1086,12 @@ async def test_a_date_dropped_counts_from_the_original_pause(
         listed=False,
     )
     back = today + dt.timedelta(days=20)
-    await api_client.post(pause_url(mentor), json={"return_on": back.isoformat()}, headers=headers)
+    await api_client.post(
+        pause_url(mentor), json={**PAUSE_BODY, "return_on": back.isoformat()}, headers=headers
+    )
     assert await stage_of(db_engine, mentor) == 7
 
-    await api_client.post(pause_url(mentor), headers=headers)
+    await api_client.post(pause_url(mentor), json=PAUSE_BODY, headers=headers)
 
     assert await stage_of(db_engine, mentor) == 59
 
@@ -1076,12 +1100,18 @@ async def test_a_queued_nudge_is_dropped_once_a_date_is_set(
     api_client: httpx.AsyncClient, db_engine: AsyncEngine, migrated_database: str
 ) -> None:
     mentor, headers = await a_mentor(db_engine, "nudge-then-date")
-    await api_client.post(pause_url(mentor), headers=headers)
+    await api_client.post(pause_url(mentor), json=PAUSE_BODY, headers=headers)
     thirty = local_today() + dt.timedelta(days=30)
     assert await sweep(db_engine, local(thirty, 8)) == 1
     later = local(thirty, 9)
     async with AsyncSession(db_engine) as session:
-        await pause(session, user_id=mentor, now=later, return_on=thirty + dt.timedelta(days=10))
+        await pause(
+            session,
+            user_id=mentor,
+            reason=REASON,
+            now=later,
+            return_on=thirty + dt.timedelta(days=10),
+        )
         await session.commit()
 
     sent = await drained(db_engine, migrated_database, later)

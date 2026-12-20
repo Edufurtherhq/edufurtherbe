@@ -267,8 +267,8 @@ class AwardRead(BaseModel):
 
 
 class PauseRequest(Normalised):
-    """An optional return date and an optional reason when a mentor pauses
-    themselves. Trimmed; a blank note is stored as none."""
+    """Why a mentor pauses themselves, and an optional return date (decision
+    390). Trimmed; a blank note is none."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -279,27 +279,26 @@ class PauseRequest(Normalised):
             "or omitted means not sure yet. Sending it again while paused changes it."
         ),
     )
-    reason: PauseReason | None = Field(
-        default=None,
+    reason: PauseReason = Field(
         description=(
-            "Why you're pausing, or null. Read by EduFurther only. Sent again while "
-            "paused, it replaces the reason and note; left out, they stay."
+            "Why you're pausing. Required. Read by EduFurther only. Sent again while "
+            "paused, it replaces the reason and note."
         ),
     )
     note: str | None = Field(
         default=None,
         max_length=PAUSE_NOTE_MAX_LENGTH,
         description=(
-            "Anything you want to add, in your words, with a `reason`. Read by "
-            f"EduFurther only. At most {PAUSE_NOTE_MAX_LENGTH} characters."
+            "Anything you want to add, in your words; required with `other`. Read "
+            f"by EduFurther only. At most {PAUSE_NOTE_MAX_LENGTH} characters."
         ),
     )
 
     @model_validator(mode="after")
-    def _note_has_reason(self) -> PauseRequest:
-        """The `pause_note_has_reason` CHECK refuses this too; here it is a 422."""
-        if self.note is not None and self.reason is None:
-            raise ValueError("a note needs a reason")
+    def _other_has_note(self) -> PauseRequest:
+        """`other` says nothing on its own, so it carries the mentor's words."""
+        if self.reason is PauseReason.OTHER and self.note is None:
+            raise ValueError("other needs a note")
         return self
 
 

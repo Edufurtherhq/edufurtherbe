@@ -358,16 +358,16 @@ async def mentor_history(
 async def paused_self(
     user_id: OwnerDep,
     session: SessionDep,
-    payload: Annotated[PauseRequest | None, Body()] = None,
+    payload: Annotated[PauseRequest, Body()],
 ) -> bool:
     """Refused while an admin's unlisting stands: pausing over it would make the
     newest unlisting the mentor's own, and their resume would then undo it (#75)."""
     outcome = await pause(
         session,
         user_id=user_id,
-        return_on=payload.return_on if payload else None,
-        reason=payload.reason if payload else None,
-        note=payload.note if payload else None,
+        return_on=payload.return_on,
+        reason=payload.reason,
+        note=payload.note,
         now=dt.datetime.now(dt.UTC),
     )
     if outcome == "refused":
