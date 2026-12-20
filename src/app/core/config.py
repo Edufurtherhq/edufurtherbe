@@ -1051,7 +1051,7 @@ class Settings(BaseSettings):
 
     #: Mentors see their thank-you videos (decision 373). **Off by default**,
     #: and off `GET /me/thank-you` answers `404` to everyone. On, production
-    #: also needs the team video and Mux (`production_gaps`).
+    #: also needs Mux (`production_gaps`); the team video is optional.
     thank_you_reveal_enabled: bool = Field(
         default=False, validation_alias=env_key("thank_you_reveal_enabled")
     )
@@ -1069,8 +1069,9 @@ class Settings(BaseSettings):
     platform_wrap_enabled: bool = Field(
         default=False, validation_alias=env_key("platform_wrap_enabled")
     )
-    #: The team's own thank-you video on Mux, a **signed** playback id. Unset,
-    #: the reveal is not ready and answers `404`, so no mentor sees half of it.
+    #: The team's own thank-you video on Mux, a **signed** playback id.
+    #: Optional (owner, 2026-12-20): unset, the reveal shows the mentees' clips
+    #: alone and `team_video` is `null`.
     thank_you_team_playback_id: str | None = Field(
         default=None, validation_alias=env_key("thank_you_team_playback_id")
     )
@@ -1439,8 +1440,9 @@ PRODUCTION_REQUIRED = (
 WRITING_ASSIST_REQUIRED = ("ai_router_url", "ai_router_private_key")
 
 #: What production needs once `THANK_YOU_REVEAL_ENABLED` is on (decision 373):
-#: the team video, and Mux to sign it (its five settings are all or none).
-THANK_YOU_REVEAL_REQUIRED = ("thank_you_team_playback_id", "mux_token_id")
+#: Mux to sign the videos (its five settings are all or none). The team video
+#: is optional.
+THANK_YOU_REVEAL_REQUIRED = ("mux_token_id",)
 
 
 #: What analytics needs once `ANALYTICS_ENABLED` is on, in every environment.
