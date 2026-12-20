@@ -896,6 +896,19 @@ class MissedReason(StrEnum):
     OTHER = "other"
 
 
+class PauseReason(StrEnum):
+    """Why a mentor paused themselves (decision 390). Internal: only admins read
+    it. Optional on the pause, and ``other`` is the hatch, with the optional note
+    saying what, as `MissedReason` does."""
+
+    WORK_OR_STUDY = "work_or_study"
+    TRAVEL_OR_TIME_OFF = "travel_or_time_off"
+    TOO_MANY_REQUESTS = "too_many_requests"
+    TOO_FEW_REQUESTS = "too_few_requests"
+    TAKING_A_BREAK = "taking_a_break"
+    OTHER = "other"
+
+
 class ConversationStatus(StrEnum):
     """Whether a chat is open (ADR 0010). Every chat v1 creates is ``accepted``.
 

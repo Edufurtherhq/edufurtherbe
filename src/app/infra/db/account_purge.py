@@ -237,6 +237,10 @@ async def purge_account(
     await session.execute(
         update(SessionMissedReason).where(SessionMissedReason.user_id == user_id).values(note=None)
     )
+    # Why they paused stays, like the pause; their own words go (decision 390).
+    await session.execute(
+        update(MentorProfile).where(MentorProfile.user_id == user_id).values(pause_note=None)
+    )
     # Consent stays as evidence of what was agreed; where from does not.
     await session.execute(
         update(UserLegalConsent).where(UserLegalConsent.user_id == user_id).values(ip_address=None)

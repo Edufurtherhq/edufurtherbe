@@ -1,15 +1,17 @@
-# Dependabot — GitHub Actions only.
+# Dependabot: GitHub Actions monthly, Python security updates only (decision 391).
 #
 # This exists because of how the Node-20 deprecation reached us: as a warning
 # banner somebody happened to notice, months after the runners started saying so.
 # The `github-actions` ecosystem moves a few times a year, so a monthly check is
 # near-silent and would have surfaced that as a pull request instead.
 #
-# **No `pip`/`uv` ecosystem, deliberately.** `uv.lock` is the source of truth for
-# every runtime and dev dependency, and a bot editing it is a different decision
-# from a bot editing a version pin in a workflow — it changes what the
-# application runs, not what builds it. `pip-audit` already runs weekly against
-# `uv export` and reports vulnerabilities without opening anything.
+# **Python (uv): security updates only.** `uv.lock` is the source of truth for
+# every runtime and dev dependency, so routine bumps stay a human decision:
+# `open-pull-requests-limit: 0` turns them off, and `uv.lock` changes by bot only
+# when a dependency has a known vulnerability. This needs "Dependabot alerts" and
+# "Dependabot security updates" on in the repository settings (on since
+# 2026-12-20). `pip-audit` still runs weekly against `uv export`. The shared
+# standard, also on the AI router (owner, 2026-12-19).
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -29,3 +31,14 @@ updates:
         patterns:
           - "*"
     open-pull-requests-limit: 1
+
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+    groups:
+      python-security:
+        applies-to: security-updates
+        patterns:
+          - "*"

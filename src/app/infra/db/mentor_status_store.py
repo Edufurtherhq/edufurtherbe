@@ -39,7 +39,13 @@ from app.core.errors import (
     ValidationError,
 )
 from app.domain.analytics_events import AnalyticsEvent
-from app.domain.enums import ApprovalStatus, ListingStatus, MentorStatusType, UnlistedReason
+from app.domain.enums import (
+    ApprovalStatus,
+    ListingStatus,
+    MentorStatusType,
+    PauseReason,
+    UnlistedReason,
+)
 from app.domain.listing import (
     RETURN_ON_POINTER,
     first_reminder_stage,
@@ -158,13 +164,22 @@ async def lock_mentor(session: AsyncSession, user_id: UUID) -> bool:
 
 
 async def _set_return(
-    session: AsyncSession, user_id: UUID, return_on: dt.date | None, stage: int | None
+    session: AsyncSession,
+    user_id: UUID,
+    return_on: dt.date | None,
+    stage: int | None,
+    reason: PauseReason | None,
+    note: str | None,
 ) -> bool:
-    """Set the pause's return date and its first pending reminder. ``False`` if gone."""
+    """Set the pause's return date, its first pending reminder and, when one is
+    sent, its reason and note (decision 390). ``False`` if gone."""
+    values: dict[str, Any] = {"return_on": return_on, "return_reminder_stage": stage}
+    if reason is not None:
+        values |= {"pause_reason": reason, "pause_note": note}
     changed = await session.execute(
         update(MentorProfile)
         .where(MentorProfile.user_id == user_id, MentorProfile.deleted_at.is_(None))
-        .values(return_on=return_on, return_reminder_stage=stage)
+        .values(**values)
     )
     return bool(changed.rowcount)  # type: ignore[attr-defined]
 
@@ -373,6 +388,8 @@ async def pause(
     user_id: UUID,
     now: dt.datetime,
     return_on: dt.date | None = None,
+    reason: PauseReason | None = None,
+    note: str | None = None,
 ) -> PauseOutcome:
     """A mentor taking themselves out of the listing, optionally saying when
     they expect to be back.
@@ -387,7 +404,8 @@ async def pause(
 
     **Already paused by themselves: only the date changes.** "Change return
     date" calls this again, and a second `unlisted` event would record a
-    transition that never happened.
+    transition that never happened. **The reason goes with the date** (decision
+    390): sent, it replaces the reason and note; omitted, they stay.
     """
     if not await lock_mentor(session, user_id):
         return "absent"
@@ -422,7 +440,7 @@ async def pause(
         )
     ).scalar_one()
     stage = first_reminder_stage(return_on=return_on, paused_on=began, local_now=local_now)
-    if not await _set_return(session, user_id, return_on, stage):
+    if not await _set_return(session, user_id, return_on, stage, reason, note):
         return "absent"
     return "paused"
 
