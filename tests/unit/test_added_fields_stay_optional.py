@@ -155,6 +155,9 @@ ADDED = {
     ),
     # A mentor application's state, in the owner's view (Mentor Onboarding B2).
     "MentorProfileRead": (
+        # The mentor's own pause reason (decision 390).
+        "pause_reason",
+        "pause_note",
         "submitted_at",
         "approved_seen_at",
         "review_note",
@@ -186,6 +189,10 @@ ADDED = {
     "SupplyMentorsRead": ("active_previous", "top_share_previous"),
     # The first full day of recorded activity (decision 343).
     "ActiveMembersRead": ("history_from",),
+    # The mentor's own reason for pausing, and their return date (decision 390).
+    "AdminMentorRowRead": ("mentor_pause_reason", "mentor_pause_note", "return_on"),
+    "AdminMentorRead": ("mentor_pause_reason", "mentor_pause_note", "return_on"),
+    "AdminPausedRead": ("mentor_reason", "mentor_note", "return_on"),
 }
 
 

@@ -366,6 +366,8 @@ async def paused_self(
         session,
         user_id=user_id,
         return_on=payload.return_on if payload else None,
+        reason=payload.reason if payload else None,
+        note=payload.note if payload else None,
         now=dt.datetime.now(dt.UTC),
     )
     if outcome == "refused":

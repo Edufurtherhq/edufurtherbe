@@ -82,6 +82,14 @@ def paused_by_mentor() -> ColumnElement[bool]:
     return and_(MentorProfile.listing_status == ListingStatus.UNLISTED, newest_unlisting_is_self())
 
 
+def own_pause(column: Any) -> Any:
+    """``column`` while this mentor is paused by their own choice, else null: the
+    reason and note they gave (decision 390), never shown under an admin's
+    unlisting. Correlated to `MentorProfile`; the mentor's own read and the
+    admin Mentors page both read it."""
+    return case((paused_by_mentor(), column), else_=None)
+
+
 def reminder_eligible() -> ColumnElement[bool]:
     """**The one definition of "this mentor can still be told to come back".**
 

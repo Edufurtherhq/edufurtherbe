@@ -9,6 +9,7 @@ from __future__ import annotations
 import datetime as dt
 
 __all__ = [
+    "PAUSE_NOTE_MAX_LENGTH",
     "RETURN_ON_POINTER",
     "RETURN_REMINDER_HOUR",
     "RETURN_REMINDER_OFFSETS",
@@ -33,6 +34,10 @@ RETURN_REMINDER_OFFSETS: tuple[int, ...] = (7, 3, 0)
 #: 30 and 59 days (owner, 2026-10-01). The same template, told `daysPaused`. Just
 #: nudges: the pause itself has no cap and nothing resumes it.
 UNDATED_REMINDER_DAYS: tuple[int, ...] = (30, 59)
+
+#: The longest note a mentor may add to their pause reason, in characters
+#: (decision 390). The request model and the column's `CHECK` both read it.
+PAUSE_NOTE_MAX_LENGTH = 280
 
 #: The local hour every stage goes out at, on its day.
 RETURN_REMINDER_HOUR = 8

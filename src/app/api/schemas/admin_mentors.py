@@ -27,7 +27,7 @@ from app.domain.admin_mentors import (
     waiting_days,
 )
 from app.domain.analytics_reliability import Reliability
-from app.domain.enums import CoverColor, SessionStatus
+from app.domain.enums import CoverColor, PauseReason, SessionStatus
 
 
 class AdminTabCountsRead(BaseModel):
@@ -97,6 +97,22 @@ class _AdminMentorBase(BaseModel):
     paused_reason: str | None = Field(
         description="An admin's pause reason, for admins only; null for a mentor's own pause."
     )
+    # Optional in the spec: added to rows clients already read (decision 390).
+    mentor_pause_reason: PauseReason | None = Field(
+        default=None,
+        description="While the mentor paused themselves: the reason they chose, or null.",
+    )
+    mentor_pause_note: str | None = Field(
+        default=None,
+        description="While the mentor paused themselves: their note, or null.",
+    )
+    return_on: dt.date | None = Field(
+        default=None,
+        description=(
+            "While the mentor paused themselves: the date they expect to be back, "
+            "in their own zone, or null for not sure yet."
+        ),
+    )
 
     @staticmethod
     def common(row: dict[str, Any], now: dt.datetime) -> dict[str, Any]:
@@ -117,6 +133,9 @@ class _AdminMentorBase(BaseModel):
             "paused_at": row["paused_at"],
             "paused_by": row["paused_by"],
             "paused_reason": row["paused_reason"],
+            "mentor_pause_reason": row["mentor_pause_reason"],
+            "mentor_pause_note": row["mentor_pause_note"],
+            "return_on": row["return_on"],
         }
 
 
@@ -213,6 +232,14 @@ class AdminPausedRead(BaseModel):
     at: dt.datetime | None
     by: PausedBy
     reason: str | None = Field(description="An admin's reason; null for the mentor's own pause.")
+    # Optional in the spec: added to `paused`, which clients already read (decision 390).
+    mentor_reason: PauseReason | None = Field(
+        default=None, description="The mentor's own reason for pausing, or null."
+    )
+    mentor_note: str | None = Field(default=None, description="The mentor's note, or null.")
+    return_on: dt.date | None = Field(
+        default=None, description="The mentor's return date, or null for not sure yet."
+    )
 
 
 class AdminDecisionRead(BaseModel):
@@ -309,7 +336,12 @@ class AdminMentorRead(_AdminMentorBase):
             ],
             paused=(
                 AdminPausedRead(
-                    at=row["paused_at"], by=row["paused_by"], reason=row["paused_reason"]
+                    at=row["paused_at"],
+                    by=row["paused_by"],
+                    reason=row["paused_reason"],
+                    mentor_reason=row["mentor_pause_reason"],
+                    mentor_note=row["mentor_pause_note"],
+                    return_on=row["return_on"],
                 )
                 if row["paused_by"] is not None
                 else None
