@@ -109,8 +109,9 @@ Emailit template:
 | `mentor_paused_by_admin` | An admin paused an approved mentor (hidden on Explore, booked sessions kept); not a mentor's own pause, and nothing on resume | the mentor | `recipientName` only, never the admin's reason (`teamNote` is empty). Copy: subject "Your mentor profile is paused", preview "You're hidden on Explore for now. Sessions already booked stay on." (Admin PRD, Mentor Status Email design) | **none** (new) |
 | `mentor_return_reminder` | A self-paused mentor's return approaching (dated), or a check-in (undated). One template words both. | the mentor | `recipientName`, `daysUntilReturn`, `returnOn`, `daysPaused`, `calendarUrl` | Return reminder |
 | `calendar_disconnected` | The mentor's Google Calendar link broke | the mentor | `recipientName`, `calendarUrl` | **none** |
-| `wrap_platform_invite` | The team runs `wrap_edition.py invite --apply` for a live Platform wrap (decision 379), once per mentor and edition | each approved mentor with no letter that year | `recipientFirstName`, `wrapUrl`, `wrapSessions`, `wrapMentees`, `wrapMentors` | **none** (new; Emailit) |
-| `wrap_letter_ready` | The team runs `wrap_edition.py invite --apply` for a live mentor letter edition (decision 379), once per mentor and edition | each mentor whose letter shows: not excluded, with words that fill the live figures | `recipientFirstName`, `letterUrl` | Emailit `tem_4NOLxDfFSAY2qizQo5BOoNEfJqY`; `EMAIL_TEMPLATES` entry set at release |
+| `wrap_platform_invite` | The team runs `wrap_edition.py invite --apply` for a live Platform wrap (decision 379), once per mentor and edition | each approved mentor, letter mentors too, who has not unsubscribed | `recipientFirstName`, `wrapUrl`, `wrapSessions`, `wrapMentees`, `wrapMentors` | **none** (new; Emailit) |
+| `wrap_platform_reminder` | The team runs `wrap_edition.py invite --apply --reminder` for a live Platform wrap (owner, 2026-12-20), once per mentor and edition | each approved mentor who has not unsubscribed, whether or not the invitation went | as `wrap_platform_invite` | **none** (new; Emailit) |
+| `wrap_letter_ready` | The team runs `wrap_edition.py invite --apply` for a live mentor letter edition (decision 379), once per mentor and edition | each mentor whose letter shows: not excluded, with words that fill the live figures, who has not unsubscribed | `recipientFirstName`, `letterUrl` | Emailit `tem_4NOLxDfFSAY2qizQo5BOoNEfJqY`; `EMAIL_TEMPLATES` entry set at release |
 
 **27 emails; 11 have no template at all.** The reference doc's "Notes per
 message" has more on the return reminder's two cases and the review nudge.
@@ -121,7 +122,7 @@ message" has more on the return reminder's two cases and the review nudge.
 |---|---|---|
 | **1 — the booking can't work without it** | `session_requested`, `mentor_response_reminder`, `request_accepted`, `session_booked`, `request_declined`, `session_cancelled`, `session_time_suggested`, `session_suggestion_reminder`, `session_reminder`, `session_last_reminder`, `calendar_disconnected` | Time-bound; a late or missing email means a missed session or a lost request |
 | **2 — status the user should know** | `request_withdrawn`, `request_expired`, `mentee_request_reminder`, `mentor_application_received`, `mentor_approved`, `mentor_declined`, `mentor_paused_by_admin` | Important but not time-critical |
-| **3 — engagement** | `review_requested`, `review_received`, `credits_granted`, `credits_renewed`, `credits_expiring`, `mentor_return_reminder`, `wrap_platform_invite`, `wrap_letter_ready` | Lifecycle nudges; a delay costs little |
+| **3 — engagement** | `review_requested`, `review_received`, `credits_granted`, `credits_renewed`, `credits_expiring`, `mentor_return_reminder`, `wrap_platform_invite`, `wrap_platform_reminder`, `wrap_letter_ready` | Lifecycle nudges; a delay costs little |
 
 Design tier 1 first. All tiers go in Loops for now; if the owner later splits
 providers, tier 1 belongs on whichever has the better deliverability and

@@ -237,7 +237,13 @@ EMAILS: tuple[EmailEntry, ...] = (
     _e(
         N.WRAP_PLATFORM_INVITE,
         "Platform wrap invitation",
-        "The team invites mentors with no letter this year to the Platform wrap",
+        "The team invites every approved mentor to the Platform wrap",
+        _MENTOR,
+    ),
+    _e(
+        N.WRAP_PLATFORM_REMINDER,
+        "Platform wrap reminder",
+        "The team reminds every approved mentor about the Platform wrap",
         _MENTOR,
     ),
     _e(

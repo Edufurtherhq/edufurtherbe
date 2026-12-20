@@ -13,7 +13,7 @@ import datetime as dt
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from sqlalchemy import and_, delete, or_
+from sqlalchemy import and_, delete, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -22,7 +22,7 @@ from app.domain.marketing_consent import Choice, address_hash
 from app.infra.clients.emailit_audiences import AudiencesPort
 from app.infra.db.models.marketing import MarketingChoiceRecord
 
-__all__ = ["Applied", "apply_choices", "forget_choice", "record_if_latest"]
+__all__ = ["Applied", "apply_choices", "forget_choice", "record_if_latest", "unsubscribed"]
 
 
 @dataclass(slots=True)
@@ -118,3 +118,18 @@ async def forget_choice(session: AsyncSession, email: str) -> None:
             MarketingChoiceRecord.address_hash == address_hash(email)
         )
     )
+
+
+async def unsubscribed(session: AsyncSession, emails: Iterable[str]) -> set[str]:
+    """Those of ``emails`` whose latest marketing choice is an unsubscribe
+    (decision 381), as given: the one test every marketing email reads."""
+    by_hash = {address_hash(email): email for email in emails}
+    if not by_hash:
+        return set()
+    held = await session.scalars(
+        select(MarketingChoiceRecord.address_hash).where(
+            MarketingChoiceRecord.address_hash.in_(by_hash),
+            MarketingChoiceRecord.choice == MarketingChoice.UNSUBSCRIBED,
+        )
+    )
+    return {by_hash[bytes(digest)] for digest in held}

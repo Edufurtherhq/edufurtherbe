@@ -27,6 +27,7 @@ from tests.integration.test_wrap_edition_script import (  # noqa: F401 - letter_
     letter_fixture,
     load,
 )
+from tests.integration.test_wrap_invites import unsubscribe
 
 from app.core.config import Settings
 from app.domain.messages import build_variables
@@ -436,3 +437,32 @@ async def test_report_shows_how_far_each_mentor_got_and_their_email(
     ]  # fmt: skip
     # Never opened and never emailed: blank, not a guess.
     assert rows[str(found["wordless"])][-6:-1] == ["", "", "", "", ""]
+
+
+async def test_an_unsubscribed_reader_is_not_told(
+    db_engine: AsyncEngine,
+    migrated_database: str,
+    edition: str,
+    tmp_path: Any,
+) -> None:
+    config = settings(migrated_database)
+    found = await people(db_engine, config, edition, tmp_path)
+    await unsubscribe(db_engine, found["reader"])
+
+    assert await call(db_engine, config, *send(edition, "--apply")) == EXIT_OK
+
+    assert await queued(db_engine, edition) == []
+
+
+async def test_a_reader_who_unsubscribes_after_the_queue_is_skipped(
+    db_engine: AsyncEngine,
+    migrated_database: str,
+    edition: str,
+    tmp_path: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def change(mentor: uuid.UUID) -> None:
+        await unsubscribe(db_engine, mentor)
+
+    config = settings(migrated_database)
+    await skipped_after(db_engine, config, edition, tmp_path, monkeypatch, change)

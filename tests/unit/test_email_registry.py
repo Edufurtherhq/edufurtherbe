@@ -344,7 +344,9 @@ def test_the_answered_line_fills_for_every_email_of_its_templates(
     assert built["answeredQuestions"] == ("3 questions" if to_the_mentor else "")
 
 
-@pytest.mark.parametrize("email", [N.WRAP_PLATFORM_INVITE, N.WRAP_LETTER_READY])
+@pytest.mark.parametrize(
+    "email", [N.WRAP_PLATFORM_INVITE, N.WRAP_PLATFORM_REMINDER, N.WRAP_LETTER_READY]
+)
 def test_a_wrap_email_is_previewed_as_its_mentor_reads_it(email: N) -> None:
     """Decision 379: a mentor-only email about no session or profile still
     previews in the mentor's name, not a mentee's."""
