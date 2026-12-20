@@ -22,14 +22,16 @@ router = APIRouter(
     summary="Your thank-you videos",
     description=(
         "For a mentor who has completed at least one session: the team's "
-        "thank-you video, and the clips their mentees recorded for them that "
-        "the team approved, the first approved first. Each video comes with a "
-        "token that plays it for two hours.\n\n"
+        "thank-you video, or `null` when the team has none, and the clips "
+        "their mentees recorded for them that the team approved, the first "
+        "approved first. Each video comes with a token that plays it for two "
+        "hours.\n\n"
         "Open the player by itself while `seen` is false; when it is closed, "
         "`PUT /me/seen-items/{notice_key}`. It stays replayable from here.\n\n"
-        "`404` to everybody while the reveal is switched off or not ready, and "
-        "to a caller who has never completed a session as a mentor: show "
-        "nothing. `Cache-Control: private, no-store`."
+        "`404` to everybody while the reveal is switched off or not ready, to "
+        "a caller who has never completed a session as a mentor, and when "
+        "there is neither a team video nor a clip: show nothing. "
+        "`Cache-Control: private, no-store`."
     ),
     responses={
         status.HTTP_401_UNAUTHORIZED: {
@@ -39,7 +41,9 @@ router = APIRouter(
             "description": "An admin previewing the mentor: the clips are the mentor's alone."
         },
         status.HTTP_404_NOT_FOUND: {
-            "description": "Switched off, not ready, or not a mentor who completed a session."
+            "description": (
+                "Switched off, not ready, not a mentor who completed a session, or nothing to play."
+            )
         },
         status.HTTP_502_BAD_GATEWAY: {"description": "The video host could not sign a token."},
     },

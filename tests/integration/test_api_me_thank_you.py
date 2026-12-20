@@ -132,18 +132,41 @@ async def test_switched_off_it_is_404_for_everyone_before_the_token_is_read(
     assert anonymous.content == eligible.content
 
 
-@pytest.mark.parametrize("missing", ["team_video", "video_host"], ids=["no-team", "no-host"])
-async def test_on_but_not_ready_is_the_same_404(
-    reveal: Wired, db_engine: AsyncEngine, missing: str
+async def test_on_with_no_host_to_sign_it_is_the_same_404(
+    reveal: Wired, db_engine: AsyncEngine
 ) -> None:
-    """A mentor never sees half a thank-you: no team video, or no host to sign it."""
-    if missing == "team_video":
-        switched(reveal.app, thank_you_team_playback_id=None)
-    else:
-        reveal.app.state.video_host = NullVideoHost()
-    _, headers = await a_mentor(db_engine)
+    """Nothing could play, so nothing is there."""
+    reveal.app.state.video_host = NullVideoHost()
+    mentor, headers = await a_mentor(db_engine)
+    await a_clip(db_engine, mentor, "pb-1")
 
     assert_absent(await reveal.client.get(ROUTE))
+    assert_absent(await reveal.client.get(ROUTE, headers=headers))
+
+
+async def test_with_no_team_video_a_mentor_gets_their_clips_alone(
+    reveal: Wired, db_engine: AsyncEngine
+) -> None:
+    """The team video is optional (owner, 2026-12-20): the clips still play."""
+    switched(reveal.app, thank_you_team_playback_id=None)
+    mentor, headers = await a_mentor(db_engine)
+    await a_clip(db_engine, mentor, "pb-1")
+
+    answer = await reveal.client.get(ROUTE, headers=headers)
+
+    assert answer.status_code == 200, answer.text
+    body = answer.json()
+    assert body["team_video"] is None
+    assert [clip["playback_id"] for clip in body["clips"]] == ["pb-1"]
+    assert played(body["clips"][0]["playback_token"])["sub"] == "pb-1"
+
+
+async def test_with_no_team_video_and_no_clip_there_is_nothing_so_404(
+    reveal: Wired, db_engine: AsyncEngine
+) -> None:
+    switched(reveal.app, thank_you_team_playback_id=None)
+    _, headers = await a_mentor(db_engine)
+
     assert_absent(await reveal.client.get(ROUTE, headers=headers))
 
 

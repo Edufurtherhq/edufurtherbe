@@ -47,9 +47,10 @@ def _gaps(**values: object) -> list[str]:
     return [gap for gap in production_gaps(Settings(_env_file=None, **values)) if "THANK" in gap]
 
 
-def test_production_needs_the_team_video_only_while_the_reveal_is_on() -> None:
+def test_production_never_needs_the_team_video() -> None:
+    """Optional since the owner's 2026-12-20 call: clips play without it."""
     assert _gaps() == []
-    assert _gaps(thank_you_reveal_enabled=True) == ["THANK_YOU_TEAM_PLAYBACK_ID is not set"]
+    assert _gaps(thank_you_reveal_enabled=True) == []
     assert _gaps(thank_you_reveal_enabled=True, thank_you_team_playback_id="team-1") == []
 
 
