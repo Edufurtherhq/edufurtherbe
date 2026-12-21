@@ -7,10 +7,10 @@ name: Main guard
 # and a notification, and that is the whole of what it does. Detection is
 # materially weaker than prevention and must not be reported as equivalent.
 #
-# Prevention needs a server-side rule. Both the classic branch-protection API and
-# the rulesets API return 403 on a private repository on the Free plan — rulesets
-# are not a free workaround. That decision (GitHub Pro, or make the repository
-# public) is issue #9.
+# Prevention is server-side since 2026-12-21: the repository is public, and
+# ruleset 30154819 requires a pull request on `main` and `development` with no
+# bypass (issue #9, closed). This check stays as a second signal in case the
+# ruleset is ever disabled.
 #
 # The only exemption is a commit with no parents: the repository's root commit
 # predates the existence of any pull request. Deliberately narrow — a broader
@@ -82,7 +82,7 @@ jobs:
             echo "This commit is **already on \`main\`** — this check reports it, it did not stop it."
             echo "Review it, and revert if it was not intended."
             echo
-            echo "Server-side prevention is issue #9."
+            echo "Server-side prevention is ruleset 30154819; check it is still active."
           } >> "$GITHUB_STEP_SUMMARY"
 
           exit 1
