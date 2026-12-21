@@ -180,7 +180,8 @@ class AdminSessionEventRead(BaseModel):
         description=(
             "`requested` or `confirmed` (booked straight in) opens a booking; "
             "`moved` is one card for a move, never also its `cancelled` or "
-            "`withdrawn`; `joined` is a party's first Join press."
+            "`withdrawn`; `joined` is a party's first Join press; `moved_to_meet` is a "
+            "party moving a Daily call nobody could get into to Google Meet."
         )
     )
     actor: Actor | None = Field(

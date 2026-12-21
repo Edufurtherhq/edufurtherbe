@@ -58,7 +58,7 @@ from app.infra.db.outbox import enqueue, enqueue_session_analytics
 from app.infra.db.predicates import presence_decides_sql
 from app.infra.db.referral_writer import unlock_referrers
 from app.infra.db.review_eligibility import within_interval
-from app.infra.db.room_stays import close_stay, open_stay
+from app.infra.db.room_stays import close_stay, open_stay, participant_in_room
 from app.infra.db.session_store import is_a_party
 
 logger = logging.getLogger(__name__)
@@ -106,6 +106,10 @@ async def _venue_row(session: AsyncSession, session_id: UUID, actor_id: UUID) ->
                     Session.meeting_url,
                     Session.meeting_provider,
                     Session.external_room_id,
+                    Session.external_calendar_event_id,
+                    Session.moved_to_meet_at,
+                    Session.mentor_id,
+                    Session.mentee_id,
                     (Session.mentor_id == actor_id).label("is_mentor"),
                     # The caller's own press, for the door's late rule.
                     select(SessionParticipant.joined_at)
@@ -128,6 +132,43 @@ async def _venue_row(session: AsyncSession, session_id: UUID, actor_id: UUID) ->
     if row is None:
         raise NotFoundError("no such session")
     return dict(row)
+
+
+def _a_press(now: dt.datetime) -> dict[str, Any]:
+    """One more press of Join or Rejoin since Daily last saw the party, and the
+    first such press kept (decision 392): what `has_entry_trouble` reads, and
+    what a Daily join after that press clears (`_seen`). One expression for the
+    arrival and the door, so the two count alike. **Not while they are in the
+    room**: a second tab or a token refresh there is answered already, and
+    counting it would raise trouble the moment they leave."""
+    inside = participant_in_room()
+    return {
+        "entry_attempts": case(
+            (inside, SessionParticipant.entry_attempts),
+            else_=SessionParticipant.entry_attempts + 1,
+        ),
+        "entry_pending_since": case(
+            (inside, SessionParticipant.entry_pending_since),
+            else_=func.coalesce(SessionParticipant.entry_pending_since, now),
+        ),
+    }
+
+
+async def _count_press(
+    session: AsyncSession, session_id: UUID, actor_id: UUID, row: dict[str, Any], now: dt.datetime
+) -> None:
+    """Count a press on the caller's own row, only where Daily reports who
+    reached the room: elsewhere nothing could ever answer it."""
+    if not presence_decides(row["meeting_provider"], has_room=bool(row["external_room_id"])):
+        return
+    await session.execute(
+        update(SessionParticipant)
+        .where(
+            SessionParticipant.session_id == session_id,
+            SessionParticipant.user_id == actor_id,
+        )
+        .values(**_a_press(now))
+    )
 
 
 def _require_status(row: dict[str, Any], allowed: frozenset[SessionStatus], *, to: str) -> None:
@@ -155,15 +196,41 @@ async def door_row(
     opens_before: dt.timedelta,
     closes_after: dt.timedelta,
 ) -> dict[str, Any]:
-    """The caller's way into a running session, **recording nothing** (#379).
+    """The caller's way into a running session, **recording no attendance** (#379).
 
     The arrival's twin with two differences, both deliberate. Its window runs
     to the session's **end** rather than fifteen minutes past the start —
     see :func:`door_window` — and it writes no attendance, so it cannot change
     `joined_at`, `attendance_status`, or an outcome already settled.
 
-    Read-only, so it does not need the caller to commit; nothing is pending.
+    **It does count the press** (decision 392): a Rejoin loop after arrivals
+    stop runs through here, and entry trouble is presses Daily never answered.
+    Does not commit.
     """
+    row = await entry_row(
+        session,
+        session_id,
+        actor_id,
+        now=now,
+        opens_before=opens_before,
+        closes_after=closes_after,
+    )
+    await _count_press(session, session_id, actor_id, row, now)
+    return row
+
+
+async def entry_row(
+    session: AsyncSession,
+    session_id: UUID,
+    actor_id: UUID,
+    *,
+    now: dt.datetime,
+    opens_before: dt.timedelta,
+    closes_after: dt.timedelta,
+) -> dict[str, Any]:
+    """The caller's venue row if the door would let them in now: their own
+    session, a door status, inside the door window, and no late first-timer.
+    Writes nothing. The door's checks, and a move to Meet's (decision 392)."""
     row = await _venue_row(session, session_id, actor_id)
     _require_status(row, DOOR_STATUSES, to="entered")
     if not within_door_window(
@@ -240,9 +307,10 @@ async def record_arrival(
             joined_at=func.coalesce(SessionParticipant.joined_at, now),
             # **The press is the evidence only where nothing saw the room**
             # (#382). For a Daily session it is the way in, and attendance waits
-            # for Daily to report the party present (`observe_presence`).
+            # for Daily to report the party present (`observe_presence`); the
+            # press is counted instead, until Daily answers it (decision 392).
             **(
-                {}
+                _a_press(now)
                 if presence_decides(row["meeting_provider"], has_room=bool(row["external_room_id"]))
                 else {"attendance_status": AttendanceStatus.ATTENDED}
             ),
@@ -263,7 +331,7 @@ async def record_arrival(
     return row
 
 
-def _join_closes_sql() -> Any:
+def join_closes_sql() -> Any:
     """When arrivals stop, in SQL: :func:`join_closes_at`'s rule, fifteen
     minutes in or the session's end if sooner. One expression, read by the
     settlement and by a sighting, so the two cannot disagree on the instant."""
@@ -278,7 +346,7 @@ def _not_seen_in_time() -> Any:
     the settlement, so the party looked up is the party judged."""
     return or_(
         SessionParticipant.in_room_at.is_(None),
-        SessionParticipant.in_room_at >= _join_closes_sql(),
+        SessionParticipant.in_room_at >= join_closes_sql(),
     )
 
 
@@ -290,7 +358,7 @@ def _window_shut(now: dt.datetime) -> Any:
     domain function by a test across lengths, because a settlement running a
     minute early would mark somebody absent while they still had time to arrive.
     """
-    return _join_closes_sql() <= now
+    return join_closes_sql() <= now
 
 
 async def settle_attendance(
@@ -693,8 +761,9 @@ async def _seen(session: AsyncSession, sighting: Sighting) -> UUID | None:
     except ValueError:
         # Not one of ours: every token we mint carries a user's uuid.
         return None
+    answered = SessionParticipant.entry_pending_since <= sighting.at
     in_time = and_(
-        sighting.at < _join_closes_sql(),
+        sighting.at < join_closes_sql(),
         SessionParticipant.attendance_status == AttendanceStatus.PENDING,
         Session.status == SessionStatus.CONFIRMED,
     )
@@ -713,6 +782,13 @@ async def _seen(session: AsyncSession, sighting: Sighting) -> UUID | None:
             attendance_status=case(
                 (in_time, AttendanceStatus.ATTENDED.value),
                 else_=SessionParticipant.attendance_status,
+            ),
+            # **A join at or after the first unanswered press answers every
+            # press** (decision 392). An older join, delivered late, says
+            # nothing about the presses after it, so it clears nothing.
+            entry_attempts=case((answered, 0), else_=SessionParticipant.entry_attempts),
+            entry_pending_since=case(
+                (answered, None), else_=SessionParticipant.entry_pending_since
             ),
         )
     )
@@ -735,7 +811,7 @@ async def presence_to_confirm(
         .exists()
     )
     rows = await session.execute(
-        select(Session.id, Session.external_room_id, _join_closes_sql())
+        select(Session.id, Session.external_room_id, join_closes_sql())
         .where(
             Session.status == SessionStatus.CONFIRMED,
             _window_shut(now),
@@ -744,7 +820,7 @@ async def presence_to_confirm(
         )
         # Oldest first, so a session the read budget skips is reached on a
         # later run rather than skipped behind newer ones indefinitely.
-        .order_by(_join_closes_sql())
+        .order_by(join_closes_sql())
     )
     return [(row[0], str(row[1]), row[2]) for row in rows.all()]
 

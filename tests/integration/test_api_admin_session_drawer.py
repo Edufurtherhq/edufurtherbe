@@ -328,6 +328,30 @@ async def test_the_timeline_spans_the_move_chain_oldest_first(
     assert body["mentor"]["missed_reason"] is not None
 
 
+async def test_a_move_to_meet_is_a_card_by_whoever_moved_it(
+    api_client: httpx.AsyncClient, db_engine: AsyncEngine
+) -> None:
+    """Decision 392: a Daily call nobody could get into, moved to Google Meet."""
+    _, moved, _, mentee = await moved_chain(db_engine)
+    async with db_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "UPDATE sessions SET moved_to_meet_at = :at, moved_to_meet_by = :by WHERE id = :s"
+            ),
+            {"at": at(22), "by": mentee, "s": moved},
+        )
+    token = await admin_token(db_engine)
+
+    body = await drawer(api_client, token, moved)
+
+    cards = [(card["kind"], card["actor"], card["at"]) for card in body["events"]]
+    assert ("moved_to_meet", "mentee", at(22).isoformat().replace("+00:00", "Z")) in [
+        (kind, actor, when.replace("+00:00", "Z")) for kind, actor, when in cards
+    ]
+    kinds = [card["kind"] for card in body["events"]]
+    assert kinds.index("joined") < kinds.index("moved_to_meet") < kinds.index("settled_completed")
+
+
 async def test_an_old_id_in_a_chain_reads_the_chains_latest_session(
     api_client: httpx.AsyncClient, db_engine: AsyncEngine
 ) -> None:

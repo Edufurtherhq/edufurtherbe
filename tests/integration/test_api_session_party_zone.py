@@ -137,6 +137,9 @@ async def test_party_keys_are_exactly_these(
         # #394: whether they are in the Daily room now; null where presence is
         # not reported. What the other party learns is only that.
         "in_room",
+        # Decision 392: whether the call is not opening for them, so either
+        # party can be offered the move to Meet. Optional in the spec.
+        "entry_trouble",
         "attendance_status",
         # The pending card's "BSc Student at FUTA": `top_qualification`.
         "degree",

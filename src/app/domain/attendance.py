@@ -51,6 +51,8 @@ from app.domain.sessions import CANCELLATION_CUTOFF
 __all__ = [
     "CALL_GRACE_CEILING",
     "DOOR_STATUSES",
+    "ENTRY_TROUBLE_AFTER",
+    "ENTRY_TROUBLE_PRESSES",
     "JOIN_CLOSES",
     "JOIN_LEAD_CEILING",
     "PRESENCE_RECORDS_LAG",
@@ -60,6 +62,8 @@ __all__ = [
     "absent_party",
     "call_grace",
     "door_window",
+    "entry_trouble_applies",
+    "has_entry_trouble",
     "join_closes_at",
     "join_opens",
     "join_window",
@@ -277,6 +281,57 @@ def presence_decides(provider: str | None, *, has_room: bool) -> bool:
     in SQL, and a test holds the two together.
     """
     return has_room and provider in PRESENCE_REPORTING
+
+
+#: Presses of Join or Rejoin since Daily last saw a party that mean the call is
+#: not opening for them (decision 392). The 20 Dec loop showed on the second
+#: press, seconds after the first: Daily's page quit before the join and sent
+#: them back to the session page.
+ENTRY_TROUBLE_PRESSES = 2
+
+#: How long one unanswered press may go before it counts as trouble (decision
+#: 392). Longer than the slowest real join since cutover (a little over four
+#: minutes, people on Daily's camera check), so one press alone is not a false
+#: alarm.
+ENTRY_TROUBLE_AFTER = dt.timedelta(minutes=5)
+
+
+def entry_trouble_applies(
+    *,
+    status: object,
+    provider: str | None,
+    has_room: bool,
+    starts_at: dt.datetime,
+    duration_minutes: int,
+    now: dt.datetime,
+    opens_before: dt.timedelta,
+) -> bool:
+    """Whether entry trouble is asked at all, and a move to Meet offered
+    (decision 392): a confirmed session where Daily reports who reached the
+    room, while arrivals are open. After them the session settles, so a move
+    could change nothing; a moved session is no longer on Daily. One rule for
+    the session read and the move."""
+    return (
+        SessionStatus(str(status)) is SessionStatus.CONFIRMED
+        and presence_decides(provider, has_room=has_room)
+        and within_join_window(starts_at, duration_minutes, now, opens_before=opens_before)
+    )
+
+
+def has_entry_trouble(
+    *, presses: int, pending_since: dt.datetime | None, in_room: bool, now: dt.datetime
+) -> bool:
+    """Whether a party pressed Join and Daily has not seen them since (decision
+    392): two such presses, or one five minutes old, while not in the room now.
+
+    ``presses`` and ``pending_since`` are the participant row's
+    ``entry_attempts`` and ``entry_pending_since``, which a press raises and
+    Daily seeing them join after it clears. Whether the rule applies at all is
+    `entry_trouble_applies`.
+    """
+    if in_room or pending_since is None or presses < 1:
+        return False
+    return presses >= ENTRY_TROUBLE_PRESSES or now - pending_since >= ENTRY_TROUBLE_AFTER
 
 
 #: How long a session may wait for Daily's meeting records before it settles on

@@ -18,7 +18,7 @@ import datetime as dt
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.admin_sessions import (
@@ -326,6 +326,18 @@ async def _timeline(
         cards.append(
             _card(AdminSessionEventKind.JOINED, SessionRole(role).value, joined_at, participant)
         )
+    moves = await session.execute(
+        select(
+            Session.id,
+            Session.moved_to_meet_at,
+            case(
+                (Session.moved_to_meet_by == Session.mentor_id, SessionRole.MENTOR.value),
+                else_=SessionRole.MENTEE.value,
+            ),
+        ).where(Session.id.in_(chain), Session.moved_to_meet_at.is_not(None))
+    )
+    for moved_id, moved_at, by in moves:
+        cards.append(_card(AdminSessionEventKind.MOVED_TO_MEET, by, moved_at, moved_id))
     for r in reasons:
         cards.append(
             _card(

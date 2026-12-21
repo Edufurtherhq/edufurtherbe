@@ -120,6 +120,10 @@ _SESSION_COLUMNS = (
     Session.booking_message,
     Session.meeting_provider,
     Session.meeting_url,
+    # Whether entry trouble can apply (decision 392): a Daily room, and not
+    # yet moved to Meet. The room's name is read, never returned.
+    Session.external_room_id,
+    Session.moved_to_meet_at,
     Session.respond_by,
     Session.reminder_sent_at,
     Session.created_at,
@@ -246,6 +250,15 @@ PARTY_COLUMNS = (
     party_attendance(Session.mentee_id, SessionParticipant.in_room_at, "mentee_in_room_at"),
     party_attendance(
         Session.mentee_id, SessionParticipant.attendance_status, "mentee_attendance_status"
+    ),
+    # Presses Daily has not answered (decision 392), for `entry_trouble`.
+    party_attendance(Session.mentor_id, SessionParticipant.entry_attempts, "mentor_entry_attempts"),
+    party_attendance(
+        Session.mentor_id, SessionParticipant.entry_pending_since, "mentor_entry_pending_since"
+    ),
+    party_attendance(Session.mentee_id, SessionParticipant.entry_attempts, "mentee_entry_attempts"),
+    party_attendance(
+        Session.mentee_id, SessionParticipant.entry_pending_since, "mentee_entry_pending_since"
     ),
     # Who is in the Daily room now (#394), an `EXISTS` per side for the same
     # reason as attendance: a join would multiply the page's rows.
