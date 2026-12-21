@@ -105,12 +105,9 @@ async def test_the_door_records_no_arrival(
     this service has. So the response says nothing about joining, and the rows
     say nothing either.
 
-    Watched to fail by having the door call `record_arrival` **and commit**, as
-    `/join` does. Calling it without committing is *not* enough to fail this:
-    `session_door` rolls its transaction back before calling Daily, which undoes
-    the write. So "the door records nothing" rests on two layers — `door_row`
-    writes nothing, and the release would discard a write that crept in — and a
-    regression has to defeat both. A mutation batch found that out by surviving.
+    Watched to fail by having the door call `record_arrival`, as `/join` does.
+    `session_door` now commits, because the door counts the press (decision
+    392), so `door_row` writing no attendance is the one layer that holds this.
     """
     setup = await a_mentor_on(db_engine, "door-no-arrival", "daily")
     session = await started(db_engine, api_client, setup, minutes_ago=1)

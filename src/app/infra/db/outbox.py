@@ -57,7 +57,13 @@ from app.domain.messages import DELETED_PARTY_LABELS, MessageContext
 from app.domain.names import addressed_by, joined_name
 from app.domain.notifications import Channel, Notification
 from app.domain.ports import AnalyticsSink
-from app.domain.push import SESSION_PUSHES, session_push, session_push_spec
+from app.domain.push import (
+    SESSION_PUSHES,
+    SessionAlert,
+    push_event,
+    session_push,
+    session_push_spec,
+)
 from app.infra.clients.emailit_audiences import (
     AudienceOutcome,
     AudiencesPort,
@@ -178,7 +184,7 @@ def stop_collecting(token: Token[list[UUID] | None]) -> None:
 
 async def enqueue(
     session: AsyncSession,
-    notification: Notification,
+    notification: Notification | SessionAlert,
     *,
     entity_type: str,
     entity_id: UUID,
@@ -210,7 +216,12 @@ async def enqueue(
         }
         for recipient_id in recipient_ids
     ]
-    if channel is Channel.EMAIL and notification in SESSION_PUSHES:
+    # A `SessionAlert` is queued with `channel=Channel.PUSH` and rides no email.
+    if (
+        channel is Channel.EMAIL
+        and isinstance(notification, Notification)
+        and notification in SESSION_PUSHES
+    ):
         rows += await _push_rows(session, notification, entity_id, rows, recipient_ids)
     await _insert(session, rows)
 
@@ -802,7 +813,7 @@ async def _push(
         if recipient == found.mentor_id
         else ("mentee", found.mentor_id, "mentor")
     )
-    notification = Notification(str(row["event_type"]))
+    notification = push_event(str(row["event_type"]))
     spec = session_push_spec(
         notification,
         recipient_role=role,
@@ -894,8 +905,10 @@ async def _pending(
 
 
 async def _state(session: AsyncSession, row: Any, now: dt.datetime) -> str:
-    """`due`, or what `STILL_DUE` says of a message whose truth can lapse."""
-    check = STILL_DUE.get(Notification(str(row["event_type"])))
+    """`due`, or what `STILL_DUE` says of a message whose truth can lapse. A
+    push row may be a `SessionAlert` (decision 392), which nothing lapses."""
+    event = push_event(str(row["event_type"]))
+    check = STILL_DUE.get(event) if isinstance(event, Notification) else None
     if check is None:
         return "due"
     return str(await check(session, row["entity_id"], dict(row["payload"]), now))

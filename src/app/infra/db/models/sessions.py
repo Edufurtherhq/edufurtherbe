@@ -545,6 +545,15 @@ class Session(TimestampMixin, Base):
 
     legacy_bubble_id: Mapped[str | None] = mapped_column(Text, unique=True)
 
+    #: When a Daily session whose join would not open was moved to Google Meet,
+    #: and by which party (decision 392). The move also sets `meeting_provider`
+    #: and `meeting_url`, so every later way in is the Meet; these record that
+    #: it happened, for the page and the admin timeline.
+    moved_to_meet_at: Mapped[datetime.datetime | None] = mapped_column(TIMESTAMP(timezone=True))
+    moved_to_meet_by: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("users.id", ondelete="RESTRICT")
+    )
+
     __table_args__ = (
         # Redundant against the primary key, and its only job is to be
         # referenceable: `credit_transactions` points a composite key at
@@ -552,6 +561,10 @@ class Session(TimestampMixin, Base):
         # else's session. Non-negotiable #10's second sentence.
         UniqueConstraint("mentee_id", "id", name="uq_sessions_mentee_id_id"),
         CheckConstraint("mentor_id <> mentee_id", name="no_self_booking"),
+        CheckConstraint(
+            "moved_to_meet_by IS NULL OR moved_to_meet_at IS NOT NULL",
+            name="moved_to_meet_by_with_at",
+        ),
         # Settled decision #100, and the last vocabulary to convert. `status` is
         # named by all three partial indexes below **and** by the exclusion
         # constraint, so this column is the one whose predicate transcriptions
@@ -703,9 +716,19 @@ class SessionParticipant(TimestampMixin, Base):
     attendance_status: Mapped[AttendanceStatus] = mapped_column(
         str_enum(AttendanceStatus), nullable=False, server_default=text("'pending'")
     )
+    #: Presses of Join or Rejoin since Daily last saw this party, and the first
+    #: of them (decision 392): a press raises both, Daily seeing them join after
+    #: that press clears both. What `domain.attendance.has_entry_trouble` reads.
+    entry_attempts: Mapped[int] = mapped_column(nullable=False, server_default=text("0"))
+    entry_pending_since: Mapped[datetime.datetime | None] = mapped_column(TIMESTAMP(timezone=True))
 
     __table_args__ = (
         UniqueConstraint("session_id", "user_id"),
+        CheckConstraint("entry_attempts >= 0", name="entry_attempts_not_negative"),
+        CheckConstraint(
+            "(entry_pending_since IS NULL) = (entry_attempts = 0)",
+            name="entry_pending_with_attempts",
+        ),
         # Catches drift between `sessions.mentor_id` and the participant rows.
         # Partial and unique: exactly one mentor per session, any number of
         # mentees once group sessions exist.

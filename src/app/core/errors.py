@@ -293,6 +293,15 @@ class JoinWindowClosedError(ConflictError):
     door is closed to them (owner, 2026-10-08)."""
 
 
+class NoEntryTroubleError(ConflictError):
+    """Neither party is stuck getting into this session's Daily room, or it is
+    not a Daily session, so it is not moved to Google Meet (decision 392)."""
+
+
+class NoMeetFallbackError(ConflictError):
+    """The session has no calendar event to add a Google Meet to (decision 392)."""
+
+
 class BookingLimitReachedError(ConflictError):
     """The mentee already holds the most live sessions allowed at once (#342)."""
 
