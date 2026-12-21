@@ -29,7 +29,13 @@ from uuid import UUID
 from pydantic import AwareDatetime, BaseModel, BeforeValidator, ConfigDict, Field
 
 from app.api.schemas.common import Normalised, PersonBaseRead, SessionTypeRefRead
-from app.domain.attendance import DOOR_STATUSES, door_window, join_window
+from app.domain.attendance import (
+    DOOR_STATUSES,
+    door_window,
+    entry_trouble_applies,
+    has_entry_trouble,
+    join_window,
+)
 from app.domain.attribution import entry_point_or_none
 from app.domain.enums import (
     ActorType,
@@ -118,6 +124,22 @@ class PartyRead(PersonBaseRead):
             "no video room. Show nothing live for `null`.\n\n"
             "Live within seconds of Daily's own webhook, so a page polling the "
             "session sees a change on its next read."
+        ),
+    )
+    entry_trouble: bool | None = Field(
+        default=None,
+        description=(
+            "Whether the video call is not opening for this party (decision "
+            "392): they pressed Join or Rejoin twice, or once five minutes ago, "
+            "and Daily has not seen them join since, and they are not in the "
+            "room now. Clears as soon as Daily sees them join after that press.\n\n"
+            "Offer `POST /sessions/{id}/move-to-meet` while either party has "
+            "it.\n\n"
+            "**`null` when it cannot apply**: a Google Meet or custom venue, a "
+            "session with no video room, one already moved to Meet, one not "
+            "`confirmed`, and outside arrivals (from `join_opens_at` to "
+            "`join_closes_at`). A press made while already in the room does "
+            "not count."
         ),
     )
     attendance_status: AttendanceStatus = Field(
@@ -439,6 +461,15 @@ class SessionRead(BaseModel):
             "most once per session, and visible to both parties."
         ),
     )
+    moved_to_meet_at: dt.datetime | None = Field(
+        default=None,
+        description=(
+            "When this EduFurther video session was moved to Google Meet because "
+            "the call would not open for one party (decision 392), or `null`. "
+            "From then `meeting_provider` is `google_meet` and every way in "
+            "(`/join`, `/door`) hands over the Meet, for both parties."
+        ),
+    )
     refund_until: dt.datetime | None = Field(
         default=None,
         description=(
@@ -462,6 +493,7 @@ class SessionRead(BaseModel):
         opens_before: dt.timedelta,
         closes_after: dt.timedelta,
         refunds: RefundPolicy,
+        now: dt.datetime | None = None,
     ) -> SessionRead:
         # Derived here rather than stored, because it is `starts_at` plus two
         # constants and a stored copy would be a second definition to drift.
@@ -476,12 +508,23 @@ class SessionRead(BaseModel):
         # disagree about whether a cancelled session can be entered.
         has_door = SessionStatus(str(row["status"])) in DOOR_STATUSES
         confirmed = SessionStatus(str(row["status"])) is SessionStatus.CONFIRMED
+        at = now or dt.datetime.now(dt.UTC)
+        # Entry trouble, and the move it offers, by the move's own rule.
+        trouble_applies = entry_trouble_applies(
+            status=row["status"],
+            provider=_text(row["meeting_provider"]),
+            has_room=bool(row.get("external_room_id")),
+            starts_at=starts_at,
+            duration_minutes=length,
+            now=at,
+            opens_before=opens_before,
+        )
         return cls(
             id=str(row["id"]),
             mentor_id=str(row["mentor_id"]),
             mentee_id=str(row["mentee_id"]),
-            mentor=party_of(row, "mentor"),
-            mentee=party_of(row, "mentee"),
+            mentor=party_of(row, "mentor", trouble_applies=trouble_applies, now=at),
+            mentee=party_of(row, "mentee", trouble_applies=trouble_applies, now=at),
             session_type_id=str(row["session_type_id"]) if row["session_type_id"] else None,
             session_type=SessionTypeRefRead.of(
                 row["session_type_id"], row.get("session_type_name")
@@ -513,6 +556,7 @@ class SessionRead(BaseModel):
             refund_until=(starts_at - refunds.mentee_cancel_notice if confirmed else None),
             missed_reason_sent=bool(row.get("missed_reason_sent")),
             reminder_sent_at=row.get("reminder_sent_at"),  # type: ignore[arg-type]
+            moved_to_meet_at=row.get("moved_to_meet_at"),  # type: ignore[arg-type]
         )
 
 
@@ -542,7 +586,13 @@ def _suggestion(row: dict[str, object]) -> SuggestionRead | None:
     )
 
 
-def party_of(row: dict[str, object], side: str) -> PartyRead:
+def party_of(
+    row: dict[str, object],
+    side: str,
+    *,
+    trouble_applies: bool = False,
+    now: dt.datetime | None = None,
+) -> PartyRead:
     """Assemble one side from the flat row the store returns.
 
     One function rather than the same four lines twice: a mentor and a mentee
@@ -557,6 +607,16 @@ def party_of(row: dict[str, object], side: str) -> PartyRead:
         joined_at=row.get(f"{side}_joined_at"),  # type: ignore[arg-type]
         in_room_at=row.get(f"{side}_in_room_at"),  # type: ignore[arg-type]
         in_room=_flag(row.get(f"{side}_in_room")),
+        entry_trouble=(
+            has_entry_trouble(
+                presses=int(str(row.get(f"{side}_entry_attempts") or 0)),
+                pending_since=row.get(f"{side}_entry_pending_since"),  # type: ignore[arg-type]
+                in_room=bool(row.get(f"{side}_in_room")),
+                now=now or dt.datetime.now(dt.UTC),
+            )
+            if trouble_applies
+            else None
+        ),
         # A missing participant row arrives as `None` and becomes `pending`,
         # which is the same answer as an unsettled row and the right one: both
         # mean *we do not know*, and only a settled row can say otherwise.

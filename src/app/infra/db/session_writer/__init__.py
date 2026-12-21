@@ -29,7 +29,12 @@ from app.infra.db.session_writer.follow_ups import (
     on_ended,
     retry_releases,
 )
-from app.infra.db.session_writer.meetings import add_meet_link
+from app.infra.db.session_writer.meet_fallback import (
+    MovePlan,
+    move_to_meet,
+    plan_move_to_meet,
+)
+from app.infra.db.session_writer.meetings import add_meet_link, patch_meet
 from app.infra.db.session_writer.minutes import measure_minutes
 from app.infra.db.session_writer.reminders import (
     REMINDER_CALLBACK_PATH,
@@ -53,6 +58,7 @@ __all__ = [
     "DOUBLE_BOOKED",
     "REMINDER_CALLBACK_PATH",
     "FollowUps",
+    "MovePlan",
     "add_meet_link",
     "book_session",
     "clear_legacy_venue",
@@ -63,10 +69,13 @@ __all__ = [
     "expire_requests",
     "measure_minutes",
     "migrated_to_confirm",
+    "move_to_meet",
     "observe_departure",
     "observe_presence",
     "on_confirmed",
     "on_ended",
+    "patch_meet",
+    "plan_move_to_meet",
     "presence_to_confirm",
     "record_arrival",
     "remind_before_session",

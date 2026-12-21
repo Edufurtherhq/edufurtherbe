@@ -49,6 +49,9 @@ def test_the_session_read_has_exactly_these_fields() -> None:
         "cancelled_by",
         # When the mentee reminded the mentor about the request (decision 294).
         "reminder_sent_at",
+        # Decision 392: when a Daily call nobody could open moved to Meet.
+        # Optional in the spec, so the generated client keeps validating.
+        "moved_to_meet_at",
     }
 
 

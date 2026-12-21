@@ -39,6 +39,7 @@ from app.api.deps import (
     JoinLeadDep,
     LegacySessionDep,
     MovedSessionDep,
+    MovedToMeetDep,
     RefundPolicyDep,
     RemindedSessionDep,
     SentMissedReasonDep,
@@ -737,6 +738,56 @@ async def join_session(door: JoinedSessionDep) -> JoinRead:
 async def enter_session(door: SessionDoorDep) -> DoorRead:
     """`/join`'s door without its claim that you joined — this endpoint makes no
     such claim, and the response schema leaves no field to read one into."""
+    return DoorRead(meeting_url=door)
+
+
+#: The door's answers, and the move's own (decision 392).
+MOVE_TO_MEET_RESPONSES: dict[int | str, dict[str, str]] = {
+    **DOOR_RESPONSES,
+    status.HTTP_409_CONFLICT: {
+        "description": (
+            DOOR_RESPONSES[status.HTTP_409_CONFLICT]["description"]
+            + "\n\n**`type: /problems/no-entry-trouble`** when this is not an "
+            "EduFurther video (Daily) session, or neither party has "
+            "`entry_trouble`. **`type: /problems/no-meet-fallback`** when the "
+            "session has no calendar event to add a Meet to."
+        )
+    },
+    status.HTTP_502_BAD_GATEWAY: {
+        "description": "Google could not add the Meet. Nothing changed; it is safe to retry."
+    },
+}
+
+
+@router.post(
+    "/sessions/{session_id}/move-to-meet",
+    summary="Move a session nobody can get into to Google Meet",
+    description=(
+        "**For an EduFurther video (Daily) session a party cannot get into** "
+        "(decision 392): offered while either party's `entry_trouble` is "
+        "`true`. Adds a Google Meet to the calendar event both of you were "
+        "invited to, moves the session there, and returns your way in, as "
+        "`/door` does.\n\n"
+        "**Once.** A second call, by either party, returns the same Meet and "
+        "changes nothing, so both of you pressing it at once is one Meet. "
+        "`moved_to_meet_at` on the session says it moved.\n\n"
+        "**After the move it is a Meet session**: `/join` and `/door` hand "
+        "over the Meet, `meet_invite_email` names your invited account, and "
+        "pressing Join is the evidence you came. **No press made before the "
+        "move counts**: call `/join` once the move returns, as for any Meet "
+        "session. A party Daily already saw in the room stays attended. The "
+        "other party gets a push that opens the session page.\n\n"
+        "**Only while arrivals are open**, from `join_opens_at` to "
+        "`join_closes_at`, and only for a `confirmed` session: after that "
+        "the session settles, `entry_trouble` is `null`, and this is `409 "
+        "/problems/no-entry-trouble`. An already moved session hands over its "
+        "Meet on the door's terms."
+    ),
+    response_model=DoorRead,
+    responses=MOVE_TO_MEET_RESPONSES,
+)
+async def move_session_to_meet(door: MovedToMeetDep) -> DoorRead:
+    """The Meet, under the caller's own invited account."""
     return DoorRead(meeting_url=door)
 
 

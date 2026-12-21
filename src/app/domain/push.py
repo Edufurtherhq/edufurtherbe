@@ -251,11 +251,50 @@ MOVED_PUSHES: dict[Notification, SessionPush] = {
 }
 
 
+class SessionAlert(StrEnum):
+    """A push about a session that rides no email (decision 392).
+
+    Not a `Notification`, which is an email template by construction (every
+    member has a template row). An alert is queued as an outbox push row on its
+    own, sent at once after the response, and its value never collides with a
+    member's, so a row reads back as one or the other (`push_event`).
+    """
+
+    #: A Daily join would not open, so a party moved the session to Google
+    #: Meet: the other party, who may be sitting in the Daily room, is told.
+    MOVED_TO_MEET = "session_moved_to_meet"
+
+
+#: What each alert pushes. The recipient is named by whoever queues it.
+SESSION_ALERTS: dict[SessionAlert, SessionPush] = {
+    SessionAlert.MOVED_TO_MEET: SessionPush(
+        PushType.SESSION_CHANGED,
+        "Your session moved to Google Meet",
+        "{name} moved your session to Google Meet. Tap to join there.",
+        # About now: the room closes with the session, and an alert after that
+        # would send somebody to a call that is over.
+        ttl=dt.timedelta(minutes=30),
+        urgency=HIGH,
+    ),
+}
+
+
+def push_event(value: str) -> Notification | SessionAlert:
+    """An outbox row's `event_type` as what queued it: a `Notification`, else
+    a `SessionAlert`. The two vocabularies never share a value."""
+    try:
+        return Notification(value)
+    except ValueError:
+        return SessionAlert(value)
+
+
 def session_push_spec(
-    notification: Notification, *, recipient_role: str, moved: bool
+    notification: Notification | SessionAlert, *, recipient_role: str, moved: bool
 ) -> SessionPush | None:
     """What a session event pushes to a party in this role, or `None`: the one
     rule of who is pushed, read when the row is queued and when it is sent."""
+    if isinstance(notification, SessionAlert):
+        return SESSION_ALERTS.get(notification)
     spec = (MOVED_PUSHES if moved else {}).get(notification) or SESSION_PUSHES.get(notification)
     if spec is None or (spec.only is not None and spec.only != recipient_role):
         return None
@@ -265,7 +304,7 @@ def session_push_spec(
 def session_push(
     spec: SessionPush,
     *,
-    notification: Notification,
+    notification: Notification | SessionAlert,
     session_id: UUID,
     other_name: str,
     badge: int,

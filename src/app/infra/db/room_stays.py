@@ -84,6 +84,20 @@ async def close_stay(
     )
 
 
+def participant_in_room() -> Any:
+    """Whether the enclosing `SessionParticipant` has a stay open now, by the
+    webhooks: a press made then is not one Daily left unanswered (decision 392)."""
+    return (
+        select(SessionRoomStay.id)
+        .where(
+            SessionRoomStay.participant_id == SessionParticipant.id,
+            SessionRoomStay.left_at.is_(None),
+        )
+        .correlate(SessionParticipant)
+        .exists()
+    )
+
+
 def in_room(side: Any, label: str, *, party_left: Any) -> Any:
     """Whether the party in ``side`` (``Session.mentor_id`` or ``mentee_id``) is
     in the room now, correlated to ``Session``.

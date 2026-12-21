@@ -255,13 +255,7 @@ async def add_meet_link(
     if SessionStatus(row["status"]) not in DOOR_STATUSES or not row["external_calendar_event_id"]:
         return None
     try:
-        # **Off the event loop**: an HTTP call that may wait out a `pending`
-        # conference, inside a request.
-        link = await asyncio.to_thread(
-            calendar.add_conference,
-            str(row["external_calendar_event_id"]),
-            request_id=str(session_id),
-        )
+        link = await patch_meet(calendar, str(row["external_calendar_event_id"]), session_id)
     except (VenueUnavailableError, NotImplementedError) as exc:
         # **Refused, but perhaps beaten to it**: Google rate-limits a second
         # write to one event (#402's spike), so the party who pressed Join a
@@ -275,6 +269,18 @@ async def add_meet_link(
         .values(meeting_url=link)
     )
     return await _stored_link(session, session_id)
+
+
+async def patch_meet(calendar: CalendarPort, event_id: str, session_id: UUID) -> str:
+    """Add a Meet to a session's calendar event and return its link: the one
+    Google call behind a late Meet and a move to Meet (decision 392).
+
+    **The session's id is the request id**, so a repeat, or two parties at
+    once, is the same Meet rather than a second. **Off the event loop**: an
+    HTTP call that may wait out a `pending` conference, inside a request.
+    Raises `VenueUnavailableError` (or `NotImplementedError` unwired).
+    """
+    return await asyncio.to_thread(calendar.add_conference, event_id, request_id=str(session_id))
 
 
 async def _stored_link(session: AsyncSession, session_id: UUID) -> str | None:

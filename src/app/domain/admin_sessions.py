@@ -101,6 +101,9 @@ class AdminSessionEventKind(StrEnum):
     EXPIRED = "expired"
     #: A party's first Join press.
     JOINED = "joined"
+    #: A party moved a Daily call nobody could get into to Google Meet
+    #: (decision 392).
+    MOVED_TO_MEET = "moved_to_meet"
     SETTLED_COMPLETED = "settled_completed"
     SETTLED_NO_SHOW = "settled_no_show"
     #: A party said why they missed it.

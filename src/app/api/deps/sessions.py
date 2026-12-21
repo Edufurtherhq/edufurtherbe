@@ -42,6 +42,7 @@ from app.api.schemas.sessions import (
 )
 from app.core.errors import (
     NotFoundError,
+    UpstreamError,
     ValidationError,
 )
 from app.domain.attendance import call_grace, door_window, join_opens
@@ -83,8 +84,11 @@ from app.infra.db.session_writer import (
     book_session,
     door_row,
     end_for_move,
+    move_to_meet,
     on_confirmed,
     on_ended,
+    patch_meet,
+    plan_move_to_meet,
     record_arrival,
     suggest_time,
     transition,
@@ -749,7 +753,8 @@ async def session_door(
     decidable; this runs to the session's end because getting in has no such
     constraint, and the token it mints already lasts that long.
 
-    Calling it never touches `joined_at` or `attendance_status`, so a party who
+    Calling it never touches `joined_at` or `attendance_status` (it counts the
+    press, decision 392), so a party who
     only ever used this would be settled absent — which is right: pressing Join
     is the signal of arrival, and this is a door, not an arrival.
     """
@@ -766,13 +771,47 @@ async def session_door(
     # token request is a blocking call with a fifteen-second timeout — so a slow
     # provider would otherwise hold one connection idle-in-transaction per
     # refreshing participant, and enough of them starve unrelated endpoints.
-    # Rolled back rather than committed because there is nothing to keep.
-    await session.rollback()
+    # Committed, because the press it counted is kept (decision 392).
+    await session.commit()
     return await _door_for(request, session, session_id, row, user)
+
+
+async def moved_to_meet(
+    session_id: UUID, user: CurrentUserDep, session: SessionDep, request: Request
+) -> str | None:
+    """Move a Daily session somebody cannot get into to Google Meet, and hand
+    the caller the Meet (decision 392).
+
+    **No transaction is open while Google answers**: the checks are committed
+    (they wrote nothing) before the Meet is added, as `session_door` does
+    before Daily. A refusal from Google is a `502` with nothing changed. A
+    session already moved is handed its Meet with no call at all.
+    """
+    plan = await plan_move_to_meet(
+        session,
+        session_id,
+        user["id"],
+        now=dt.datetime.now(dt.UTC),
+        opens_before=_join_lead(request),
+        closes_after=_call_grace(request),
+    )
+    await session.commit()
+    if plan.event_id is None:
+        return _as_the_caller(plan.row, plan.row["meeting_url"], user)
+    try:
+        link = await patch_meet(_calendar(request), plan.event_id, session_id)
+    except (VenueUnavailableError, NotImplementedError) as exc:
+        raise UpstreamError("Google could not add a Meet to this session") from exc
+    row, stored = await move_to_meet(
+        session, session_id, user["id"], plan=plan, link=link, now=dt.datetime.now(dt.UTC)
+    )
+    await session.commit()
+    return _as_the_caller(row, stored, user)
 
 
 JoinedSessionDep = Annotated[str | None, Depends(joined_session)]
 SessionDoorDep = Annotated[str | None, Depends(session_door)]
+MovedToMeetDep = Annotated[str | None, Depends(moved_to_meet)]
 
 
 async def sent_missed_reason(
