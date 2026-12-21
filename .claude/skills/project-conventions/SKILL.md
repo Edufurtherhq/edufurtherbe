@@ -971,10 +971,11 @@ State a gate's blind spots next to its coverage, every time.
   request. That last one runs *after* the push has landed — it turns a silent
   bypass into a red check, and it cannot stop anything. Treating detection as
   equivalent to prevention is how a gap gets closed on paper and stays open in
-  fact. Real prevention needs a GitHub ruleset, and both the classic
-  branch-protection and rulesets APIs return 403 on a private repo on the Free
-  plan — rulesets are not a free workaround. The choice between GitHub Pro and
-  making the repo public is issue #9. There is still no CODEOWNERS file despite
+  fact. Prevention is now real: the repository went public (owner, 2026-12-21,
+  closing issue #9) and ruleset 30154819 protects `main` and `development`:
+  pull request required (0 approvals, squash or merge commit), no force push,
+  no deletion, no bypass. `main-guard.yml` stays as a second signal. There is
+  still no CODEOWNERS file despite
   `.pre-commit-config.yaml` citing one.
 - **There is no dataflow analysis.** CodeQL is absent from the Security workflow
   because uploading results needs GitHub Advanced Security, which a private
