@@ -45,14 +45,19 @@ import datetime as dt
 from enum import StrEnum
 
 from app.core.config import Settings
-from app.domain.enums import MeetingProvider, SessionRole, SessionStatus
+from app.domain.enums import CallOutcome, CallProblem, MeetingProvider, SessionRole, SessionStatus
 from app.domain.sessions import CANCELLATION_CUTOFF
 
 __all__ = [
     "CALL_GRACE_CEILING",
+    "CALL_REPORTS_PER_WINDOW",
+    "CALL_REPORT_KEYS",
+    "CALL_REPORT_WINDOW_SECONDS",
+    "COUNTED_CALL_PROBLEMS",
     "DOOR_STATUSES",
     "ENTRY_TROUBLE_AFTER",
     "ENTRY_TROUBLE_PRESSES",
+    "IN_ROOM_CALL_PROBLEMS",
     "JOIN_CLOSES",
     "JOIN_LEAD_CEILING",
     "PRESENCE_RECORDS_LAG",
@@ -61,6 +66,7 @@ __all__ = [
     "AttendanceEvidence",
     "absent_party",
     "call_grace",
+    "counted_problem",
     "door_window",
     "entry_trouble_applies",
     "has_entry_trouble",
@@ -318,18 +324,71 @@ def entry_trouble_applies(
     )
 
 
-def has_entry_trouble(
-    *, presses: int, pending_since: dt.datetime | None, in_room: bool, now: dt.datetime
-) -> bool:
-    """Whether a party pressed Join and Daily has not seen them since (decision
-    392): two such presses, or one five minutes old, while not in the room now.
+#: The call page's reported problems that are entry trouble at once (decision
+#: 393): the call would not open, or the browser blocked the camera or
+#: microphone for our site only, which Google Meet asks again from scratch.
+#: Blocked by the system, in use elsewhere or not found follow the person into
+#: Meet, and `closed` is the window, so those are recorded and never counted.
+COUNTED_CALL_PROBLEMS = frozenset(
+    {
+        CallProblem.JOIN_ERROR,
+        CallProblem.LOAD_FAILED,
+        CallProblem.BROWSER_UNSUPPORTED,
+        CallProblem.CAM_BLOCKED_SITE,
+    }
+)
 
-    ``presses`` and ``pending_since`` are the participant row's
-    ``entry_attempts`` and ``entry_pending_since``, which a press raises and
-    Daily seeing them join after it clears. Whether the rule applies at all is
+#: Counted even while the person is in the room: Daily lets them in with no
+#: camera or microphone, so being there is no sign the call works.
+IN_ROOM_CALL_PROBLEMS = frozenset({CallProblem.CAM_BLOCKED_SITE})
+
+
+#: How many call reports one person may send a minute (decision 393): a page
+#: sends one per join attempt and one on leaving, so this is far above real use
+#: and only stops a loop or a script.
+CALL_REPORTS_PER_WINDOW = 30
+CALL_REPORT_WINDOW_SECONDS = 60.0
+#: People tracked at once; past it the least recent is forgotten, which can only
+#: allow a report, never refuse one wrongly.
+CALL_REPORT_KEYS = 10_000
+
+
+def counted_problem(outcome: CallOutcome, problem: CallProblem | None) -> CallProblem | None:
+    """The report's problem if it counts as entry trouble, else ``None``.
+    **By problem, not outcome**: the call page sends every failure but a load
+    failure as ``join_error`` with its problem; a failure with none is its
+    outcome's own."""
+    if outcome in (CallOutcome.JOINED, CallOutcome.LEFT):
+        return None
+    found = problem or CallProblem(outcome.value)
+    return found if found in COUNTED_CALL_PROBLEMS else None
+
+
+def has_entry_trouble(
+    *,
+    presses: int,
+    pending_since: dt.datetime | None,
+    reported: str | None,
+    in_room: bool,
+    now: dt.datetime,
+) -> bool:
+    """Whether a party cannot get into the call (decisions 392, 393).
+
+    A reported problem in `IN_ROOM_CALL_PROBLEMS` is trouble wherever they
+    are. Otherwise only while not in the room now: a reported problem in
+    `COUNTED_CALL_PROBLEMS`, or presses Daily has not answered, two of them or
+    one five minutes old. ``presses``, ``pending_since`` and ``reported``
+    are the participant row's ``entry_attempts``, ``entry_pending_since`` and
+    ``call_trouble_type``. Whether the rule applies at all is
     `entry_trouble_applies`.
     """
-    if in_room or pending_since is None or presses < 1:
+    if reported in IN_ROOM_CALL_PROBLEMS:
+        return True
+    if in_room:
+        return False
+    if reported in COUNTED_CALL_PROBLEMS:
+        return True
+    if pending_since is None or presses < 1:
         return False
     return presses >= ENTRY_TROUBLE_PRESSES or now - pending_since >= ENTRY_TROUBLE_AFTER
 

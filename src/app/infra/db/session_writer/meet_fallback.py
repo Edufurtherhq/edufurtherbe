@@ -94,6 +94,7 @@ async def _someone_stuck(
         for column in (
             party_attendance(side, SessionParticipant.entry_attempts, f"{role}_presses"),
             party_attendance(side, SessionParticipant.entry_pending_since, f"{role}_since"),
+            party_attendance(side, SessionParticipant.call_trouble_type, f"{role}_reported"),
             in_room(side, f"{role}_in_room", party_left=false()),
         )
     ]
@@ -104,9 +105,13 @@ async def _someone_stuck(
     ).one()
     return any(
         has_entry_trouble(
-            presses=row[i] or 0, pending_since=row[i + 1], in_room=bool(row[i + 2]), now=now
+            presses=row[i] or 0,
+            pending_since=row[i + 1],
+            reported=row[i + 2],
+            in_room=bool(row[i + 3]),
+            now=now,
         )
-        for i in (0, 3)
+        for i in (0, 4)
     )
 
 

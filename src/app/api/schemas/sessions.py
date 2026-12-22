@@ -133,6 +133,11 @@ class PartyRead(PersonBaseRead):
             "392): they pressed Join or Rejoin twice, or once five minutes ago, "
             "and Daily has not seen them join since, and they are not in the "
             "room now. Clears as soon as Daily sees them join after that press.\n\n"
+            "**Or the call page reported it** (decision 393, `call-report`): "
+            "the call would not load or join, the browser is unsupported, or the "
+            "camera or microphone is blocked for this site, which counts even "
+            "while they are in the room. A later join clears a report, a blocked "
+            "camera excepted.\n\n"
             "Offer `POST /sessions/{id}/move-to-meet` while either party has "
             "it.\n\n"
             "**`null` when it cannot apply**: a Google Meet or custom venue, a "
@@ -611,6 +616,7 @@ def party_of(
             has_entry_trouble(
                 presses=int(str(row.get(f"{side}_entry_attempts") or 0)),
                 pending_since=row.get(f"{side}_entry_pending_since"),  # type: ignore[arg-type]
+                reported=_text(row.get(f"{side}_call_trouble")),
                 in_room=bool(row.get(f"{side}_in_room")),
                 now=now or dt.datetime.now(dt.UTC),
             )

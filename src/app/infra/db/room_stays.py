@@ -21,7 +21,7 @@ from sqlalchemy import TIMESTAMP, and_, case, func, literal, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.domain.attendance import DOOR_STATUSES
+from app.domain.attendance import DOOR_STATUSES, IN_ROOM_CALL_PROBLEMS
 from app.infra.db.models.sessions import Session, SessionParticipant, SessionRoomStay
 from app.infra.db.predicates import presence_decides_sql, session_ends
 
@@ -96,6 +96,14 @@ def participant_in_room() -> Any:
         .correlate(SessionParticipant)
         .exists()
     )
+
+
+def report_answered_by_a_join() -> Any:
+    """Whether the enclosing `SessionParticipant`'s reported problem is one a
+    join answers (decision 393): every one but a blocked camera, which can be
+    reported before the join it belongs to. One test for a `joined` report and
+    a Daily sighting alike."""
+    return SessionParticipant.call_trouble_type.not_in([str(p) for p in IN_ROOM_CALL_PROBLEMS])
 
 
 def in_room(side: Any, label: str, *, party_left: Any) -> Any:

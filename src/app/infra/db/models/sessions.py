@@ -65,6 +65,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB, ExcludeConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
+from app.domain.attendance import COUNTED_CALL_PROBLEMS
 from app.domain.enums import (
     ActorType,
     ApplicationStage,
@@ -721,6 +722,10 @@ class SessionParticipant(TimestampMixin, Base):
     #: that press clears both. What `domain.attendance.has_entry_trouble` reads.
     entry_attempts: Mapped[int] = mapped_column(nullable=False, server_default=text("0"))
     entry_pending_since: Mapped[datetime.datetime | None] = mapped_column(TIMESTAMP(timezone=True))
+    #: The last problem the call page reported that counts as entry trouble,
+    #: and when (decision 393); a later join clears both.
+    call_trouble_type: Mapped[str | None] = mapped_column(Text)
+    call_trouble_at: Mapped[datetime.datetime | None] = mapped_column(TIMESTAMP(timezone=True))
 
     __table_args__ = (
         UniqueConstraint("session_id", "user_id"),
@@ -728,6 +733,16 @@ class SessionParticipant(TimestampMixin, Base):
         CheckConstraint(
             "(entry_pending_since IS NULL) = (entry_attempts = 0)",
             name="entry_pending_with_attempts",
+        ),
+        CheckConstraint(
+            "(call_trouble_at IS NULL) = (call_trouble_type IS NULL)",
+            name="call_trouble_at_with_type",
+        ),
+        CheckConstraint(
+            "call_trouble_type IS NULL OR call_trouble_type IN ("
+            + ", ".join(f"'{value}'" for value in sorted(COUNTED_CALL_PROBLEMS))
+            + ")",
+            name="call_trouble_type_counted",
         ),
         # Catches drift between `sessions.mentor_id` and the participant rows.
         # Partial and unique: exactly one mentor per session, any number of

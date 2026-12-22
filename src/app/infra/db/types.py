@@ -42,6 +42,8 @@ from app.domain.enums import (
     AuthProvider,
     AvailabilityExceptionType,
     AwardFunding,
+    CallOutcome,
+    CallProblem,
     ConferencingProvider,
     ConsentMethod,
     ConversationStatus,
@@ -304,6 +306,14 @@ TEXT_CHECK_ENUMS: dict[type[StrEnum], frozenset[str]] = {
 # `APPEND_ONLY` and `RETAINED_ON_USER_DELETE` are written down rather than
 # inferred.
 UNCONSTRAINED_ENUMS: dict[type[StrEnum], str] = {
+    # The call page's report (decision 393): never stored as such. Only a
+    # counted subset of `CallProblem` reaches `call_trouble_type`, and that
+    # column's own CHECK names the subset (`COUNTED_CALL_PROBLEMS`).
+    CallOutcome: "a request value only; nothing stores it (decision 393)",
+    CallProblem: (
+        "only its counted subset is stored, in call_trouble_type, whose CHECK "
+        "names that subset (decision 393)"
+    ),
     # `mentor_status_events.reason` is not a closed set. It carries free text on
     # a decline, an `UnlistedReason` value on a self-pause, and free admin text
     # on an unlisting — `ListingRequest.reason` reaches it through
