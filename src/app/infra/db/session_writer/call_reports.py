@@ -15,10 +15,10 @@ from uuid import UUID
 from sqlalchemy import ColumnElement, and_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.domain.attendance import IN_ROOM_CALL_PROBLEMS, counted_problem, entry_trouble_applies
+from app.domain.attendance import counted_problem, entry_trouble_applies
 from app.domain.enums import CallOutcome, CallProblem
 from app.infra.db.models import SessionParticipant
-from app.infra.db.room_stays import report_answered_by_a_join
+from app.infra.db.room_stays import report_answered_by_a_join, report_kept_in_room
 from app.infra.db.session_writer.attendance import venue_row
 
 __all__ = ["clear_camera_report", "report_call"]
@@ -98,7 +98,7 @@ async def clear_camera_report(session: AsyncSession, session_id: UUID, actor_id:
         update(SessionParticipant)
         .where(
             _own(session_id, actor_id),
-            SessionParticipant.call_trouble_type.in_([str(p) for p in IN_ROOM_CALL_PROBLEMS]),
+            report_kept_in_room(),
         )
         .values(call_trouble_type=None, call_trouble_at=None)
     )

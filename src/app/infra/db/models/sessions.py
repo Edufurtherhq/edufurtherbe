@@ -79,7 +79,7 @@ from app.domain.enums import (
 )
 from app.domain.sessions import LIVE_SESSION_STATUSES
 from app.infra.db.base import Base, TimestampMixin
-from app.infra.db.types import check_is_known, str_enum
+from app.infra.db.types import check_is_known, sql_values, str_enum
 
 #: The statuses a session is still *live* in — awaiting a decision, or agreed.
 #:
@@ -88,7 +88,7 @@ from app.infra.db.types import check_is_known, str_enum
 #: than typed, so the SQL and the domain cannot disagree (non-negotiable #8). A
 #: predicate inside a `text()` string is not a symbol any linter can bind, which
 #: is how `deleted_at IS NULL` reached five statements and was missed on the fifth.
-_LIVE_VALUES = ", ".join(f"'{status.value}'" for status in LIVE_SESSION_STATUSES)
+_LIVE_VALUES = sql_values(LIVE_SESSION_STATUSES)
 LIVE_STATUSES = f"status IN ({_LIVE_VALUES})"
 
 #: The statuses whose session no longer occupies the mentor's time, and
@@ -739,9 +739,8 @@ class SessionParticipant(TimestampMixin, Base):
             name="call_trouble_at_with_type",
         ),
         CheckConstraint(
-            "call_trouble_type IS NULL OR call_trouble_type IN ("
-            + ", ".join(f"'{value}'" for value in sorted(COUNTED_CALL_PROBLEMS))
-            + ")",
+            f"call_trouble_type IS NULL OR call_trouble_type IN "
+            f"({sql_values(sorted(COUNTED_CALL_PROBLEMS))})",
             name="call_trouble_type_counted",
         ),
         # Catches drift between `sessions.mentor_id` and the participant rows.

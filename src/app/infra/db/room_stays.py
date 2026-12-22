@@ -98,12 +98,22 @@ def participant_in_room() -> Any:
     )
 
 
+#: The reported problems that count even in the room, as stored (decision 393).
+_IN_ROOM_REPORTS = sorted(str(problem) for problem in IN_ROOM_CALL_PROBLEMS)
+
+
+def report_kept_in_room() -> Any:
+    """Whether the enclosing `SessionParticipant`'s reported problem counts even
+    in the room (a blocked camera), which only a new attempt clears."""
+    return SessionParticipant.call_trouble_type.in_(_IN_ROOM_REPORTS)
+
+
 def report_answered_by_a_join() -> Any:
     """Whether the enclosing `SessionParticipant`'s reported problem is one a
-    join answers (decision 393): every one but a blocked camera, which can be
-    reported before the join it belongs to. One test for a `joined` report and
-    a Daily sighting alike."""
-    return SessionParticipant.call_trouble_type.not_in([str(p) for p in IN_ROOM_CALL_PROBLEMS])
+    join answers (decision 393): every one but those `report_kept_in_room`,
+    which can be reported before the join they belong to. One test for a
+    `joined` report and a Daily sighting alike."""
+    return SessionParticipant.call_trouble_type.not_in(_IN_ROOM_REPORTS)
 
 
 def in_room(side: Any, label: str, *, party_left: Any) -> Any:

@@ -27,6 +27,7 @@ The pattern in both: the wrong thing works well enough that nothing reports it.
 That is why the registries are iterated by tests rather than merely read.
 """
 
+from collections.abc import Iterable
 from enum import StrEnum
 
 from sqlalchemy import Dialect, Text, TypeDecorator
@@ -403,6 +404,13 @@ def str_enum[E: StrEnum](enum_cls: type[E]) -> StrEnumText[E]:
     return StrEnumText(enum_cls)
 
 
+def sql_values(members: Iterable[StrEnum]) -> str:
+    """``'a', 'b'`` for an ``IN (...)`` inside a model's ``text()``, from domain
+    members, never typed: the one rendering every CHECK and partial predicate
+    uses (rule 8). Values only ever come from a ``StrEnum``, never from input."""
+    return ", ".join(f"'{member.value}'" for member in members)
+
+
 def check_is_known(column: str, enum_cls: type[StrEnum]) -> str:
     """The ``CHECK`` body for a converted column, rendered from the class.
 
@@ -419,5 +427,4 @@ def check_is_known(column: str, enum_cls: type[StrEnum]) -> str:
     migration that drifts from the model is caught by the database rather than
     by review.
     """
-    rendered = ", ".join(f"'{member.value}'" for member in enum_cls)
-    return f"{column} IN ({rendered})"
+    return f"{column} IN ({sql_values(enum_cls)})"

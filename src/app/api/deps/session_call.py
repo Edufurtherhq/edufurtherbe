@@ -4,18 +4,16 @@ the page's report of what happened."""
 from __future__ import annotations
 
 import datetime as dt
-import time
 from typing import Annotated
 from uuid import UUID
 
 from fastapi import Depends, Request
 
-from app.api.deps.core import CurrentUserDep, SessionDep
+from app.api.deps.core import CurrentUserDep, SessionDep, within_keyed_window
 from app.api.deps.sessions import CallGraceDep, JoinLeadDep, mint_call_token
 from app.api.schemas.session_call import CallReportWrite, CallTokenRead
-from app.core.errors import NotDailyError, RateLimitedError, UpstreamError
+from app.core.errors import NotDailyError, UpstreamError
 from app.domain.attendance import presence_decides
-from app.domain.rate_limits import KeyedSlidingWindows
 from app.infra.clients.meetings import VenueUnavailableError
 from app.infra.db.session_writer import clear_camera_report, entry_row, report_call
 
@@ -26,13 +24,11 @@ def _within_rate(request: Request, kind: str, user_id: object) -> None:
     """At most `CALL_REPORTS_PER_WINDOW` a minute per person, per endpoint: a
     token costs a call to Daily, so a page stuck retrying must not spend the
     platform's Daily budget."""
-    windows: KeyedSlidingWindows = request.app.state.call_page_windows
-    window, now = windows.window((kind, user_id)), time.monotonic()
-    if not window.allow(now):
-        raise RateLimitedError(
-            "too many requests from the call page; try again later",
-            retry_after_seconds=window.retry_after(now),
-        )
+    within_keyed_window(
+        request.app.state.call_page_windows,
+        (kind, user_id),
+        "too many requests from the call page; try again later",
+    )
 
 
 async def call_token(
