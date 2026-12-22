@@ -47,7 +47,15 @@ __all__ = [
     "checked_file",
     "private_storage",
     "streamed_file",
+    "too_large",
 ]
+
+
+def too_large(limit_bytes: int) -> str:
+    """ "larger than N MB" for a limit in bytes: the one way every size refusal
+    and description says it, `N` in `MIB` with no trailing `.0`."""
+    return f"larger than {limit_bytes / MIB:g} MB"
+
 
 #: The defaults every upload route's published description quotes, read from
 #: where they are set. The spec is generated from defaults, which "unless this
@@ -109,7 +117,7 @@ async def checked_file(file: UploadFile, settings: Settings) -> CheckedFile:
     payload = await file.read(limit + 1)
     if len(payload) > limit:
         raise FileTooLargeError(
-            f"that file is larger than {limit / MIB:g} MB",
+            f"that file is {too_large(limit)}",
             field_errors=(("/file", "too large"),),
         )
     kind = file_type(payload)

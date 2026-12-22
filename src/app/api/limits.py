@@ -49,11 +49,14 @@ import json
 from starlette import status
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from app.api.deps.files import too_large
 from app.api.errors import send_problem
 from app.core.config import MAX_BODY_BYTES, MIB
 
-#: The same limit as the refusal and the published spec quote it. The limit
-#: itself, `MAX_BODY_BYTES`, is set in `core/config.py`.
+__all__ = ["MAX_BODY_MB", "BodyLimitMiddleware"]
+
+#: The limit as the published spec quotes it. The limit itself,
+#: `MAX_BODY_BYTES`, is set and imported from `core/config.py`.
 MAX_BODY_MB = MAX_BODY_BYTES // MIB
 
 _REFUSAL = json.dumps(
@@ -61,7 +64,7 @@ _REFUSAL = json.dumps(
         "type": "about:blank",
         "title": "Content Too Large",
         "status": status.HTTP_413_CONTENT_TOO_LARGE,
-        "detail": f"that request body is larger than {MAX_BODY_MB} MB",
+        "detail": f"that request body is {too_large(MAX_BODY_BYTES)}",
     }
 ).encode()
 

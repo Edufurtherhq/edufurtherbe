@@ -23,6 +23,7 @@ from app.api.deps.core import (
     refuse_window_out_of_range,
     window_out_of_range,
 )
+from app.api.deps.files import too_large
 from app.api.schemas.common import (
     LOOKUP_PAGE_SIZE,
     MAX_PAGE_SIZE,
@@ -617,8 +618,10 @@ async def replaced_languages(
 ReplacedLanguagesDep = Annotated[None, Depends(replaced_languages)]
 
 
-#: The image field both uploads take, described once.
-IMAGE_FIELD = f"JPEG, PNG or WebP, up to {MAX_UPLOAD_MB} MB."
+#: The image rule every upload description states, and the field both uploads
+#: take, described once from it.
+IMAGE_RULE = f"JPEG, PNG or WebP, up to {MAX_UPLOAD_MB} MB"
+IMAGE_FIELD = f"{IMAGE_RULE}."
 
 
 async def _store_image(
@@ -634,7 +637,7 @@ async def _store_image(
     """
     payload = await upload.read(MAX_UPLOAD_BYTES + 1)
     if len(payload) > MAX_UPLOAD_BYTES:
-        raise ValidationError(f"that file is larger than {MAX_UPLOAD_MB} MB")
+        raise ValidationError(f"that file is {too_large(MAX_UPLOAD_BYTES)}")
 
     # **Both of these block, so both go to a worker thread.** Decoding and
     # resizing is CPU-bound and the storage client is synchronous `httpx` —
