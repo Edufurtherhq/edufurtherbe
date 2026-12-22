@@ -25,7 +25,7 @@ from app.domain.listing import (
 )
 from app.infra.db.models.mentoring import MentorProfile, MentorStatusEvent
 from app.infra.db.models.user import User
-from app.infra.db.predicates import LIVE, mentor_approved
+from app.infra.db.predicates import LIVE, mentor_approved, profile_live
 
 
 def _newest_unlisting_id() -> Any:
@@ -100,7 +100,7 @@ def reminder_eligible() -> ColumnElement[bool]:
     """
     return and_(
         LIVE,
-        MentorProfile.deleted_at.is_(None),
+        profile_live(),
         mentor_approved(),
         paused_by_mentor(),
     )

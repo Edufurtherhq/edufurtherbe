@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import and_, func, select, text, update
+from sqlalchemy import and_, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.message_emails import (
@@ -34,6 +34,7 @@ from app.domain.message_emails import (
 )
 from app.domain.notifications import Notification
 from app.infra.db.chat_store import connections, in_session_window, pair, unread
+from app.infra.db.locks import LockNamespace, xact_lock
 from app.infra.db.message_prefs import unread_emails_on
 from app.infra.db.models.messaging import Conversation, ConversationParticipant, Message
 from app.infra.db.models.sessions import Session
@@ -42,16 +43,11 @@ from app.infra.db.outbox import enqueue
 from app.infra.db.predicates import LIVE
 
 __all__ = [
-    "MESSAGE_EMAIL_LOCK_NAMESPACE",
     "UnreadEmailOutcome",
     "messages_to",
     "queue_instant_email",
     "queue_unread_email",
 ]
-
-#: ``'MAIL'`` as four ASCII bytes: this module's namespace in the one global
-#: keyspace `pg_advisory_xact_lock` shares with the credit, slot and image locks.
-MESSAGE_EMAIL_LOCK_NAMESPACE = 0x4D41494C
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,10 +63,7 @@ class UnreadEmailOutcome:
 
 
 async def _lock(session: AsyncSession, recipient: UUID) -> None:
-    await session.execute(
-        text("SELECT pg_advisory_xact_lock(:ns, hashtext(:key))"),
-        {"ns": MESSAGE_EMAIL_LOCK_NAMESPACE, "key": str(recipient)},
-    )
+    await xact_lock(session, LockNamespace.MESSAGE_EMAIL, str(recipient))
 
 
 def messages_to(recipient: UUID) -> Any:

@@ -44,7 +44,7 @@ from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import delete, exists, func, select, text, update
+from sqlalchemy import delete, exists, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -57,12 +57,12 @@ from app.domain.referrals import (
     make_code,
     normalise_handle,
 )
+from app.infra.db.locks import LockNamespace, xact_lock
 from app.infra.db.models.referrals import InviteLink, InviteLinkRetiredCode, Referral
 from app.infra.db.models.user import User, UserProfile
 from app.infra.db.predicates import LIVE
 
 __all__ = [
-    "INVITE_CODE_LOCK_NAMESPACE",
     "LinkState",
     "ResolvedCode",
     "ensure_invite_link",
@@ -72,10 +72,6 @@ __all__ = [
     "resolve_code",
     "set_link_active",
 ]
-
-#: ``'INVT'`` as four ASCII bytes. Its own namespace in the one global keyspace
-#: `pg_advisory_xact_lock` shares with the credit, slot, limit and image locks.
-INVITE_CODE_LOCK_NAMESPACE = 0x494E5654
 
 HANDLE_TAKEN = "that handle is taken"
 
@@ -190,10 +186,7 @@ async def _lock_code(session: AsyncSession, code: str) -> None:
     commits and is refused with a 409. A default code takes the same lock, so a
     pick of a string a new link has just drawn waits for it too.
     """
-    await session.execute(
-        text("SELECT pg_advisory_xact_lock(:ns, hashtext(:key))"),
-        {"ns": INVITE_CODE_LOCK_NAMESPACE, "key": code},
-    )
+    await xact_lock(session, LockNamespace.INVITE_CODE, code)
 
 
 async def _code_taken(session: AsyncSession, code: str, *, link_id: UUID | None) -> bool:

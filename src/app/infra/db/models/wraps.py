@@ -29,6 +29,7 @@ from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.domain.enums import WrapAudience, WrapKind, WrapStatus
+from app.domain.mentor_stats import Window
 from app.domain.wraps import EDITION_KEY_PATTERN, YEARS
 from app.infra.db.base import Base, TimestampMixin
 from app.infra.db.types import check_is_known, sql_values, str_enum
@@ -78,6 +79,12 @@ class WrapEdition(TimestampMixin, Base):
     content_version: Mapped[str | None] = mapped_column(Text)
     #: When the edition first went live.
     live_at: Mapped[datetime.datetime | None] = mapped_column(TIMESTAMP(timezone=True))
+
+    @property
+    def window(self) -> Window:
+        """The figures' window as every wrap reader takes it: the one place
+        ``[window_start, window_end)`` becomes a `Window`."""
+        return Window(self.window_start, self.window_end)
 
     __table_args__ = (
         # One edition of each kind a year: `GET /public/{year}` reads by year.

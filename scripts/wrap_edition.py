@@ -248,7 +248,7 @@ async def report(
         if edition is None:
             print(f"refused: no edition {key!r}")
             return EXIT_REFUSED
-        window = Window(edition.window_start, edition.window_end)
+        window = edition.window
         if edition.kind == WrapKind.PLATFORM:
             if quotes:
                 print("refused: --quotes is for a mentor letter edition; platform quotes are")

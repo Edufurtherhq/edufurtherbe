@@ -48,7 +48,7 @@ from app.infra.db.models.admin import AdminUser
 from app.infra.db.models.education import EducationEntry, Institution
 from app.infra.db.models.mentoring import MenteeGoalSchool, MentorProfile
 from app.infra.db.models.user import User
-from app.infra.db.predicates import LIVE, application_in_review, live_grant
+from app.infra.db.predicates import LIVE, application_in_review, education_live, live_grant
 
 
 def _rowcount(result: Any) -> int:
@@ -68,7 +68,7 @@ async def pending_institutions(session: AsyncSession, *, limit: int) -> list[dic
         select(func.count(EducationEntry.id))
         .where(
             EducationEntry.institution_id == Institution.id,
-            EducationEntry.deleted_at.is_(None),
+            education_live(),
         )
         .scalar_subquery()
     )

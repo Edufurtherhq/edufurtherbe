@@ -27,7 +27,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.domain.analytics_behaviour import EDITION
 from app.domain.analytics_events import AnalyticsEvent
 from app.domain.enums import WrapKind, WrapStatus
-from app.domain.mentor_stats import Window
 from app.domain.wrap_badges import WrapDoc
 from app.domain.wrap_content import FillError, LetterValues, letter_content, ps_line
 from app.domain.wrap_figures import GoalValues
@@ -73,10 +72,6 @@ class Letter:
     state: MentorWrapState | None
 
 
-def _window(edition: WrapEdition) -> Window:
-    return Window(edition.window_start, edition.window_end)
-
-
 async def _letter(
     session: AsyncSession,
     edition: WrapEdition,
@@ -90,7 +85,7 @@ async def _letter(
     override = await override_of(session, edition.id, mentor)
     if override is not None and override.excluded:
         return None
-    wrap = await mentor_figures(session, _window(edition), mentor, year=edition.year, now=now)
+    wrap = await mentor_figures(session, edition.window, mentor, year=edition.year, now=now)
     if wrap is None:
         return None
     state = await session.scalar(

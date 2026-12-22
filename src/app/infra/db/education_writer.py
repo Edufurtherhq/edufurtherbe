@@ -33,6 +33,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.institutions import index_names, match
 from app.infra.db.models.education import EducationEntry, Institution
+from app.infra.db.predicates import education_of
 
 #: Columns a client may set. `user_id`, `institution_id`, `deleted_at` and the
 #: legacy anchor are decided here or by the dependency, never by the body.
@@ -114,9 +115,7 @@ async def _clear_most_recent(
     constraint a backstop rather than the thing the user meets.
     """
     statement = update(EducationEntry).where(
-        EducationEntry.user_id == user_id,
-        EducationEntry.is_most_recent.is_(True),
-        EducationEntry.deleted_at.is_(None),
+        *education_of(user_id), EducationEntry.is_most_recent.is_(True)
     )
     if except_id is not None:
         statement = statement.where(EducationEntry.id != except_id)
@@ -183,21 +182,13 @@ async def update_education(
         # Nothing to change, but the entry must still be theirs — otherwise a
         # no-op body would answer 204 for somebody else's row.
         found = await session.execute(
-            select(EducationEntry.id).where(
-                EducationEntry.id == entry_id,
-                EducationEntry.user_id == user_id,
-                EducationEntry.deleted_at.is_(None),
-            )
+            select(EducationEntry.id).where(EducationEntry.id == entry_id, *education_of(user_id))
         )
         return found.first() is not None
 
     result = await session.execute(
         update(EducationEntry)
-        .where(
-            EducationEntry.id == entry_id,
-            EducationEntry.user_id == user_id,
-            EducationEntry.deleted_at.is_(None),
-        )
+        .where(EducationEntry.id == entry_id, *education_of(user_id))
         .values(**values)
     )
     # `AsyncSession.execute` is typed as `Result`, which has no `rowcount`;
@@ -215,11 +206,7 @@ async def delete_education(session: AsyncSession, user_id: UUID, entry_id: UUID)
     """
     result = await session.execute(
         update(EducationEntry)
-        .where(
-            EducationEntry.id == entry_id,
-            EducationEntry.user_id == user_id,
-            EducationEntry.deleted_at.is_(None),
-        )
+        .where(EducationEntry.id == entry_id, *education_of(user_id))
         .values(deleted_at=func.now())
     )
     return cast("CursorResult[Any]", result).rowcount > 0

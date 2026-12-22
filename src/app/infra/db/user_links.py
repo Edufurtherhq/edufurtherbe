@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from sqlalchemy import delete, func, insert, select, text, update
+from sqlalchemy import delete, func, insert, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -31,19 +31,16 @@ from app.domain.social_links import (
     owned_link,
     stored_link,
 )
+from app.infra.db.locks import LockNamespace, xact_lock
 from app.infra.db.models.user import UserLink
 
 __all__ = [
-    "LINK_LOCK_NAMESPACE",
     "add_link",
     "canonical_or_refuse",
     "change_link",
     "delete_link",
     "links_of",
 ]
-
-#: Namespace for this module's advisory lock: `'LINK'` as four ASCII bytes.
-LINK_LOCK_NAMESPACE = 0x4C494E4B
 
 _PLATFORM_TAKEN = "You already have a link on this platform. Edit or delete it instead."
 _WEBSITE_LIMIT = f"You can list up to {MAX_WEBSITES} websites."
@@ -85,10 +82,7 @@ def canonical_or_refuse(platform: LinkPlatform, value: str) -> str:
 
 
 async def _lock(session: AsyncSession, user_id: UUID) -> None:
-    await session.execute(
-        text("SELECT pg_advisory_xact_lock(:ns, hashtext(:key))"),
-        {"ns": LINK_LOCK_NAMESPACE, "key": str(user_id)},
-    )
+    await xact_lock(session, LockNamespace.LINK, str(user_id))
 
 
 async def _refuse_if_full(session: AsyncSession, user_id: UUID, platform: LinkPlatform) -> None:

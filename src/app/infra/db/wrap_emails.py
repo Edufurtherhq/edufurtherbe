@@ -35,7 +35,6 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.enums import WrapKind
-from app.domain.mentor_stats import Window
 from app.infra.db.models.mentoring import MentorProfile
 from app.infra.db.models.platform import OutboxEvent
 from app.infra.db.models.user import User
@@ -103,9 +102,7 @@ async def _found(
 async def _invitations(
     session: AsyncSession, edition: WrapEdition, email: EntryEmail, path: str
 ) -> Recipients:
-    figures, letters = await platform_year(
-        session, Window(edition.window_start, edition.window_end)
-    )
+    figures, letters = await platform_year(session, edition.window)
     approved = (
         await session.scalars(
             select(MentorProfile.user_id)

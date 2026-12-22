@@ -13,29 +13,26 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import exists, func, insert, literal, select, text
+from sqlalchemy import exists, func, insert, literal, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import RateLimitedError
 from app.domain.enums import WritingAssistField
 from app.domain.writing_assist import DAILY_WINDOW, window_retry_after
+from app.infra.db.locks import LockNamespace, xact_lock
 from app.infra.db.models.mentoring import MentorProfile
 from app.infra.db.models.reference import Country
 from app.infra.db.models.user import UserProfile
 from app.infra.db.models.writing_assist import WritingAssistRequest
 from app.infra.db.offerings import offerings_for
-from app.infra.db.predicates import has_mentee_goal
+from app.infra.db.predicates import has_mentee_goal, own_profile
 from app.infra.db.profile_store import get_goal
 
 __all__ = [
-    "WRITING_ASSIST_LOCK_NAMESPACE",
     "draft_facts",
     "has_required_profile",
     "record_call",
 ]
-
-#: Advisory-lock namespace for the daily count: `WAST` as four ASCII bytes.
-WRITING_ASSIST_LOCK_NAMESPACE = 0x57415354
 
 
 async def _origin(session: AsyncSession, user_id: UUID) -> str | None:
@@ -74,7 +71,7 @@ async def _mentor_facts(session: AsyncSession, user_id: UUID) -> dict[str, Any]:
             )
             .select_from(MentorProfile)
             .outerjoin(Country, Country.id == MentorProfile.primary_study_country_id)
-            .where(MentorProfile.user_id == user_id, MentorProfile.deleted_at.is_(None))
+            .where(*own_profile(user_id))
         )
     ).first()
     offerings = (await offerings_for(session, [user_id])).get(user_id, [])
@@ -106,7 +103,7 @@ async def has_required_profile(
 ) -> bool:
     """Whether the caller has the profile the field belongs to (see `draft_facts`)."""
     found: Any = (
-        exists().where(MentorProfile.user_id == user_id, MentorProfile.deleted_at.is_(None))
+        exists().where(*own_profile(user_id))
         if field is WritingAssistField.MENTOR_ABOUT
         else has_mentee_goal(user_id) | exists().where(UserProfile.user_id == user_id)
     )
@@ -136,10 +133,7 @@ async def record_call(
     `Retry-After` waits until enough calls leave the window to bring the count
     under `limit`, as for intake uploads (decision 235).
     """
-    await session.execute(
-        text("SELECT pg_advisory_xact_lock(:ns, hashtext(:key))"),
-        {"ns": WRITING_ASSIST_LOCK_NAMESPACE, "key": f"{user_id}:{field.value}"},
-    )
+    await xact_lock(session, LockNamespace.WRITING_ASSIST, f"{user_id}:{field.value}")
     in_window = _window(user_id, field)
     count, total, now = (
         await session.execute(

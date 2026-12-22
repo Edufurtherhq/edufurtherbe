@@ -86,14 +86,15 @@ from app.infra.db.offerings import (
     offerings_for_session_types,
     set_session_type_offerings,
 )
-from app.infra.db.predicates import session_ends
+from app.infra.db.predicates import session_ends, session_type_live
+from app.infra.db.profile_store import has_live_mentor_profile
 from app.infra.db.public_visibility import (
     has_own_windows,
     mentor_is_public,
     session_type_is_live,
     session_type_of,
 )
-from app.infra.db.session_type_limit import live_profile, refuse_if_full
+from app.infra.db.session_type_limit import refuse_if_full
 from app.infra.db.stages import stages_for_session_types, write_session_type_stages
 
 __all__ = [
@@ -541,10 +542,7 @@ async def create_session_type(
     **At most the mentor's limit** (decision 286), counted under a per-mentor
     lock by `refuse_if_full`; a full list is a `SessionTypeLimitReachedError`.
     """
-    owns = await session.execute(
-        select(literal(1)).select_from(MentorProfile).where(*live_profile(mentor_user_id))
-    )
-    if owns.first() is None:
+    if not await has_live_mentor_profile(session, mentor_user_id):
         return None
 
     stages = named_stages(payload) or []
@@ -874,7 +872,7 @@ async def finalise_scheduled_deletions(session: AsyncSession) -> int:
         update(SessionType)
         .where(
             SessionType.deletion_scheduled_at.is_not(None),
-            SessionType.deleted_at.is_(None),
+            session_type_live(),
             ~select(Session.id).where(*_live_on(SessionType.id)).exists(),
         )
         .values(deleted_at=func.now())

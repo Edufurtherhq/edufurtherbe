@@ -24,7 +24,8 @@ from app.core.errors import RateLimitedError
 from app.domain.enums import WritingAssistField, WritingAssistMode
 from app.domain.profile_text import ABOUT_ME_MAX_LENGTH
 from app.domain.writing_assist import TASKS, AssistCall, AssistResult, Task
-from app.infra.db.writing_assist_store import WRITING_ASSIST_LOCK_NAMESPACE, record_call
+from app.infra.db.locks import LockNamespace
+from app.infra.db.writing_assist_store import record_call
 from conftest import PROBLEM_JSON, add_user, api_token, bearer
 
 pytestmark = [pytest.mark.db, pytest.mark.anyio]
@@ -589,7 +590,7 @@ async def test_two_presses_at_once_cannot_both_pass_the_limit(db_engine: AsyncEn
                 "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted "
                 "AND classid = :ns AND database = "
                 "(SELECT oid FROM pg_database WHERE datname = current_database())",
-                ns=WRITING_ASSIST_LOCK_NAMESPACE,
+                ns=int(LockNamespace.WRITING_ASSIST),
             )
             if waiting or racing.done():
                 break
