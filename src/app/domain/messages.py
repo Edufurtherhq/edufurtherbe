@@ -30,6 +30,7 @@ import re
 from collections.abc import Callable, Iterable, Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from typing import Literal
 from urllib.parse import quote, urlencode, urlsplit, urlunsplit
 from zoneinfo import ZoneInfo
 
@@ -53,7 +54,7 @@ from app.domain.email_values import (
     VENUE_FALLBACK,
     counted,
 )
-from app.domain.enums import EmailLine, SessionReasonCode
+from app.domain.enums import EmailLine, SessionParty, SessionReasonCode
 from app.domain.message_emails import FEW_MAX, SENDER_ROWS
 from app.domain.notifications import TEAM_NOTE, Notification
 from app.domain.sessions import request_deadline
@@ -87,7 +88,7 @@ __all__ = [
 #: recipient still needs the reminder — but names nobody who left. Keyed by the
 #: role the deleted person had in the session, so the recipient reads "your
 #: mentor" or "your mentee". The one place these words live.
-DELETED_PARTY_LABELS = {"mentor": "your mentor", "mentee": "your mentee"}
+DELETED_PARTY_LABELS = {SessionParty.MENTOR: "your mentor", SessionParty.MENTEE: "your mentee"}
 
 #: A reason code in words, for `reasonTitle`. The one place they live.
 REASON_TITLES: dict[SessionReasonCode, str] = {
@@ -161,7 +162,7 @@ class MessageContext:
     #: session or profile it is about, ``"mentor"`` / ``"mentee"``, or ``""``
     #: when they are neither (`recipientRole`). Decision 317.
     notification: Notification | None = None
-    recipient_role: str = ""
+    recipient_role: SessionParty | Literal[""] = ""
 
     #: Values carried on the outbox row rather than derived from the session —
     #: what a person actually wrote, and which of them acted. They are facts
@@ -361,7 +362,7 @@ def _reason_title(context: MessageContext) -> str:
 def _initiator(context: MessageContext) -> str:
     """Who called it off, named at send time so a deleted party is not named."""
     side = _needs(context.extras.get("cancel_initiator"), "cancelInitiator")
-    return context.mentor_name if side == "mentor" else context.mentee_name
+    return context.mentor_name if side == SessionParty.MENTOR else context.mentee_name
 
 
 def _hours_left(context: MessageContext) -> str:
@@ -381,7 +382,7 @@ def _answered_questions(context: MessageContext) -> str:
     """How many questions the mentee answered, in words, or empty for none
     (decision 334). Never the answers: they can be long, files, and personal.
     The mentee's copy has none: the questions are the mentor's."""
-    if context.recipient_role == "mentee":
+    if context.recipient_role == SessionParty.MENTEE:
         return ""
     raw = _needs(context.extras.get("answered_questions"), "answeredQuestions")
     try:
@@ -608,8 +609,10 @@ ALIASES: dict[str, str] = {
 
 
 def _other_party(context: MessageContext) -> str:
-    """Whoever the recipient is not. The one recipient-relative resolver."""
-    if context.recipient_name == context.mentor_name:
+    """Whoever the recipient is not, by their side rather than their name, which
+    two people may share: the mentor reads the mentee, anyone else the mentor.
+    The one recipient-relative resolver."""
+    if context.recipient_role == SessionParty.MENTOR:
         return _needs(context.mentee_name, "attendee")
     return _needs(context.mentor_name, "attendee")
 

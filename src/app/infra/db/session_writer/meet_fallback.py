@@ -22,6 +22,7 @@ from app.domain.attendance import entry_trouble_applies, has_entry_trouble
 from app.domain.enums import MeetingProvider, SessionParty, SessionStatus
 from app.domain.notifications import Channel
 from app.domain.push import SessionAlert
+from app.domain.sessions import other_party
 from app.infra.db.models.sessions import Session, SessionParticipant
 from app.infra.db.outbox import enqueue
 from app.infra.db.room_stays import in_room
@@ -170,7 +171,11 @@ async def move_to_meet(
             SessionAlert.MOVED_TO_MEET,
             entity_type="session",
             entity_id=session_id,
-            recipient_ids=(row["mentee_id"] if row["is_mentor"] else row["mentor_id"],),
+            recipient_ids=(
+                other_party(
+                    mentor_id=row["mentor_id"], mentee_id=row["mentee_id"], actor_id=actor_id
+                )[0],
+            ),
             channel=Channel.PUSH,
         )
     return await moved_venue(session, session_id, plan.row)

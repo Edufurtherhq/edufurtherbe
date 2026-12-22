@@ -42,14 +42,15 @@ from app.domain.credits import CreditLadder
 from app.domain.enums import (
     ActorType,
     AttendanceStatus,
+    SessionParty,
     SessionReasonCode,
-    SessionRole,
     SessionStatus,
 )
 from app.domain.notifications import (
     Notification,
 )
 from app.domain.refunds import no_show_refund
+from app.domain.sessions import role_of
 from app.infra.clients.daily_presence import Departure, Sighting
 from app.infra.clients.meetings import RoomsPort, VenueUnavailableError
 from app.infra.db.credit_writer import refund_credit
@@ -126,7 +127,6 @@ async def venue_row(session: AsyncSession, session_id: UUID, actor_id: UUID) -> 
                     Session.moved_to_meet_at,
                     Session.mentor_id,
                     Session.mentee_id,
-                    (Session.mentor_id == actor_id).label("is_mentor"),
                     # The caller's own press, for the door's late rule.
                     select(SessionParticipant.joined_at)
                     .where(
@@ -147,7 +147,7 @@ async def venue_row(session: AsyncSession, session_id: UUID, actor_id: UUID) -> 
     )
     if row is None:
         raise NotFoundError("no such session")
-    return dict(row)
+    return dict(row) | {"party": role_of(mentor_id=row["mentor_id"], actor_id=actor_id)}
 
 
 def _a_press(now: dt.datetime) -> dict[str, Any]:
@@ -701,9 +701,9 @@ def _absence_code(*, mentor_came: bool, mentee_came: bool) -> SessionReasonCode 
     see — and the exact code when exactly one party failed to turn up.
     """
     missed = absent_party(mentor_attended=mentor_came, mentee_attended=mentee_came)
-    if missed is SessionRole.MENTOR:
+    if missed is SessionParty.MENTOR:
         return SessionReasonCode.MENTOR_NO_SHOW
-    if missed is SessionRole.MENTEE:
+    if missed is SessionParty.MENTEE:
         return SessionReasonCode.MENTEE_NO_SHOW
     return None
 

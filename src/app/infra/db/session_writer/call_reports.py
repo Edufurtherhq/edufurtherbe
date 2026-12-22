@@ -61,7 +61,7 @@ async def report_call(
         session_id,
         outcome.value,
         problem.value if problem else "-",
-        "mentor" if row["is_mentor"] else "mentee",
+        row["party"],
     )
     applies = entry_trouble_applies(
         status=row["status"],

@@ -22,7 +22,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from app.domain.availability import unavailable_windows
-from app.domain.enums import SessionRole, SessionStatus
+from app.domain.enums import SessionParty, SessionStatus
 from app.domain.sessions import records_unavailability
 from app.infra.db.models.sessions import FREES_THE_HOUR, LIVE_STATUSES
 
@@ -49,15 +49,15 @@ def resolved(date: dt.date, moment: dt.time, timezone: str) -> dt.datetime:
 @pytest.mark.parametrize("action", ["accept", "decline", "withdraw"])
 def test_only_cancelling_can_record_unavailability(action: str) -> None:
     """Nothing else ends an agreement, so nothing else has an hour to protect."""
-    assert not records_unavailability(action, SessionRole.MENTOR, release_slot=False)
+    assert not records_unavailability(action, SessionParty.MENTOR, release_slot=False)
 
 
 def test_a_mentor_who_says_they_are_not_free_blocks_the_time() -> None:
-    assert records_unavailability("cancel", SessionRole.MENTOR, release_slot=False)
+    assert records_unavailability("cancel", SessionParty.MENTOR, release_slot=False)
 
 
 def test_a_mentor_who_says_they_are_free_blocks_nothing() -> None:
-    assert not records_unavailability("cancel", SessionRole.MENTOR, release_slot=True)
+    assert not records_unavailability("cancel", SessionParty.MENTOR, release_slot=True)
 
 
 def test_a_mentee_can_never_hold_a_mentors_hour() -> None:
@@ -67,7 +67,7 @@ def test_a_mentee_can_never_hold_a_mentors_hour() -> None:
     their answer would let book-and-cancel empty a calendar an hour at a time —
     which is what `withdrawn` once did, wearing a different status.
     """
-    assert not records_unavailability("cancel", SessionRole.MENTEE, release_slot=False)
+    assert not records_unavailability("cancel", SessionParty.MENTEE, release_slot=False)
 
 
 # --------------------------------------------------------------------------

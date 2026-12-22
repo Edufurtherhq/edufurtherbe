@@ -34,6 +34,8 @@ from dataclasses import dataclass
 from enum import StrEnum
 from uuid import UUID
 
+from app.domain.sessions import other_party
+
 __all__ = [
     "AUDIENCE",
     "CREDIT_REMINDERS",
@@ -378,10 +380,8 @@ def recipients(
         return (mentee_id,)
     if audience is Audience.BOTH:
         return (mentor_id, mentee_id)
-    if actor_id == mentor_id:
-        return (mentee_id,)
-    if actor_id == mentee_id:
-        return (mentor_id,)
+    if actor_id in (mentor_id, mentee_id):
+        return (other_party(mentor_id=mentor_id, mentee_id=mentee_id, actor_id=actor_id)[0],)
     return (mentor_id, mentee_id)
 
 

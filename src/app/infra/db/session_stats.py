@@ -100,6 +100,7 @@ from sqlalchemy.orm import aliased
 
 from app.domain.enums import ActorType, AttendanceStatus, SessionParty, SessionStatus
 from app.domain.mentor_stats import Window
+from app.domain.sessions import OTHER_SIDE
 from app.infra.db.models.sessions import Session, SessionEvent, SessionParticipant
 from app.infra.db.predicates import Bounds, during
 
@@ -134,6 +135,9 @@ __all__ = [
     "missed",
     "missed_by",
     "missed_count",
+    "other_party_of",
+    "party_column",
+    "party_of",
     "received",
 ]
 
@@ -332,8 +336,7 @@ def canceller(actor_id: Any, actor_type: Any, *, other: str | None = BY_OTHER) -
     ``other=None``."""
     as_user = actor_type == ActorType.USER
     return case(
-        (and_(as_user, actor_id == Session.mentor_id), BY_MENTOR),
-        (and_(as_user, actor_id == Session.mentee_id), BY_MENTEE),
+        *((and_(as_user, actor_id == party_column(side)), side) for side in (BY_MENTOR, BY_MENTEE)),
         else_=other,
     )
 
@@ -486,6 +489,27 @@ def party_column(side: SessionParty) -> Any:
     """The ``sessions`` column holding the party on ``side``: the one map from a
     side to its column, which every side filter and figure reads."""
     return _PARTY_COLUMNS[side]
+
+
+def party_of(user: Any) -> Any:
+    """Which party ``user`` is to the row's session, as a `SessionParty` value:
+    `domain.sessions.role_of` in SQL. The row is already scoped to a party, so
+    not the mentor means the mentee."""
+    return case(
+        (party_column(SessionParty.MENTOR) == user, literal(SessionParty.MENTOR.value)),
+        else_=literal(SessionParty.MENTEE.value),
+    )
+
+
+def other_party_of(user: Any) -> tuple[Any, Any]:
+    """The party ``user`` is not, as (their id column, their `SessionParty`
+    value): `domain.sessions.other_party` in SQL, scoped as `party_of` is."""
+    as_mentor = party_column(SessionParty.MENTOR) == user
+    mentors, mentees = OTHER_SIDE[SessionParty.MENTOR], OTHER_SIDE[SessionParty.MENTEE]
+    return (
+        case((as_mentor, party_column(mentors)), else_=party_column(mentees)),
+        case((as_mentor, literal(mentors.value)), else_=literal(mentees.value)),
+    )
 
 
 def held(user: Any, window: Bounds | None, side: SessionParty = SessionParty.MENTOR) -> Any:

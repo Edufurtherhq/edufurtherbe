@@ -45,7 +45,13 @@ import datetime as dt
 from enum import StrEnum
 
 from app.core.config import Settings
-from app.domain.enums import CallOutcome, CallProblem, MeetingProvider, SessionRole, SessionStatus
+from app.domain.enums import (
+    CallOutcome,
+    CallProblem,
+    MeetingProvider,
+    SessionParty,
+    SessionStatus,
+)
 from app.domain.sessions import CANCELLATION_CUTOFF
 
 __all__ = [
@@ -468,7 +474,7 @@ def outcome(*, mentor_attended: bool, mentee_attended: bool) -> SessionStatus:
     return SessionStatus.COMPLETED if mentor_attended and mentee_attended else SessionStatus.NO_SHOW
 
 
-def absent_party(*, mentor_attended: bool, mentee_attended: bool) -> SessionRole | None:
+def absent_party(*, mentor_attended: bool, mentee_attended: bool) -> SessionParty | None:
     """The one party who missed a session, or ``None``.
 
     ``None`` when both came, and when **both** missed: nobody can be singled
@@ -478,4 +484,4 @@ def absent_party(*, mentor_attended: bool, mentee_attended: bool) -> SessionRole
     """
     if mentor_attended == mentee_attended:
         return None
-    return SessionRole.MENTEE if mentor_attended else SessionRole.MENTOR
+    return SessionParty.MENTEE if mentor_attended else SessionParty.MENTOR

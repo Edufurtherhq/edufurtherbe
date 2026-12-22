@@ -30,17 +30,19 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from app.core.config import Settings
-from app.domain.enums import ApplicationStage, SessionReasonCode, SessionRole, SessionStatus
+from app.domain.enums import ApplicationStage, SessionParty, SessionReasonCode, SessionStatus
 
 __all__ = [
     "CANCELLATION_CUTOFF",
     "EXPIRY_GRACE",
     "EXPIRY_KIND",
     "MAX_SESSION_TYPE_OFFERINGS",
+    "OTHER_SIDE",
     "TRANSITIONS",
     "Transition",
     "first_stage",
     "named_stages",
+    "other_party",
     "records_unavailability",
     "request_deadline",
     "respond_by",
@@ -145,12 +147,12 @@ class Transition:
 
     to: SessionStatus
     #: The roles that may take this action. Two entries means either party.
-    by: frozenset[SessionRole]
+    by: frozenset[SessionParty]
     #: The states it may be taken from. A single entry today for every action,
     #: and a set because the shape has to survive `no_show` and `completed`
     #: arriving with the attendance sweep.
     allowed_from: frozenset[SessionStatus]
-    reasons: dict[SessionRole, frozenset[SessionReasonCode]]
+    reasons: dict[SessionParty, frozenset[SessionReasonCode]]
     #: Whether :data:`CANCELLATION_CUTOFF` applies. Only cancelling is close
     #: enough to a start for it to bite — a *pending* request being withdrawn
     #: was never agreed, so there is nobody about to join a call.
@@ -190,7 +192,7 @@ _MENTEE_REASONS = frozenset(
 #: value a party could otherwise assert about themselves.
 
 
-def records_unavailability(action: str, role: SessionRole, *, release_slot: bool) -> bool:
+def records_unavailability(action: str, role: SessionParty, *, release_slot: bool) -> bool:
     """Whether this transition should record the mentor as unavailable.
 
     **Only a mentor, only on `cancel`, and only when they say they are not
@@ -204,13 +206,13 @@ def records_unavailability(action: str, role: SessionRole, *, release_slot: bool
     **Withdrawing and declining never reach this**, because neither ends an
     agreement — nothing was ever on the mentor's calendar to protect.
     """
-    return action == "cancel" and role is SessionRole.MENTOR and not release_slot
+    return action == "cancel" and role is SessionParty.MENTOR and not release_slot
 
 
 TRANSITIONS: dict[str, Transition] = {
     "accept": Transition(
         to=SessionStatus.CONFIRMED,
-        by=frozenset({SessionRole.MENTOR}),
+        by=frozenset({SessionParty.MENTOR}),
         allowed_from=frozenset({SessionStatus.PENDING_MENTOR_APPROVAL}),
         # Agreeing needs no explanation, and a reason field on it would be one
         # more thing for a client to send and for policy to have to ignore.
@@ -218,24 +220,24 @@ TRANSITIONS: dict[str, Transition] = {
     ),
     "decline": Transition(
         to=SessionStatus.DECLINED,
-        by=frozenset({SessionRole.MENTOR}),
+        by=frozenset({SessionParty.MENTOR}),
         allowed_from=frozenset({SessionStatus.PENDING_MENTOR_APPROVAL}),
-        reasons={SessionRole.MENTOR: _MENTOR_REASONS},
+        reasons={SessionParty.MENTOR: _MENTOR_REASONS},
     ),
     "withdraw": Transition(
         to=SessionStatus.WITHDRAWN,
-        by=frozenset({SessionRole.MENTEE}),
+        by=frozenset({SessionParty.MENTEE}),
         allowed_from=frozenset({SessionStatus.PENDING_MENTOR_APPROVAL}),
-        reasons={SessionRole.MENTEE: _MENTEE_REASONS},
+        reasons={SessionParty.MENTEE: _MENTEE_REASONS},
     ),
     "cancel": Transition(
         to=SessionStatus.CANCELLED,
         # **The only action either party may take**, and the difference from
         # `withdraw` is the state rather than the person: a confirmed session
         # was agreed, so calling it off breaks an agreement whoever does it.
-        by=frozenset({SessionRole.MENTOR, SessionRole.MENTEE}),
+        by=frozenset({SessionParty.MENTOR, SessionParty.MENTEE}),
         allowed_from=frozenset({SessionStatus.CONFIRMED}),
-        reasons={SessionRole.MENTOR: _MENTOR_REASONS, SessionRole.MENTEE: _MENTEE_REASONS},
+        reasons={SessionParty.MENTOR: _MENTOR_REASONS, SessionParty.MENTEE: _MENTEE_REASONS},
         honours_cutoff=True,
     ),
 }
@@ -252,13 +254,24 @@ def reason_required(action: str, *, offers_another_time: bool) -> bool:
     return bool(TRANSITIONS[action].reasons) and not offers_another_time
 
 
-def role_of(*, mentor_id: object, actor_id: object) -> SessionRole:
+def role_of(*, mentor_id: object, actor_id: object) -> SessionParty:
     """Which side of a session the actor is on. The caller has already scoped
     the session to them, so not the mentor means the mentee."""
-    return SessionRole.MENTOR if mentor_id == actor_id else SessionRole.MENTEE
+    return SessionParty.MENTOR if mentor_id == actor_id else SessionParty.MENTEE
 
 
-def ending_for(status: SessionStatus, role: SessionRole) -> str:
+#: Each party's counterpart: who the other side of a session is.
+OTHER_SIDE = {SessionParty.MENTOR: SessionParty.MENTEE, SessionParty.MENTEE: SessionParty.MENTOR}
+
+
+def other_party[T](*, mentor_id: T, mentee_id: T, actor_id: object) -> tuple[T, SessionParty]:
+    """The party the actor is not: their id and their side, by :func:`role_of`,
+    so the caller has already scoped the session to the actor."""
+    side = OTHER_SIDE[role_of(mentor_id=mentor_id, actor_id=actor_id)]
+    return {SessionParty.MENTOR: mentor_id, SessionParty.MENTEE: mentee_id}[side], side
+
+
+def ending_for(status: SessionStatus, role: SessionParty) -> str:
     """The action this side takes to end a session in ``status``, read off
     :data:`TRANSITIONS`: allowed from it, theirs to take, and not `accept`,
     the one action that starts a session rather than ending it. Account

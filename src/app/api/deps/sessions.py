@@ -717,13 +717,13 @@ async def mint_call_token(
         user_id=str(user["id"]),
         user_name=str(user.get("first_name") or "Guest"),
         # The mentor hosts: on Daily an owner may admit, mute and end.
-        is_owner=bool(row["is_mentor"]),
+        is_owner=row["party"] is SessionParty.MENTOR,
         opens_at=opens,
         closes_at=closes,
         exit_url=call_exit_url(
             _configured(request).app_base_url or "",
             str(session_id),
-            is_mentor=bool(row["is_mentor"]),
+            is_mentor=row["party"] is SessionParty.MENTOR,
         ),
     )
     return token, closes

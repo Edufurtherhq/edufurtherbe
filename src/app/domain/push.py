@@ -15,10 +15,12 @@ import json
 import re
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import Literal
 from urllib.parse import urlsplit
 from uuid import UUID
 
 from app.core.config import BASE64URL_PATTERN
+from app.domain.enums import SessionParty
 from app.domain.messages import (
     CHAT_PATH,
     PENDING_REQUEST_PATH,
@@ -196,7 +198,7 @@ class SessionPush:
     urgency: str = NORMAL
     #: Who of the email's audience is pushed, when not all of them: the one
     #: who did not cause the event (ADR 0025 without the email's exception).
-    only: str | None = None
+    only: SessionParty | None = None
 
 
 #: Every session event that pushes (owner, 2026-11-07), keyed by the email it
@@ -210,7 +212,10 @@ SESSION_PUSHES: dict[Notification, SessionPush] = {
     ),
     # The email also goes to the mentee for its join link; they just booked it.
     Notification.SESSION_BOOKED: SessionPush(
-        PushType.BOOKING_REQUEST, "New booking", "{name} booked a session with you", only="mentor"
+        PushType.BOOKING_REQUEST,
+        "New booking",
+        "{name} booked a session with you",
+        only=SessionParty.MENTOR,
     ),
     Notification.REQUEST_ACCEPTED: SessionPush(
         PushType.BOOKING_RESPONSE, "Booking accepted", "{name} accepted your booking"
@@ -246,7 +251,10 @@ MOVED_PUSHES: dict[Notification, SessionPush] = {
         PENDING_REQUEST_PATH,
     ),
     Notification.SESSION_BOOKED: SessionPush(
-        PushType.SESSION_CHANGED, "Session rescheduled", "{name} moved your session", only="mentor"
+        PushType.SESSION_CHANGED,
+        "Session rescheduled",
+        "{name} moved your session",
+        only=SessionParty.MENTOR,
     ),
 }
 
@@ -289,7 +297,10 @@ def push_event(value: str) -> Notification | SessionAlert:
 
 
 def session_push_spec(
-    notification: Notification | SessionAlert, *, recipient_role: str, moved: bool
+    notification: Notification | SessionAlert,
+    *,
+    recipient_role: SessionParty | Literal[""],
+    moved: bool,
 ) -> SessionPush | None:
     """What a session event pushes to a party in this role, or `None`: the one
     rule of who is pushed, read when the row is queued and when it is sent."""
