@@ -17,9 +17,10 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from typing import Literal
 
 from app.domain.credits import INVITE_NEXT
-from app.domain.enums import EmailLine
+from app.domain.enums import EmailLine, SessionParty
 from app.domain.message_emails import ONE_MESSAGE, TWO_FROM_ONE, TWO_FROM_TWO
 from app.domain.notifications import Notification
 
@@ -152,12 +153,12 @@ def _l(subject: str, heading: str, button: tuple[str, str]) -> EmailLines:
 #: carries as ``line_case`` (the unread email's three).
 LINES: dict[Notification, dict[str, EmailLines]] = {
     N.SESSION_BOOKED: {
-        "mentor": _l(
+        SessionParty.MENTOR: _l(
             "New session booked with {menteeName}",
             "{menteeName} booked a session with you",
             _VIEW_SESSION,
         ),
-        "mentee": _l(
+        SessionParty.MENTEE: _l(
             "Your session with {mentorName} is booked",
             "You're booked with {mentorName}",
             _VIEW_SESSION,
@@ -339,7 +340,7 @@ def group_of(notification: Notification) -> frozenset[Notification]:
     return frozenset()
 
 
-def case_for(notification: Notification, case: str, role: str) -> str | None:
+def case_for(notification: Notification, case: str, role: SessionParty | Literal[""]) -> str | None:
     """Which of this email's cases a copy uses: its carried case, else the
     recipient's side, else the email's own. ``None`` outside every group."""
     found = LINES.get(notification)
@@ -351,7 +352,9 @@ def case_for(notification: Notification, case: str, role: str) -> str | None:
     return None
 
 
-def lines_for(notification: Notification, case: str, role: str) -> EmailLines | None:
+def lines_for(
+    notification: Notification, case: str, role: SessionParty | Literal[""]
+) -> EmailLines | None:
     """The default lines for this copy (`case_for`), or ``None``."""
     key = case_for(notification, case, role)
     return None if key is None else LINES[notification][key]

@@ -8,7 +8,7 @@ import pytest
 
 from app.core.config import Settings
 from app.domain.attendance import absent_party
-from app.domain.enums import CreditReason, SessionRole, SessionStatus
+from app.domain.enums import CreditReason, SessionParty, SessionStatus
 from app.domain.refunds import (
     RefundPolicy,
     never_agreed_refund,
@@ -23,7 +23,7 @@ POLICY = refund_policy(Settings(_env_file=None))  # type: ignore[call-arg]
 NOTICE = POLICY.mentee_cancel_notice
 
 
-def cancelled(actor: SessionRole | None, notice: dt.timedelta) -> CreditReason | None:
+def cancelled(actor: SessionParty | None, notice: dt.timedelta) -> CreditReason | None:
     return transition_refund(
         SessionStatus.CANCELLED, actor=actor, starts_at=NOW + notice, now=NOW, policy=POLICY
     )
@@ -34,22 +34,23 @@ def test_the_mentee_notice_is_twelve_hours() -> None:
 
 
 def test_a_mentee_cancelling_at_exactly_the_notice_is_refunded() -> None:
-    assert cancelled(SessionRole.MENTEE, NOTICE) is CreditReason.SESSION_CANCELLED_REFUND
+    assert cancelled(SessionParty.MENTEE, NOTICE) is CreditReason.SESSION_CANCELLED_REFUND
 
 
 def test_a_mentee_cancelling_one_second_inside_the_notice_is_not() -> None:
-    assert cancelled(SessionRole.MENTEE, NOTICE - dt.timedelta(seconds=1)) is None
+    assert cancelled(SessionParty.MENTEE, NOTICE - dt.timedelta(seconds=1)) is None
 
 
 def test_a_mentee_cancelling_well_ahead_is_refunded() -> None:
     assert (
-        cancelled(SessionRole.MENTEE, dt.timedelta(days=3)) is CreditReason.SESSION_CANCELLED_REFUND
+        cancelled(SessionParty.MENTEE, dt.timedelta(days=3))
+        is CreditReason.SESSION_CANCELLED_REFUND
     )
 
 
 @pytest.mark.parametrize("notice", [dt.timedelta(minutes=11), dt.timedelta(days=3)])
 def test_a_mentor_cancelling_always_refunds(notice: dt.timedelta) -> None:
-    assert cancelled(SessionRole.MENTOR, notice) is CreditReason.SESSION_CANCELLED_REFUND
+    assert cancelled(SessionParty.MENTOR, notice) is CreditReason.SESSION_CANCELLED_REFUND
 
 
 def test_nobody_else_cancelling_refunds() -> None:
@@ -69,7 +70,11 @@ def test_a_request_that_never_became_a_session_refunds(to: SessionStatus) -> Non
 def test_accepting_refunds_nothing() -> None:
     assert (
         transition_refund(
-            SessionStatus.CONFIRMED, actor=SessionRole.MENTOR, starts_at=NOW, now=NOW, policy=POLICY
+            SessionStatus.CONFIRMED,
+            actor=SessionParty.MENTOR,
+            starts_at=NOW,
+            now=NOW,
+            policy=POLICY,
         )
         is None
     )
@@ -80,7 +85,7 @@ def test_the_window_is_a_parameter() -> None:
     assert (
         transition_refund(
             SessionStatus.CANCELLED,
-            actor=SessionRole.MENTEE,
+            actor=SessionParty.MENTEE,
             starts_at=NOW + dt.timedelta(hours=7),
             now=NOW,
             policy=six,
@@ -107,14 +112,14 @@ def test_only_a_mentor_no_show_refunds(
 @pytest.mark.parametrize(
     ("mentor_attended", "mentee_attended", "expected"),
     [
-        (False, True, SessionRole.MENTOR),
-        (True, False, SessionRole.MENTEE),
+        (False, True, SessionParty.MENTOR),
+        (True, False, SessionParty.MENTEE),
         (False, False, None),
         (True, True, None),
     ],
 )
 def test_the_absent_party_is_named_only_when_one_missed(
-    mentor_attended: bool, mentee_attended: bool, expected: SessionRole | None
+    mentor_attended: bool, mentee_attended: bool, expected: SessionParty | None
 ) -> None:
     assert (
         absent_party(mentor_attended=mentor_attended, mentee_attended=mentee_attended) is expected

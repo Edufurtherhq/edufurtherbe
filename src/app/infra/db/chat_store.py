@@ -60,6 +60,8 @@ from app.infra.db.pending_requests import upcoming_session
 from app.infra.db.predicates import LIVE, mentor_paused, name_like
 from app.infra.db.public_visibility import mentor_is_live
 from app.infra.db.qualifications import top_qualification
+from app.infra.db.session_stats import other_party_of
+from app.infra.db.session_store import is_a_party
 
 __all__ = [
     "FILE_COLUMNS",
@@ -133,16 +135,12 @@ def connections(me: UUID, other: UUID | None = None) -> Any:
     claiming a slot, so its time is the session's `created_at`);
     ``session_role`` what they were in that booking.
     """
-    as_mentor = Session.mentor_id == me
-    person = case((as_mentor, Session.mentee_id), else_=Session.mentor_id)
-    their_role = case(
-        (as_mentor, literal(SessionParty.MENTEE.value)), else_=literal(SessionParty.MENTOR.value)
-    )
+    person, their_role = other_party_of(me)
     newest_role = func.array_agg(
         aggregate_order_by(their_role, Session.created_at.desc(), Session.id.desc()),
         type_=ARRAY(Text),
     )[1]
-    scope = between(me, other) if other is not None else or_(as_mentor, Session.mentee_id == me)
+    scope = between(me, other) if other is not None else is_a_party(me)
     return (
         select(
             person.label("other_id"),

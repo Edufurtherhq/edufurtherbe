@@ -18,7 +18,7 @@ import datetime as dt
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import and_, case, func, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.admin_sessions import (
@@ -44,7 +44,7 @@ from app.infra.db.models.sessions import (
 )
 from app.infra.db.pending_requests import request_deadline
 from app.infra.db.predicates import moved_on, person_like, session_ends
-from app.infra.db.session_stats import actor_side, party_column
+from app.infra.db.session_stats import actor_side, party_column, party_of
 from app.infra.db.session_store import (
     EVENT_COLUMNS,
     MENTEE_USER,
@@ -330,10 +330,7 @@ async def _timeline(
         select(
             Session.id,
             Session.moved_to_meet_at,
-            case(
-                (Session.moved_to_meet_by == Session.mentor_id, SessionRole.MENTOR.value),
-                else_=SessionRole.MENTEE.value,
-            ),
+            party_of(Session.moved_to_meet_by),
         ).where(Session.id.in_(chain), Session.moved_to_meet_at.is_not(None))
     )
     for moved_id, moved_at, by in moves:

@@ -20,7 +20,7 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import case, insert, literal, or_, select
+from sqlalchemy import insert, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -30,10 +30,10 @@ from app.core.errors import (
     NotFoundError,
     SessionNotMissedError,
 )
-from app.domain.enums import MissedReason, SessionRole
+from app.domain.enums import MissedReason
 from app.infra.db.models.missed_reasons import SessionMissedReason
 from app.infra.db.models.sessions import Session
-from app.infra.db.session_stats import missed_by
+from app.infra.db.session_stats import missed_by, party_of
 from app.infra.db.session_store import is_a_party
 
 __all__ = ["ONE_PER_PARTY", "missed_reason_rows", "missed_reasons_of", "send_missed_reason"]
@@ -117,13 +117,7 @@ def missed_reason_rows(*filters: Any) -> Any:
             SessionMissedReason.session_id,
             SessionMissedReason.user_id,
             # The writer only accepts a party, so the sender is one side or the other.
-            case(
-                (
-                    SessionMissedReason.user_id == Session.mentor_id,
-                    literal(SessionRole.MENTOR.value),
-                ),
-                else_=literal(SessionRole.MENTEE.value),
-            ).label("role"),
+            party_of(SessionMissedReason.user_id).label("role"),
             *_READ,
         )
         .join(Session, Session.id == SessionMissedReason.session_id)

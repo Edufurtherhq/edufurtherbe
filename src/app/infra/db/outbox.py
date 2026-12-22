@@ -51,6 +51,7 @@ from app.core.config import Settings, get_settings
 from app.core.errors import ConfigurationError, UpstreamError
 from app.domain.analytics_events import MENTOR_COUNTERPARTS, AnalyticsEvent, analytics_event
 from app.domain.email_lines import OWNED_BY
+from app.domain.enums import SessionParty
 from app.domain.member_sync import MemberAudiences
 from app.domain.message_emails import MESSAGE_EMAILS
 from app.domain.messages import DELETED_PARTY_LABELS, MessageContext
@@ -64,6 +65,7 @@ from app.domain.push import (
     session_push,
     session_push_spec,
 )
+from app.domain.sessions import OTHER_SIDE, other_party, role_of
 from app.infra.clients.emailit_audiences import (
     AudienceOutcome,
     AudiencesPort,
@@ -400,7 +402,7 @@ async def _push_rows(
         if recipient_id in browsers
         and session_push_spec(
             notification,
-            recipient_role="mentor" if recipient_id == found.mentor_id else "mentee",
+            recipient_role=role_of(mentor_id=found.mentor_id, actor_id=recipient_id),
             moved=found.rescheduled_from_session_id is not None,
         )
         is not None
@@ -808,11 +810,10 @@ async def _push(
     ).one_or_none()
     if found is None:  # pragma: no cover - the row is written with the session
         return "skipped", "no session"
-    role, other, other_role = (
-        ("mentor", found.mentee_id, "mentee")
-        if recipient == found.mentor_id
-        else ("mentee", found.mentor_id, "mentor")
+    other, other_role = other_party(
+        mentor_id=found.mentor_id, mentee_id=found.mentee_id, actor_id=recipient
     )
+    role = OTHER_SIDE[other_role]
     notification = push_event(str(row["event_type"]))
     spec = session_push_spec(
         notification,
@@ -1025,11 +1026,11 @@ async def _context_for(
         # application notice to the admins deciding it, both naming the mentor.
         # A deleted applicant reads as "your mentor", as a session party does.
         named = _party_name(
-            await _names_for(session, (row["entity_id"],)), row["entity_id"], "mentor"
+            await _names_for(session, (row["entity_id"],)), row["entity_id"], SessionParty.MENTOR
         )
         # The mentor is the recipient of their own reminder, not of the notice
         # the admins get.
-        base["recipient_role"] = "mentor" if recipient == row["entity_id"] else ""
+        base["recipient_role"] = SessionParty.MENTOR if recipient == row["entity_id"] else ""
         return MessageContext(mentor_name=named, mentee_name="", **base)  # type: ignore[arg-type]
     if str(row["entity_type"]) == THANK_YOU_INVITE:
         return await _thank_you_context(session, row["entity_id"], base)
@@ -1086,8 +1087,8 @@ async def _context_for(
         recipient_name=parties.get(recipient, nobody)[0],
         recipient_timezone=parties.get(recipient, nobody)[1],
         recipient_first_name=parties.get(recipient, nobody)[2],
-        mentor_name=_party_name(parties, found["mentor_id"], "mentor"),
-        mentee_name=_party_name(parties, found["mentee_id"], "mentee"),
+        mentor_name=_party_name(parties, found["mentor_id"], SessionParty.MENTOR),
+        mentee_name=_party_name(parties, found["mentee_id"], SessionParty.MENTEE),
         starts_at=found["starts_at"],
         topic=found["topic"],
         session_type_name=found["session_type_name"],
@@ -1100,11 +1101,10 @@ async def _context_for(
         extras=extras,
         notification=notification,
         line_overrides=overrides.get(str(notification), {}),
+        # A recipient who is neither party (an admin's copy) has no side.
         recipient_role=(
-            "mentor"
-            if recipient == found["mentor_id"]
-            else "mentee"
-            if recipient == found["mentee_id"]
+            role_of(mentor_id=found["mentor_id"], actor_id=recipient)
+            if recipient in (found["mentor_id"], found["mentee_id"])
             else ""
         ),
     )
@@ -1134,8 +1134,8 @@ async def _thank_you_context(
     people = await _names_for(session, (mentee_id, mentor_id))
     base["extras"] |= {"invite_id": str(invite_id), "clip_seconds": str(seconds or "")}
     return MessageContext(
-        mentor_name=_party_name(people, mentor_id, "mentor"),
-        mentee_name=_party_name(people, mentee_id, "mentee"),
+        mentor_name=_party_name(people, mentor_id, SessionParty.MENTOR),
+        mentee_name=_party_name(people, mentee_id, SessionParty.MENTEE),
         **base,
     )
 
@@ -1153,7 +1153,9 @@ VENUE_LABELS = {
 }
 
 
-def _party_name(people: dict[UUID, tuple[str, str, str | None]], user_id: UUID, role: str) -> str:
+def _party_name(
+    people: dict[UUID, tuple[str, str, str | None]], user_id: UUID, role: SessionParty
+) -> str:
     """A session party's name, or "your mentor" / "your mentee" once they are gone.
 
     Absent from ``people`` means `_names_for` did not see them live: the account

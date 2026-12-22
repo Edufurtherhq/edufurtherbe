@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from uuid import UUID
 
-from app.domain.enums import SessionReasonCode, SessionRole, SessionStatus
+from app.domain.enums import SessionParty, SessionReasonCode, SessionStatus
 from app.domain.sessions import TRANSITIONS
 
 __all__ = [
@@ -130,7 +130,7 @@ _ENTERED = {
 _MOVE_ENDINGS = frozenset(
     rule.to
     for rule in TRANSITIONS.values()
-    if SessionRole.MENTEE in rule.by and rule.to != SessionStatus.CONFIRMED
+    if SessionParty.MENTEE in rule.by and rule.to != SessionStatus.CONFIRMED
 )
 
 
