@@ -14,13 +14,13 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.test_api_booking import a_bookable_offering, a_mentee
-from tests.integration.test_api_credit_refunds import drain, mentor_token
+from tests.integration.test_api_credit_refunds import mentor_token
 
 from app.core.config import Settings
 from app.domain.credits import credit_ladder, end_of_month
 from app.infra.db.credit_store import CreditSummary, get_credit_summary
 from app.infra.db.engine import create_session_factory
-from conftest import A_REASON
+from conftest import A_REASON, add_lot
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
@@ -38,13 +38,9 @@ SECOND = THIS_MONTH_END - _LEFT / 3
 async def paid_from(
     engine: AsyncEngine, mentee: UUID, source: str, expires: dt.datetime | None
 ) -> None:
-    """Make the mentee's only credit one of ``source``."""
+    """Give an unfunded mentee one credit, of ``source``."""
     async with engine.begin() as conn:
-        await conn.execute(
-            text("UPDATE credit_lots SET source = :s, expires_at = :e WHERE user_id = :u"),
-            {"s": source, "e": expires, "u": mentee},
-        )
-    await drain(engine, mentee, leave=1)
+        await add_lot(conn, mentee, source=source, granted=1, expires_at=expires)
 
 
 async def book_then_decline(
@@ -62,7 +58,7 @@ async def book_then_decline(
             ),
             {"u": mentor},
         )
-    mentee, token = await a_mentee(engine, tag)
+    mentee, token = await a_mentee(engine, tag, funded=False)
     await paid_from(engine, mentee, source, expires)
 
     slots = await client.get(
@@ -125,28 +121,10 @@ async def test_two_refunds_each_go_back_to_their_own_part(
     refuses a ledger row whose user is not that session's mentee, so another
     user's debit on the same session cannot be written.
     """
-    mentee, token = await a_mentee(db_engine, "bk-both")
+    mentee, token = await a_mentee(db_engine, "bk-both", funded=False)
     async with db_engine.begin() as conn:
-        await conn.execute(
-            text(
-                "UPDATE credit_lots SET source = 'monthly_free', expires_at = :e WHERE user_id = :u"
-            ),
-            {"e": FIRST, "u": mentee},
-        )
-        await conn.execute(
-            text(
-                "UPDATE credit_lots SET quantity_granted = 1, quantity_remaining = 1 "
-                "WHERE user_id = :u"
-            ),
-            {"u": mentee},
-        )
-        await conn.execute(
-            text(
-                "INSERT INTO credit_lots (user_id, source, quantity_granted, quantity_remaining, "
-                "expires_at) VALUES (:u, 'admin_grant', 1, 1, :later)"
-            ),
-            {"u": mentee, "later": SECOND},
-        )
+        await add_lot(conn, mentee, source="monthly_free", granted=1, expires_at=FIRST)
+        await add_lot(conn, mentee, source="admin_grant", granted=1, expires_at=SECOND)
     _, other_token = await a_mentee(db_engine, "bk-both-other")
 
     # Spending takes the soonest expiry. The monthly credit (FIRST) pays the

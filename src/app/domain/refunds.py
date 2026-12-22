@@ -32,7 +32,8 @@ from dataclasses import dataclass
 
 from app.core.config import Settings
 from app.domain.attendance import absent_party
-from app.domain.enums import CreditReason, SessionRole, SessionStatus
+from app.domain.enums import CreditReason, SessionParty, SessionStatus
+from app.domain.sessions import NEVER_AGREED
 
 __all__ = [
     "RefundPolicy",
@@ -64,20 +65,6 @@ def refund_policy(settings: Settings) -> RefundPolicy:
     )
 
 
-#: Terminal statuses for a request that never became a session.
-NEVER_AGREED = frozenset({SessionStatus.DECLINED, SessionStatus.WITHDRAWN, SessionStatus.EXPIRED})
-
-#: Sessions that were booked: every status but a request still waiting and one
-#: that ended without being agreed (`NEVER_AGREED`), so a new status lands on
-#: one side of both rules at once. The admin drawer counts these, and a chat's
-#: M0 connection is one of them (`domain.chats.CONNECTING_STATUSES`).
-BOOKED_STATUSES = tuple(
-    status
-    for status in SessionStatus
-    if status not in NEVER_AGREED and status != SessionStatus.PENDING_MENTOR_APPROVAL
-)
-
-
 def never_agreed_refund(to: SessionStatus) -> CreditReason | None:
     """The refund for a request that ended without becoming a session: always,
     whoever ended it and whenever. Needs no clock, which is why the expiry sweep
@@ -88,7 +75,7 @@ def never_agreed_refund(to: SessionStatus) -> CreditReason | None:
 def transition_refund(
     to: SessionStatus,
     *,
-    actor: SessionRole | None,
+    actor: SessionParty | None,
     starts_at: dt.datetime,
     now: dt.datetime,
     policy: RefundPolicy,
@@ -101,9 +88,9 @@ def transition_refund(
         return owed
     if to is not SessionStatus.CANCELLED:
         return None
-    if actor is SessionRole.MENTOR:
+    if actor is SessionParty.MENTOR:
         return CreditReason.SESSION_CANCELLED_REFUND
-    if actor is SessionRole.MENTEE and starts_at - now >= policy.mentee_cancel_notice:
+    if actor is SessionParty.MENTEE and starts_at - now >= policy.mentee_cancel_notice:
         return CreditReason.SESSION_CANCELLED_REFUND
     return None
 
@@ -111,6 +98,9 @@ def transition_refund(
 def no_show_refund(*, mentor_came: bool, mentee_came: bool) -> CreditReason | None:
     """The refund a settled session owes the mentee: only when the mentor alone
     was absent, as :func:`app.domain.attendance.absent_party` decides it."""
-    if absent_party(mentor_attended=mentor_came, mentee_attended=mentee_came) is SessionRole.MENTOR:
+    if (
+        absent_party(mentor_attended=mentor_came, mentee_attended=mentee_came)
+        is SessionParty.MENTOR
+    ):
         return CreditReason.SESSION_NO_SHOW_REFUND
     return None

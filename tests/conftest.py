@@ -13,7 +13,7 @@ import zipfile
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from enum import Enum, auto
 from pathlib import Path
 from types import ModuleType
@@ -1206,6 +1206,143 @@ async def finish_onboarding(conn: Any, user_id: Any) -> None:
     )
 
 
+async def move_credits(
+    conn: Any,
+    user_id: Any,
+    lot_id: Any,
+    *,
+    delta: int,
+    reason: str,
+    session_id: Any = None,
+    at: datetime | None = None,
+) -> Any:
+    """One ledger row on an existing lot, **and the lot's balance moved by it**,
+    in one statement pair as the writers do. Returns the row's id.
+
+    The one way a test moves credits on a lot it already holds. `at` defaults
+    to `clock_timestamp()`, which is later than the `now()` a grant in the
+    same transaction carries.
+    """
+    row_id = (
+        await conn.execute(
+            text(
+                "INSERT INTO credit_transactions "
+                "(user_id, credit_lot_id, delta, reason, session_id, created_at) "
+                "VALUES (:u, :lot, :d, :reason, :session, "
+                "COALESCE(CAST(:at AS timestamptz), clock_timestamp())) RETURNING id"
+            ),
+            {
+                "u": user_id,
+                "lot": lot_id,
+                "d": delta,
+                "reason": reason,
+                "session": session_id,
+                "at": at,
+            },
+        )
+    ).scalar_one()
+    await conn.execute(
+        text(
+            "UPDATE credit_lots SET quantity_remaining = quantity_remaining + :d "
+            "WHERE id = :lot AND user_id = :u"
+        ),
+        {"u": user_id, "lot": lot_id, "d": delta},
+    )
+    return row_id
+
+
+async def add_lot(
+    conn: Any,
+    user_id: Any,
+    *,
+    source: str = "opening_balance",
+    granted: int = TEST_CREDITS,
+    remaining: int | None = None,
+    expires_at: datetime | None = None,
+    reason: str = "grant",
+    session_id: Any = None,
+    granted_at: datetime | None = None,
+    spent_on: Any = None,
+    spent_at: datetime | None = None,
+) -> Any:
+    """A credit lot **and the ledger rows that explain it**, as the writers
+    leave them. The one way a test writes a lot; returns its id.
+
+    **The creation row always.** A lot without one is a balance that rose with
+    nothing saying why, the state D8 chose a ledger over a counter to prevent.
+    It grants `granted` under `reason`: `grant` by default, or a refund's
+    reason with the `session_id` it names, which is how a refund lot links to
+    the lot it replaces. The lot and the row are stamped `granted_at` when
+    given.
+
+    **A lot is born full**, and `remaining` below `granted` spends the rest
+    through :func:`move_credits`, so the ledger sums to `remaining`:
+
+    - with `spent_on`, one `session_booked` debit of one credit per credit
+      spent, naming that session, as the booking writer does;
+    - without it, one `lot_expired` row for the difference. With `remaining`
+      0 that is the expiry sweep's own row. **With `remaining` above 0 no
+      writer produces it**: it stands in for spends that had a session, for a
+      test that has none to name.
+
+    **The debit comes after the grant.** It defaults to one second after
+    `granted_at`, or to `clock_timestamp()` when the grant is at transaction
+    time; a `spent_at` needs a `granted_at` before it, so the two cannot
+    invert. Two rows sharing a `created_at` sort by `id`, random within a
+    millisecond.
+    """
+    left = granted if remaining is None else remaining
+    if spent_on is not None and left == granted:
+        raise ValueError("spent_on names a session, but remaining spends nothing")
+    if spent_at is not None and (granted_at is None or spent_at <= granted_at):
+        raise ValueError("spent_at needs an earlier granted_at")
+    if spent_at is None and granted_at is not None:
+        spent_at = granted_at + timedelta(seconds=1)
+    lot_id = (
+        await conn.execute(
+            text(
+                "INSERT INTO credit_lots (user_id, source, quantity_granted, "
+                "quantity_remaining, expires_at, created_at) "
+                "VALUES (:u, :s, :g, :g, :e, COALESCE(CAST(:at AS timestamptz), now())) "
+                "RETURNING id"
+            ),
+            {"u": user_id, "s": source, "g": granted, "e": expires_at, "at": granted_at},
+        )
+    ).scalar_one()
+    await conn.execute(
+        text(
+            "INSERT INTO credit_transactions "
+            "(user_id, credit_lot_id, delta, reason, session_id, created_at) "
+            "VALUES (:u, :lot, :d, :reason, :session, "
+            "COALESCE(CAST(:at AS timestamptz), now()))"
+        ),
+        {
+            "u": user_id,
+            "lot": lot_id,
+            "d": granted,
+            "reason": reason,
+            "session": session_id,
+            "at": granted_at,
+        },
+    )
+    if spent_on is not None:
+        for _ in range(granted - left):
+            await move_credits(
+                conn,
+                user_id,
+                lot_id,
+                delta=-1,
+                reason="session_booked",
+                session_id=spent_on,
+                at=spent_at,
+            )
+    elif left < granted:
+        await move_credits(
+            conn, user_id, lot_id, delta=left - granted, reason="lot_expired", at=spent_at
+        )
+    return lot_id
+
+
 async def fund(
     conn: Any, user_id: Any, quantity: int = TEST_CREDITS, *, onboard: bool = True
 ) -> None:
@@ -1228,29 +1365,7 @@ async def fund(
     and the only one whose quantity is arbitrary. Using `monthly_free` would tie
     every test to the monthly grant and make raising it a test-wide edit.
     """
-    lot_id = (
-        await conn.execute(
-            text(
-                "INSERT INTO credit_lots "
-                "(user_id, source, quantity_granted, quantity_remaining, expires_at) "
-                "VALUES (:u, 'opening_balance', :q, :q, NULL) RETURNING id"
-            ),
-            {"u": user_id, "q": quantity},
-        )
-    ).scalar_one()
-
-    # **The ledger row too.** A lot without one is a balance that rose with
-    # nothing saying why — the state D8 chose a ledger over a counter to
-    # prevent — and every test that reconciles the two would be reconciling
-    # against a fixture that had already broken the rule.
-    await conn.execute(
-        text(
-            "INSERT INTO credit_transactions "
-            "(user_id, credit_lot_id, delta, reason, session_id) "
-            "VALUES (:u, :lot, :q, 'grant', NULL)"
-        ),
-        {"u": user_id, "lot": lot_id, "q": quantity},
-    )
+    await add_lot(conn, user_id, granted=quantity)
     if onboard:
         await finish_onboarding(conn, user_id)
 
@@ -1259,22 +1374,14 @@ async def fund_by_auth(conn: Any, auth_id: Any, quantity: int = TEST_CREDITS) ->
     """:func:`fund`, for a caller that has the Supabase id rather than ours.
 
     Several booking tests insert their mentee without capturing the returned
-    id. Selecting it back inside the insert keeps this a one-line change at
-    those call sites — restructuring their inserts to capture an id they never
-    otherwise use would be a larger edit for no gain.
+    id. Looking it up here keeps this a one-line change at those call sites.
+    **Through `fund`, not beside it**: a second copy of the insert once
+    skipped the ledger row `fund` writes.
     """
-    await conn.execute(
-        text(
-            "INSERT INTO credit_lots "
-            "(user_id, source, quantity_granted, quantity_remaining, expires_at) "
-            "SELECT id, 'opening_balance', :q, :q, NULL FROM users WHERE auth_id = :a"
-        ),
-        {"a": auth_id, "q": quantity},
-    )
     user_id = (
         await conn.execute(text("SELECT id FROM users WHERE auth_id = :a"), {"a": auth_id})
     ).scalar_one()
-    await finish_onboarding(conn, user_id)
+    await fund(conn, user_id, quantity)
 
 
 @pytest.fixture

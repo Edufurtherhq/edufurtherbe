@@ -44,7 +44,7 @@ from sqlalchemy import Select, and_, case, func, literal, or_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from app.domain.enums import SessionRole, SessionStatus
+from app.domain.enums import SessionParty, SessionStatus
 from app.infra.db import keyset
 from app.infra.db.holds import active_hold
 from app.infra.db.models.missed_reasons import SessionMissedReason
@@ -62,6 +62,7 @@ from app.infra.db.session_stats import (
     attendance_sessions,
     canceller,
     newest_cancellation,
+    party_column,
 )
 
 __all__ = [
@@ -196,6 +197,20 @@ MENTEE_QUALIFICATION = top_qualification(MENTEE_USER.id, name="mentee_qualificat
 #: since a missing row is not an arrival.
 
 
+#: The participant fields a session read carries for each party, by the label
+#: suffix after ``mentor_`` or ``mentee_``: attendance, the presses Daily has not
+#: answered (decision 392) and what the call page reported (decision 393), all
+#: for `entry_trouble`.
+PARTICIPANT_READS = (
+    ("joined_at", SessionParticipant.joined_at),
+    ("in_room_at", SessionParticipant.in_room_at),
+    ("attendance_status", SessionParticipant.attendance_status),
+    ("entry_attempts", SessionParticipant.entry_attempts),
+    ("entry_pending_since", SessionParticipant.entry_pending_since),
+    ("call_trouble", SessionParticipant.call_trouble_type),
+)
+
+
 def party_attendance(side: Any, column: Any, label: str) -> Any:
     """One column of ``side``'s participant row, correlated on the session, so
     a page is not multiplied."""
@@ -241,36 +256,18 @@ PARTY_COLUMNS = (
     MENTOR_QUALIFICATION.c.institution.label("mentor_institution"),
     MENTEE_QUALIFICATION.c.degree.label("mentee_degree"),
     MENTEE_QUALIFICATION.c.institution.label("mentee_institution"),
-    party_attendance(Session.mentor_id, SessionParticipant.joined_at, "mentor_joined_at"),
-    party_attendance(Session.mentor_id, SessionParticipant.in_room_at, "mentor_in_room_at"),
-    party_attendance(
-        Session.mentor_id, SessionParticipant.attendance_status, "mentor_attendance_status"
-    ),
-    party_attendance(Session.mentee_id, SessionParticipant.joined_at, "mentee_joined_at"),
-    party_attendance(Session.mentee_id, SessionParticipant.in_room_at, "mentee_in_room_at"),
-    party_attendance(
-        Session.mentee_id, SessionParticipant.attendance_status, "mentee_attendance_status"
-    ),
-    # Presses Daily has not answered (decision 392), for `entry_trouble`.
-    party_attendance(Session.mentor_id, SessionParticipant.entry_attempts, "mentor_entry_attempts"),
-    party_attendance(
-        Session.mentor_id, SessionParticipant.entry_pending_since, "mentor_entry_pending_since"
-    ),
-    party_attendance(Session.mentee_id, SessionParticipant.entry_attempts, "mentee_entry_attempts"),
-    party_attendance(
-        Session.mentee_id, SessionParticipant.entry_pending_since, "mentee_entry_pending_since"
-    ),
-    # What the call page reported (decision 393), for `entry_trouble` too.
-    party_attendance(
-        Session.mentor_id, SessionParticipant.call_trouble_type, "mentor_call_trouble"
-    ),
-    party_attendance(
-        Session.mentee_id, SessionParticipant.call_trouble_type, "mentee_call_trouble"
+    # Each party's participant row, one correlated column per field.
+    *(
+        party_attendance(party_column(party), column, f"{party}_{name}")
+        for party in SessionParty
+        for name, column in PARTICIPANT_READS
     ),
     # Who is in the Daily room now (#394), an `EXISTS` per side for the same
     # reason as attendance: a join would multiply the page's rows.
-    in_room(Session.mentor_id, "mentor_in_room", party_left=MENTOR_USER.id.is_(None)),
-    in_room(Session.mentee_id, "mentee_in_room", party_left=MENTEE_USER.id.is_(None)),
+    *(
+        in_room(party_column(party), f"{party}_in_room", party_left=user.id.is_(None))
+        for party, user in ((SessionParty.MENTOR, MENTOR_USER), (SessionParty.MENTEE, MENTEE_USER))
+    ),
 )
 
 
@@ -371,21 +368,15 @@ def is_a_party(viewer_id: UUID) -> Any:
     return or_(Session.mentor_id == viewer_id, Session.mentee_id == viewer_id)
 
 
-#: The sides a session list can be narrowed to, and the column that says so.
-#: Exhaustive on purpose: `SessionRole` has `observer` too, which no session
-#: column holds, so it is not a side a list can ask for.
-_SIDES = {SessionRole.MENTOR: Session.mentor_id, SessionRole.MENTEE: Session.mentee_id}
-
-
-def _on_side(viewer_id: UUID, side: SessionRole) -> Any:
+def _on_side(viewer_id: UUID, side: SessionParty) -> Any:
     """Sessions where the viewer is on ``side``: mentoring or being mentored.
 
     A narrower form of :func:`is_a_party`, used **instead of** it when a side is
     asked for, so the read stays scoped to the viewer in the query and the
-    planner sees one column rather than an `OR`. Any role but the two is a
-    `KeyError`, never a silent fall-through.
+    planner sees one column rather than an `OR`. The type has only the two
+    parties, so there is no third side to fall through to.
     """
-    return _SIDES[side] == viewer_id
+    return party_column(side) == viewer_id
 
 
 async def list_sessions(
@@ -399,7 +390,7 @@ async def list_sessions(
     starts_before: dt.datetime | None = None,
     statuses: Sequence[str] = (),
     ascending: bool = False,
-    side: SessionRole | None = None,
+    side: SessionParty | None = None,
 ) -> tuple[list[dict[str, Any]], bool]:
     """Every session one user is a party to, newest first unless ``ascending``.
 

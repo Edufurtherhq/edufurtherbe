@@ -31,8 +31,11 @@ _NOT_CODE = {
 }
 
 
-def _docstring_lines(tree: ast.Module) -> set[int]:
-    lines: set[int] = set()
+def docstrings(tree: ast.AST) -> list[ast.Constant]:
+    """Every docstring in `tree`: a module's, a class's or a function's first
+    statement when it is a string. Shared with `check_duplicates`, which skips
+    them as prose."""
+    found: list[ast.Constant] = []
     for node in ast.walk(tree):
         if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
             first = node.body[0] if node.body else None
@@ -41,7 +44,14 @@ def _docstring_lines(tree: ast.Module) -> set[int]:
                 and isinstance(first.value, ast.Constant)
                 and isinstance(first.value.value, str)
             ):
-                lines.update(range(first.lineno, (first.end_lineno or first.lineno) + 1))
+                found.append(first.value)
+    return found
+
+
+def _docstring_lines(tree: ast.Module) -> set[int]:
+    lines: set[int] = set()
+    for doc in docstrings(tree):
+        lines.update(range(doc.lineno, (doc.end_lineno or doc.lineno) + 1))
     return lines
 
 
@@ -56,8 +66,9 @@ def code_lines(source: str) -> int:
     return len(lines - docstrings)
 
 
-def files(root: Path) -> Iterable[Path]:
-    for top in SCOPE:
+def files(root: Path, scope: Iterable[str] = SCOPE) -> Iterable[Path]:
+    """Every Python file under `scope`, in a stable order."""
+    for top in scope:
         yield from sorted((root / top).rglob("*.py"))
 
 

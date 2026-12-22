@@ -46,8 +46,11 @@ pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 URL = "/api/v1/sessions"
 
 
-async def a_mentee(engine: AsyncEngine, tag: str) -> tuple[UUID, dict[str, str]]:
-    """A mentee and the headers that authenticate them.
+async def a_mentee(
+    engine: AsyncEngine, tag: str, *, funded: bool = True
+) -> tuple[UUID, dict[str, str]]:
+    """A mentee and the headers that authenticate them. `funded=False` for a
+    test that writes its own lots: onboarded, holding none.
 
     No mentor profile, deliberately: booking is what any signed-in user may do,
     and a test whose mentee happened to be a mentor would pass while a plain
@@ -65,7 +68,10 @@ async def a_mentee(engine: AsyncEngine, tag: str) -> tuple[UUID, dict[str, str]]
         )
         # Booking spends a credit from PR 6 onward, so a test mentee has to
         # be able to pay for the sessions the test makes.
-        await fund(conn, mentee)
+        if funded:
+            await fund(conn, mentee)
+        else:
+            await finish_onboarding(conn, mentee)
     return mentee, bearer(api_token(auth_id))
 
 

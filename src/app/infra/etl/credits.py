@@ -131,7 +131,7 @@ INSERT_MISSING_GRANTS = """
 INSERT INTO credit_transactions (user_id, credit_lot_id, delta, reason, session_id)
 SELECT l.user_id, l.id, l.quantity_granted, 'grant', NULL
 FROM credit_lots l
-WHERE l.source IN ('opening_balance', 'profile_completed')
+WHERE l.source = ANY(:sources)
   AND NOT EXISTS (
       SELECT 1 FROM credit_transactions t
       WHERE t.credit_lot_id = l.id AND t.reason = 'grant'
@@ -169,6 +169,13 @@ SQL_VOCABULARY = {
     "profile_completed": CreditSource.PROFILE_COMPLETED,
     "grant": CreditReason.GRANT,
 }
+
+
+#: The lot sources the loader creates, whose missing ledger rows
+#: `INSERT_MISSING_GRANTS` repairs: read from `SQL_VOCABULARY`, never listed again.
+GRANTED_AT_LOAD = sorted(
+    member.value for member in SQL_VOCABULARY.values() if isinstance(member, CreditSource)
+)
 
 
 class CreditLoader:
@@ -223,4 +230,4 @@ class CreditLoader:
                 [{"anchor": anchor} for anchor in plan.grandfathered],
             )
 
-        await self._connection.execute(text(INSERT_MISSING_GRANTS))
+        await self._connection.execute(text(INSERT_MISSING_GRANTS), {"sources": GRANTED_AT_LOAD})

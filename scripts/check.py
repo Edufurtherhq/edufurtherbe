@@ -63,6 +63,8 @@ STEPS: list[Step] = [
     ("types", ["mypy", "src"]),
     ("layers", ["python", "scripts/check_layers.py"]),
     ("size", ["python", "scripts/check_file_size.py"]),
+    # A module, so it can import `check_file_size`'s scanning helpers.
+    ("duplicates", ["python", "-m", "scripts.check_duplicates"]),
     (
         "tests",
         [*TEST_RUN, "--cov-report=term-missing", f"--cov-fail-under={COVERAGE_FAIL_UNDER}"],
@@ -82,7 +84,7 @@ STEPS: list[Step] = [
 #: tests, which is where every authorization defect this project has found was
 #: found, and it skips coverage, so it cannot tell you the threshold still holds.
 #: Run it while writing; run the full gate before committing.
-_FAST_STEPS = {"format", "lint", "types", "layers", "size"}
+_FAST_STEPS = {"format", "lint", "types", "layers", "size", "duplicates"}
 TESTS_UNIT: Step = ("tests-unit", ["pytest", "tests/unit", "-q"])
 FAST: list[Step] = [step for step in STEPS if step[0] in _FAST_STEPS] + [TESTS_UNIT]
 

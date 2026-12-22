@@ -77,7 +77,7 @@ from app.domain.enums import (
     SessionStatus,
     SessionTypeIcon,
 )
-from app.domain.sessions import LIVE_SESSION_STATUSES
+from app.domain.sessions import LIVE_SESSION_STATUSES, NEVER_AGREED
 from app.infra.db.base import Base, TimestampMixin
 from app.infra.db.types import check_is_known, sql_values, str_enum
 
@@ -116,7 +116,7 @@ LIVE_STATUSES = f"status IN ({_LIVE_VALUES})"
 #: writes one when they answer that they are not free. Session state is not the
 #: place to express unavailability, and this list is what stops it becoming so
 #: again.
-FREES_THE_HOUR = ("declined", "withdrawn", "expired", "cancelled")
+FREES_THE_HOUR = (*NEVER_AGREED, SessionStatus.CANCELLED)
 
 
 class SessionType(TimestampMixin, Base):

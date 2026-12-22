@@ -47,7 +47,7 @@ from app.core.errors import (
 )
 from app.domain.attendance import call_grace, door_window, join_opens, presence_decides
 from app.domain.availability import booking_window, local_day_start
-from app.domain.enums import SessionRole, SessionStatus
+from app.domain.enums import SessionParty, SessionStatus
 from app.domain.meetings import call_exit_url, meet_invite_for, meet_link_for
 from app.domain.refunds import RefundPolicy, refund_policy
 from app.domain.sessions import TRANSITIONS, response_window
@@ -146,7 +146,7 @@ async def target_sessions(
         Query(description="`desc` (default) is newest first; `asc` is soonest first."),
     ] = "desc",
     as_: Annotated[
-        Literal["mentor", "mentee"] | None,
+        SessionParty | None,
         Query(
             alias="as",
             description=(
@@ -181,7 +181,7 @@ async def target_sessions(
         starts_before=local_day_start(to, zone) if to is not None else None,
         statuses=[s.value for s in status or ()],
         ascending=ascending,
-        side=SessionRole(as_) if as_ is not None else None,
+        side=as_,
     )
     if not (has_more and rows):
         return rows, None
@@ -717,13 +717,13 @@ async def mint_call_token(
         user_id=str(user["id"]),
         user_name=str(user.get("first_name") or "Guest"),
         # The mentor hosts: on Daily an owner may admit, mute and end.
-        is_owner=bool(row["is_mentor"]),
+        is_owner=row["party"] is SessionParty.MENTOR,
         opens_at=opens,
         closes_at=closes,
         exit_url=call_exit_url(
             _configured(request).app_base_url or "",
             str(session_id),
-            is_mentor=bool(row["is_mentor"]),
+            is_mentor=row["party"] is SessionParty.MENTOR,
         ),
     )
     return token, closes

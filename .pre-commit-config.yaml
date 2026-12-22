@@ -105,6 +105,12 @@ repos:
         language: system
         pass_filenames: false
         files: ^(src|scripts|tests)/.*\.py$
+      - id: check-duplicates
+        name: one rule, one representation
+        entry: uv run python -m scripts.check_duplicates
+        language: system
+        pass_filenames: false
+        files: ^(src|scripts)/.*\.py$
 
       # Unit tests only — they are the fast tier and must stay that way. If this
       # hook starts costing more than a couple of seconds, the fix is faster

@@ -58,6 +58,7 @@ from app.domain.member_sync import (
     member_contact,
 )
 from app.domain.notifications import Channel
+from app.domain.sessions import BOOKED_NOT_CANCELLED_STATUSES
 from app.infra.clients.emailit_audiences import AudienceContact, AudienceOutcome, AudiencesPort
 from app.infra.clients.notifications import escaped_variables
 from app.infra.clients.shared_platforms import Reach, recipient_guard
@@ -75,7 +76,7 @@ from app.infra.db.predicates import (
     live,
     onboarded,
 )
-from app.infra.db.session_stats import BOOKED, attended_by, missed_by
+from app.infra.db.session_stats import attended_by, missed_by
 
 __all__ = [
     "MEMBER_SYNC_EVENT",
@@ -229,7 +230,7 @@ def _milestones() -> dict[Milestone, Any]:
         # Booked once the mentor's yes is in: a request still waiting, declined
         # or expired is not a session, and a tag is never taken back.
         Milestone.FIRST_SESSION_BOOKED: exists().where(
-            Session.mentee_id == User.id, Session.status.in_(BOOKED)
+            Session.mentee_id == User.id, Session.status.in_(BOOKED_NOT_CANCELLED_STATUSES)
         ),
         Milestone.SESSION_ATTENDED: by_either(attended_by),
         Milestone.SESSION_MISSED: by_either(missed_by),

@@ -25,7 +25,7 @@ from app.domain.messages import build_variables
 from app.infra.db.credit_reminders import remind_about_expiring_credits
 from app.infra.db.engine import create_session_factory
 from app.infra.db.outbox import drain
-from conftest import add_user
+from conftest import add_lot, add_user
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
@@ -56,13 +56,8 @@ async def a_lot(
     source: str = "monthly_free",
 ) -> None:
     async with engine.begin() as conn:
-        await conn.execute(
-            text(
-                "INSERT INTO credit_lots "
-                "(user_id, source, quantity_granted, quantity_remaining, expires_at) "
-                "VALUES (:u, :s, 3, :r, :e)"
-            ),
-            {"u": user_id, "s": source, "r": remaining, "e": expires},
+        await add_lot(
+            conn, user_id, source=source, granted=3, remaining=remaining, expires_at=expires
         )
 
 

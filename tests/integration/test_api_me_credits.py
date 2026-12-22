@@ -21,7 +21,15 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.core.config import Settings
 from app.infra.storage.supabase import SupabaseStorage
-from conftest import add_qualified_invite, add_user, api_token, bearer, build_api_app, client_for
+from conftest import (
+    add_lot,
+    add_qualified_invite,
+    add_user,
+    api_token,
+    bearer,
+    build_api_app,
+    client_for,
+)
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
@@ -56,19 +64,13 @@ async def grant(
     expires: datetime | None = FAR_FUTURE,
 ) -> None:
     async with engine.begin() as conn:
-        await conn.execute(
-            text(
-                "INSERT INTO credit_lots "
-                "(user_id, source, quantity_granted, quantity_remaining, expires_at) "
-                "VALUES (:u, :s, :g, :r, :e)"
-            ),
-            {
-                "u": user_id,
-                "s": source,
-                "g": quantity,
-                "r": quantity if remaining is None else remaining,
-                "e": expires,
-            },
+        await add_lot(
+            conn,
+            user_id,
+            source=source,
+            granted=quantity,
+            remaining=remaining,
+            expires_at=expires,
         )
 
 

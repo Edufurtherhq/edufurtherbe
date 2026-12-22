@@ -25,8 +25,8 @@ from app.domain.analytics_events import (
 )
 from app.domain.enums import (
     ActorType,
+    SessionParty,
     SessionReasonCode,
-    SessionRole,
     SessionStatus,
 )
 from app.domain.notifications import (
@@ -53,7 +53,8 @@ from app.infra.db.models.sessions import (
 from app.infra.db.models.user import User
 from app.infra.db.outbox import enqueue, enqueue_analytics
 from app.infra.db.pending_requests import awaiting_mentor, lapsed_request, upcoming_session
-from app.infra.db.session_stats import canceller
+from app.infra.db.session_stats import canceller, party_column
+from app.infra.db.session_store import is_a_party
 from app.infra.db.session_writer.follow_ups import on_ended
 
 #: What a mentor reads beside this block in their own availability.
@@ -125,14 +126,7 @@ async def transition(
     row = await _locked_session(
         session,
         session_id,
-        or_(
-            *(
-                Session.mentor_id == actor_id
-                if role is SessionRole.MENTOR
-                else Session.mentee_id == actor_id
-                for role in rule.by
-            )
-        ),
+        or_(*(party_column(role) == actor_id for role in rule.by)),
         now=now,
     )
     if row is None:
@@ -217,7 +211,7 @@ async def _locked_session(
 
 
 def _refuse_out_of_turn(
-    row: RowMapping, action: str, role: SessionRole, *, now: dt.datetime, verb: str
+    row: RowMapping, action: str, role: SessionParty, *, now: dt.datetime, verb: str
 ) -> None:
     """Raise :class:`ConflictError` when ``action`` may not be taken now: the
     wrong state, a request past its deadline for the mentor, or inside the
@@ -225,7 +219,7 @@ def _refuse_out_of_turn(
     rule = TRANSITIONS[action]
     if SessionStatus(row["status"]) not in rule.allowed_from:
         raise ConflictError(f"a {row['status']} session cannot be {verb}")
-    if role is SessionRole.MENTOR and row["lapsed"]:
+    if role is SessionParty.MENTOR and row["lapsed"]:
         # Past `respond_by` the request is expired in all but the stored word,
         # which the deadline callback writes seconds later (decision 245, the
         # hourly sweep as backstop); answering it now would confirm an hour the
@@ -242,7 +236,7 @@ async def _end(
     row: RowMapping,
     *,
     actor_id: UUID,
-    role: SessionRole,
+    role: SessionParty,
     action: str,
     reason_code: SessionReasonCode | str | None,
     reason_text: str | None,
@@ -380,7 +374,7 @@ async def end_for_move(
     if row is None:  # pragma: no cover - read above, and sessions are never deleted
         raise NotFoundError("no such session")
     try:
-        action = ending_for(SessionStatus(row["status"]), SessionRole.MENTEE)
+        action = ending_for(SessionStatus(row["status"]), SessionParty.MENTEE)
     except LookupError:
         raise ConflictError(f"a {row['status']} session cannot be moved") from None
     # `transition`'s other checks cannot refuse here: `ending_for` already
@@ -393,7 +387,7 @@ async def end_for_move(
     if (
         transition_refund(
             TRANSITIONS[action].to,
-            actor=SessionRole.MENTEE,
+            actor=SessionParty.MENTEE,
             starts_at=row["starts_at"],
             now=now,
             policy=refunds,
@@ -409,7 +403,7 @@ async def end_for_move(
         session_id,
         row,
         actor_id=mentee_id,
-        role=SessionRole.MENTEE,
+        role=SessionParty.MENTEE,
         action=action,
         reason_code=SessionReasonCode.RESCHEDULED,
         reason_text=reason_text,
@@ -619,7 +613,7 @@ async def end_for_deleted_account(
     Locked in id order, like every sweep, so two writers cannot deadlock.
     Does not commit.
     """
-    mine = or_(Session.mentor_id == user_id, Session.mentee_id == user_id)
+    mine = is_a_party(user_id)
     lapsed = list(
         (
             await session.execute(

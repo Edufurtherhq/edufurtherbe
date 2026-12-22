@@ -19,12 +19,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import NoEntryTroubleError, NoMeetFallbackError
 from app.domain.attendance import entry_trouble_applies, has_entry_trouble
-from app.domain.enums import MeetingProvider, SessionStatus
+from app.domain.enums import MeetingProvider, SessionParty, SessionStatus
 from app.domain.notifications import Channel
 from app.domain.push import SessionAlert
+from app.domain.sessions import other_party
 from app.infra.db.models.sessions import Session, SessionParticipant
 from app.infra.db.outbox import enqueue
 from app.infra.db.room_stays import in_room
+from app.infra.db.session_stats import party_column
 from app.infra.db.session_store import is_a_party, party_attendance
 from app.infra.db.session_writer.attendance import entry_row, join_closes_sql
 
@@ -90,7 +92,8 @@ async def _someone_stuck(
     move judge alike."""
     columns = [
         column
-        for side, role in ((Session.mentor_id, "mentor"), (Session.mentee_id, "mentee"))
+        for role in SessionParty
+        for side in (party_column(role),)
         for column in (
             party_attendance(side, SessionParticipant.entry_attempts, f"{role}_presses"),
             party_attendance(side, SessionParticipant.entry_pending_since, f"{role}_since"),
@@ -168,7 +171,11 @@ async def move_to_meet(
             SessionAlert.MOVED_TO_MEET,
             entity_type="session",
             entity_id=session_id,
-            recipient_ids=(row["mentee_id"] if row["is_mentor"] else row["mentor_id"],),
+            recipient_ids=(
+                other_party(
+                    mentor_id=row["mentor_id"], mentee_id=row["mentee_id"], actor_id=actor_id
+                )[0],
+            ),
             channel=Channel.PUSH,
         )
     return await moved_venue(session, session_id, plan.row)

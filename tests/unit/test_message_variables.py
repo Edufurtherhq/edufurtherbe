@@ -133,11 +133,33 @@ def test_a_date_can_differ_between_the_two_parties() -> None:
 
 def test_the_other_party_is_whoever_the_recipient_is_not() -> None:
     """`attendee` is the one recipient-relative name the old templates use."""
-    to_mentor = build_variables(["attendee"], context())
-    to_mentee = build_variables(["attendee"], context(recipient_name="Bo Mentee"))
+    to_mentor = build_variables(["attendee"], context(recipient_role="mentor"))
+    to_mentee = build_variables(
+        ["attendee"], context(recipient_name="Bo Mentee", recipient_role="mentee")
+    )
 
     assert to_mentor["attendee"] == "Bo Mentee"
     assert to_mentee["attendee"] == "Ada Mentor"
+
+
+def test_the_other_party_is_chosen_by_the_recipients_side_not_their_name() -> None:
+    """A name says nothing about a side: a mentee may share the mentor's name,
+    and a mentor's name may read differently from the one on the session. The
+    recipient's side decides, and anyone not the mentor is told the mentor."""
+    to_mentee = context(
+        recipient_name="Sam Obi",
+        mentor_name="Sam Obi",
+        mentee_name="Sam B",
+        recipient_role="mentee",
+    )
+    to_mentor = context(
+        recipient_name="Sam B", mentor_name="Sam Obi", mentee_name="Sam B", recipient_role="mentor"
+    )
+    to_neither = context(recipient_name="Sam Obi", recipient_role="")
+
+    assert build_variables(["attendee"], to_mentee)["attendee"] == "Sam Obi"
+    assert build_variables(["attendee"], to_mentor)["attendee"] == "Sam B"
+    assert build_variables(["attendee"], to_neither)["attendee"] == "Ada Mentor"
 
 
 # --------------------------------------------------------------------------

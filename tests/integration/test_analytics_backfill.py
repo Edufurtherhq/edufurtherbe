@@ -26,6 +26,7 @@ from app.domain.analytics_events import HISTORY_NAMESPACE
 from app.infra.analytics_backfill import BackfillRefusedError, backfill_analytics
 from app.infra.db import analytics_backfill as facts
 from app.infra.db.demo_seed import DEMO_DOMAIN
+from conftest import add_lot
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
@@ -160,44 +161,27 @@ async def credit(
     granted: int = 3,
     spent_on: UUID | None = None,
 ) -> tuple[UUID, UUID | None]:
-    """A lot granted at ``when``, and its spend on ``spent_on`` an hour later."""
-    lot = (
-        await conn.execute(
-            text(
-                "INSERT INTO credit_lots (user_id, source, quantity_granted, quantity_remaining) "
-                "VALUES (:u, :s, :q, :q) RETURNING id"
-            ),
-            {"u": user, "s": source, "q": granted},
-        )
-    ).scalar_one()
-    grant = await ledger(conn, user, lot, granted, "grant", None, when)
-    spend = None
-    if spent_on is not None:
-        spend = await ledger(
-            conn, user, lot, -1, "session_booked", spent_on, when + dt.timedelta(hours=1)
-        )
-    return grant, spend
-
-
-async def ledger(
-    conn: AsyncConnection,
-    user: UUID,
-    lot: UUID,
-    delta: int,
-    reason: str,
-    session_id: UUID | None,
-    when: dt.datetime,
-) -> UUID:
-    return (
-        await conn.execute(
-            text(
-                "INSERT INTO credit_transactions "
-                "(user_id, credit_lot_id, delta, reason, session_id, created_at) "
-                "VALUES (:u, :l, :d, :r, :s, :w) RETURNING id"
-            ),
-            {"u": user, "l": lot, "d": delta, "r": reason, "s": session_id, "w": when},
-        )
-    ).scalar_one()
+    """A lot granted at ``when``, and its spend on ``spent_on`` an hour later:
+    the grant row's id and the spend's."""
+    lot = await add_lot(
+        conn,
+        user,
+        source=source,
+        granted=granted,
+        remaining=granted if spent_on is None else granted - 1,
+        granted_at=when,
+        spent_on=spent_on,
+        spent_at=None if spent_on is None else when + dt.timedelta(hours=1),
+    )
+    rows = dict(
+        (
+            await conn.execute(
+                text("SELECT reason, id FROM credit_transactions WHERE credit_lot_id = :l"),
+                {"l": lot},
+            )
+        ).all()
+    )
+    return rows["grant"], rows.get("session_booked")
 
 
 async def status(conn: AsyncConnection, mentor: UUID, status_type: str, when: dt.datetime) -> UUID:

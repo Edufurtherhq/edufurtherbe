@@ -34,7 +34,7 @@ from app.domain.email_lines import (
     variant_of,
 )
 from app.domain.email_values import FALLBACKS, VALUE_NAMES, VALUES, Value
-from app.domain.enums import EmailLine
+from app.domain.enums import EmailLine, SessionParty
 from app.domain.message_emails import (
     ONE_MESSAGE,
     TWO_FROM_ONE,
@@ -268,9 +268,9 @@ def entry(key: str) -> EmailEntry | None:
 #: How a variant reads on its tab. ``default`` is the email's own lines.
 VARIANT_LABELS = {
     "default": "Everyone it goes to",
-    "mentor": "To the mentor",
-    "mentee": "To the mentee",
-    "admins": "To admins",
+    SessionParty.MENTOR: "To the mentor",
+    SessionParty.MENTEE: "To the mentee",
+    Recipient.ADMINS: "To admins",
     ONE_MESSAGE: "1 message",
     TWO_FROM_ONE: "2 from one person",
     TWO_FROM_TWO: "From two people",
@@ -317,7 +317,7 @@ _DECLINE_NOTE = "Add a little more about your experience."
 #: enqueue, or the message email's values), by variant.
 SAMPLES: dict[Notification, dict[str, dict[str, str]]] = {
     # The mentee's copy never shows the count: the questions are the mentor's.
-    N.SESSION_BOOKED: {"mentor": dict(_ANSWERED), "mentee": {}},
+    N.SESSION_BOOKED: {SessionParty.MENTOR: dict(_ANSWERED), SessionParty.MENTEE: {}},
     N.REQUEST_ACCEPTED: {"default": {}},
     N.SESSION_REQUESTED: {"default": dict(_ANSWERED)},
     N.MENTOR_RESPONSE_REMINDER: {"default": {"kind": "t24"}},
@@ -377,28 +377,30 @@ READ_BY_ADMINS = frozenset(
 
 
 #: Who reads each sample copy: the mentor, the mentee, or an admin.
-_READERS = {
-    "mentor": ("Ada Obi", "Ada"),
-    "mentee": ("Mo Bello", "Mo"),
-    "admins": ("Sam Eze", "Sam"),
+_READERS: dict[str, tuple[str, str]] = {
+    SessionParty.MENTOR: ("Ada Obi", "Ada"),
+    SessionParty.MENTEE: ("Mo Bello", "Mo"),
+    Recipient.ADMINS: ("Sam Eze", "Sam"),
 }
 #: A sample request's time left to answer, a little over the `hours` example.
 _ANSWER_WITHIN = dt.timedelta(hours=18, minutes=30)
 
 
-def _reader_side(email: Notification, variant: str) -> str:
+def _reader_side(email: Notification, variant: str) -> SessionParty | Recipient:
     """Whose copy a variant is: its own side, the email's one audience, or the
     mentee's for an email that goes to either."""
-    if variant in {"mentor", "mentee"}:
-        return variant
+    if variant in frozenset(SessionParty):
+        return SessionParty(variant)
     if email in READ_BY_ADMINS:
-        return "admins"
+        return Recipient.ADMINS
     if _BY_KEY[email].recipients == _MENTOR:
-        return "mentor"
-    return "mentee"
+        return SessionParty.MENTOR
+    return SessionParty.MENTEE
 
 
-def sample_context(email: Notification, variant: str, side: str | None = None) -> MessageContext:
+def sample_context(
+    email: Notification, variant: str, side: SessionParty | None = None
+) -> MessageContext:
     """The context the email's ``variant`` is previewed and checked against:
     its producer's sample row, shaped as the outbox shapes that email's, read
     by its recipient (``side`` reads it as the other party of a session)."""
@@ -423,8 +425,8 @@ def sample_context(email: Notification, variant: str, side: str | None = None) -
         app_base_url="https://app.edufurther.example",
         extras=extras,
         notification=email,
-        recipient_role=reader
-        if reader != "admins" and (session or email in _ABOUT_A_MENTOR)
+        recipient_role=SessionParty(reader)
+        if reader != Recipient.ADMINS and (session or email in _ABOUT_A_MENTOR)
         else "",
     )
 

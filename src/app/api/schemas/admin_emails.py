@@ -13,6 +13,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, Field
 
 from app.api.schemas.common import StorableText
+from app.domain.email_registry import Recipient
 from app.domain.enums import EmailLine
 
 __all__ = [
@@ -28,8 +29,6 @@ __all__ = [
     "SampleRecipient",
     "ValueRead",
 ]
-
-Recipient = Literal["mentor", "mentee", "admins"]
 
 
 class EmailLastEdited(BaseModel):

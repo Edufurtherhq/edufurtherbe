@@ -33,6 +33,7 @@ from sqlalchemy import text
 
 from app.domain.transform.reviews import ReviewPlan
 from app.infra.db.triggers import timestamps_from_source_across
+from app.infra.etl.satellites import known_user
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncConnection
@@ -93,11 +94,7 @@ class ReviewLoader:
         """
 
         def user_id(bubble_id: str, what: str) -> UUID:
-            resolved = users.get(bubble_id)
-            if resolved is None:
-                message = f"{what} references unknown user {bubble_id}"
-                raise LookupError(message)
-            return resolved
+            return known_user(users, bubble_id, what)
 
         if not plan.reviews:
             return

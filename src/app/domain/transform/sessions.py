@@ -97,12 +97,13 @@ from app.domain.enums import (
     ActorType,
     AttendanceStatus,
     MeetingProvider,
+    SessionParty,
     SessionReasonCode,
     SessionRole,
     SessionStatus,
 )
 from app.domain.intake import DEFAULT_SESSION_TYPE_NAME
-from app.domain.sessions import LIVE_SESSION_STATUSES, request_deadline
+from app.domain.sessions import LIVE_SESSION_STATUSES, SETTLED_STATUSES, request_deadline
 from app.domain.transform.availability import CREATOR_FIELD, DroppedRow
 from app.domain.transform.identity import TransformError
 from app.domain.transform.profiles import (
@@ -236,14 +237,12 @@ TRUSTED_ATTENDANCE = frozenset(
     {"1794652739037x347061153932835200", "1794607744645x451431224989420350"}
 )
 
-JUDGED_BY_ATTENDANCE = frozenset({SessionStatus.COMPLETED, SessionStatus.NO_SHOW})
+JUDGED_BY_ATTENDANCE = frozenset(SETTLED_STATUSES)
 
 #: Where a confirmed session can end up. Only these terminal events start from
 #: ``confirmed``; a request expires or is withdrawn from pending, whatever the
 #: legacy accepted flag says (the lifecycle allows no other route).
-AFTER_CONFIRMATION = frozenset(
-    {SessionStatus.COMPLETED, SessionStatus.NO_SHOW, SessionStatus.CANCELLED}
-)
+AFTER_CONFIRMATION = frozenset({*SETTLED_STATUSES, SessionStatus.CANCELLED})
 
 #: Host to provider. The legacy columns hold URLs, so the provider is derived
 #: rather than mapped — `MeetingProvider.ZOOM` has no legacy source and must
@@ -868,7 +867,7 @@ def overlapping_windows(sessions: list[SessionRow]) -> list[Disagreement]:
     than merely cleaning.
     """
     found: list[Disagreement] = []
-    for side in ("mentor", "mentee"):
+    for side in SessionParty:
         found.extend(_overlaps_for(sessions, side))
     return found
 

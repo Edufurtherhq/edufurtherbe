@@ -7,6 +7,7 @@ missing in step order, and `/me` reports the same list by the same rule.
 
 from __future__ import annotations
 
+import datetime as dt
 from uuid import UUID, uuid4
 
 import httpx
@@ -15,7 +16,8 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.test_api_onboarding_completion import PATH, balance_of, seed
 
-from conftest import api_token, bearer
+from app.domain.credits import end_of_month
+from conftest import add_lot, api_token, bearer
 
 pytestmark = [pytest.mark.db, pytest.mark.anyio]
 
@@ -228,14 +230,14 @@ async def test_a_migrated_user_holding_the_starter_retries_to_200(
         "INSERT INTO user_onboarding (user_id, completed_at) VALUES (:u, now())",
         user_id,
     )
-    await run(
-        db_engine,
-        "INSERT INTO credit_lots "
-        "(user_id, source, quantity_granted, quantity_remaining, expires_at) "
-        "VALUES (:u, 'profile_completed', 1, 1, "
-        "(date_trunc('month', now() AT TIME ZONE 'UTC') + interval '1 month') AT TIME ZONE 'UTC')",
-        user_id,
-    )
+    async with db_engine.begin() as conn:
+        await add_lot(
+            conn,
+            user_id,
+            source="profile_completed",
+            granted=1,
+            expires_at=end_of_month(dt.datetime.now(dt.UTC)),
+        )
 
     response = await api_client.post(PATH, headers=bearer(api_token(auth_id)))
 

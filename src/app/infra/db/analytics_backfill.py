@@ -25,6 +25,7 @@ from sqlalchemy.engine import RowMapping
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from app.domain.analytics_events import EVENT_STATUSES
 from app.domain.enums import CreditReason, MentorStatusType, SessionStatus
 from app.infra.db import keyset
 from app.infra.db.analytics_scope import sendable
@@ -156,17 +157,7 @@ def session_event_facts(
         .join(mentee, mentee.id == Session.mentee_id)
         .join(mentor, mentor.id == Session.mentor_id)
         .where(or_(mentee_counted, mentor_counted))
-        .where(
-            SessionEvent.from_status.is_(None)
-            | SessionEvent.to_status.in_(
-                [
-                    SessionStatus.CONFIRMED,
-                    SessionStatus.CANCELLED,
-                    SessionStatus.COMPLETED,
-                    SessionStatus.NO_SHOW,
-                ]
-            )
-        )
+        .where(SessionEvent.from_status.is_(None) | SessionEvent.to_status.in_(EVENT_STATUSES))
     )
     return _paged(
         session,

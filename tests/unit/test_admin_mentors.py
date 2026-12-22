@@ -17,7 +17,6 @@ from app.domain.admin_mentors import (
     waiting_days,
 )
 from app.domain.enums import AdminRole, SessionStatus
-from app.domain.refunds import BOOKED_STATUSES, NEVER_AGREED
 from app.infra.db.predicates import live_grant
 
 NOW = dt.datetime(2026, 10, 26, 12, tzinfo=dt.UTC)
@@ -107,21 +106,6 @@ def test_a_confirmed_session_is_upcoming_only_until_it_starts(
     )
 
     assert tagged == outcome
-
-
-def test_every_status_is_booked_or_not_by_one_rule() -> None:
-    """Booked is the complement of a waiting request and the refunds'
-    never-agreed set: each status on exactly one side."""
-    not_booked = NEVER_AGREED | {SessionStatus.PENDING_MENTOR_APPROVAL}
-
-    assert set(BOOKED_STATUSES) | not_booked == set(SessionStatus)
-    assert not set(BOOKED_STATUSES) & not_booked
-    assert set(BOOKED_STATUSES) == {
-        SessionStatus.CONFIRMED,
-        SessionStatus.COMPLETED,
-        SessionStatus.NO_SHOW,
-        SessionStatus.CANCELLED,
-    }
 
 
 def test_live_grant_matches_current_user() -> None:

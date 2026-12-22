@@ -27,8 +27,8 @@ from app.domain.admin_mentors import (
     show_up_tier,
 )
 from app.domain.analytics import whole
-from app.domain.enums import MentorStatusType
-from app.domain.refunds import BOOKED_STATUSES
+from app.domain.enums import MentorStatusType, SessionParty
+from app.domain.sessions import BOOKED_STATUSES
 from app.infra.db.analytics_reliability import mentor_reliability
 from app.infra.db.availability_store import list_rules
 from app.infra.db.mentor_listing import newest_unlisting, own_pause, paused_by_mentor
@@ -50,7 +50,14 @@ from app.infra.db.predicates import (
 )
 from app.infra.db.profile_store import latest_decision, list_education
 from app.infra.db.qualifications import top_qualification
-from app.infra.db.session_stats import MENTOR, attendance_rate, held, missed, missed_by
+from app.infra.db.session_stats import (
+    MENTOR,
+    attendance_rate,
+    held,
+    missed,
+    missed_by,
+    party_column,
+)
 
 __all__ = ["mentor_detail", "mentor_rows", "mentors_summary", "tab_statement"]
 
@@ -92,7 +99,7 @@ def _upcoming(now: dt.datetime) -> Any:
     return (
         select(func.count())
         .select_from(Session)
-        .where(Session.mentor_id == MentorProfile.user_id, *upcoming_session(now))
+        .where(party_column(SessionParty.MENTOR) == MentorProfile.user_id, *upcoming_session(now))
         .correlate(MentorProfile)
         .scalar_subquery()
     )
@@ -272,11 +279,11 @@ async def _recent_bookings(session: AsyncSession, mentor: UUID) -> list[dict[str
             Session.status,
             mentee.first_name.label("mentee_first_name"),
             mentee.last_name.label("mentee_last_name"),
-            missed_by(Session.mentor_id).label("mentor_missed"),
-            missed_by(Session.mentee_id).label("mentee_missed"),
+            missed_by(party_column(SessionParty.MENTOR)).label("mentor_missed"),
+            missed_by(party_column(SessionParty.MENTEE)).label("mentee_missed"),
         )
-        .outerjoin(mentee, (mentee.id == Session.mentee_id) & live(mentee))
-        .where(Session.mentor_id == mentor, Session.status.in_(BOOKED_STATUSES))
+        .outerjoin(mentee, (mentee.id == party_column(SessionParty.MENTEE)) & live(mentee))
+        .where(party_column(SessionParty.MENTOR) == mentor, Session.status.in_(BOOKED_STATUSES))
         .order_by(Session.starts_at.desc(), Session.id.desc())
         .limit(5)
     )

@@ -40,6 +40,7 @@ from app.domain.enums import (
     CreditSource,
     MissedReason,
     PrimaryRole,
+    SessionStatus,
     UnlistedReason,
 )
 from app.domain.mentor_stats import Window
@@ -671,6 +672,17 @@ class TopReason:
     share: float
 
 
+#: How requests end, as the Sessions tab draws them (still pending or upcoming:
+#: not drawn). `OutcomesRead` carries one count per member, after `requests`.
+OUTCOMES = (
+    SessionStatus.COMPLETED,
+    SessionStatus.CANCELLED,
+    SessionStatus.EXPIRED,
+    SessionStatus.NO_SHOW,
+    SessionStatus.DECLINED,
+)
+
+
 @dataclass(frozen=True, slots=True)
 class SessionsTab:
     kpis: dict[str, Metric]
@@ -684,10 +696,6 @@ class SessionsTab:
 
 # --- Growth ------------------------------------------------------------------
 
-#: Where a sign-up came from, and through which channel: empty lists until
-#: PRD 30 records `signup_source`.
-SignupSource = Literal["invite", "direct", "campaign", "referral_site"]
-SignupChannel = Literal["linkedin", "whatsapp", "instagram", "google", "newsletter", "other"]
 #: The Growth tab's month series: this many UTC months, ending with this one.
 GROWTH_MONTHS = 6
 #: A session whose type names no stage, or that has no type.

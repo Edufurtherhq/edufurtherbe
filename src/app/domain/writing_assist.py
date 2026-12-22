@@ -26,7 +26,7 @@ from typing import Any, Protocol
 from uuid import UUID, uuid5
 
 from app.core.config import Settings
-from app.domain.enums import WritingAssistField, WritingAssistMode
+from app.domain.enums import SessionParty, WritingAssistField, WritingAssistMode
 from app.domain.profile_text import (
     ABOUT_ME_MAX_LENGTH,
     PROMPT_VERSION_MAX_LENGTH,
@@ -85,9 +85,9 @@ BIO_IMPROVE = Task("bio_improve", max_source_bytes=20_480)
 
 #: Each field's router role and longest text. Both are `user_profiles.about_me`,
 #: so both cap at the save bound (decision 263), read rather than retyped.
-ROLES: dict[WritingAssistField, str] = {
-    WritingAssistField.MENTEE_BIO: "mentee",
-    WritingAssistField.MENTOR_ABOUT: "mentor",
+ROLES: dict[WritingAssistField, SessionParty] = {
+    WritingAssistField.MENTEE_BIO: SessionParty.MENTEE,
+    WritingAssistField.MENTOR_ABOUT: SessionParty.MENTOR,
 }
 MAX_LENGTH: dict[WritingAssistField, int] = {
     WritingAssistField.MENTEE_BIO: ABOUT_ME_MAX_LENGTH,

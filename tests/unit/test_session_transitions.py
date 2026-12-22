@@ -15,11 +15,12 @@ import pytest
 
 from app.core.config import NOTICE_FLOOR_MINUTES, RESPONSE_WINDOW_CEILING_HOURS, Settings
 from app.domain.attendance import within_join_window
-from app.domain.enums import SessionReasonCode, SessionRole, SessionStatus
+from app.domain.enums import SessionParty, SessionReasonCode, SessionStatus
 from app.domain.sessions import (
     CANCELLATION_CUTOFF,
     TRANSITIONS,
     ending_for,
+    other_party,
     respond_by,
     response_window,
     role_of,
@@ -65,7 +66,7 @@ def test_no_party_may_give_a_reason_only_the_system_writes() -> None:
         for role, codes in rule.reasons.items():
             assert not codes & system_only, f"{role} may give a system-only reason on {name}"
     # The positive half: the sets hold codes, so the loop compared something.
-    assert SessionReasonCode.OTHER in TRANSITIONS["cancel"].reasons[SessionRole.MENTEE]
+    assert SessionReasonCode.OTHER in TRANSITIONS["cancel"].reasons[SessionParty.MENTEE]
 
 
 def test_the_cutoff_is_one_sided() -> None:
@@ -154,14 +155,14 @@ def test_the_window_is_the_setting() -> None:
 @pytest.mark.parametrize(
     ("status", "role", "action"),
     [
-        (SessionStatus.CONFIRMED, SessionRole.MENTOR, "cancel"),
-        (SessionStatus.CONFIRMED, SessionRole.MENTEE, "cancel"),
-        (SessionStatus.PENDING_MENTOR_APPROVAL, SessionRole.MENTOR, "decline"),
-        (SessionStatus.PENDING_MENTOR_APPROVAL, SessionRole.MENTEE, "withdraw"),
+        (SessionStatus.CONFIRMED, SessionParty.MENTOR, "cancel"),
+        (SessionStatus.CONFIRMED, SessionParty.MENTEE, "cancel"),
+        (SessionStatus.PENDING_MENTOR_APPROVAL, SessionParty.MENTOR, "decline"),
+        (SessionStatus.PENDING_MENTOR_APPROVAL, SessionParty.MENTEE, "withdraw"),
     ],
 )
 def test_each_open_session_ends_by_the_action_the_table_gives_that_side(
-    status: SessionStatus, role: SessionRole, action: str
+    status: SessionStatus, role: SessionParty, action: str
 ) -> None:
     """Read off `TRANSITIONS`, so a deleted account ends a session only the way
     that side may: never `accept`, which starts one."""
@@ -170,10 +171,22 @@ def test_each_open_session_ends_by_the_action_the_table_gives_that_side(
 
 def test_a_status_nothing_ends_has_no_ending() -> None:
     with pytest.raises(LookupError):
-        ending_for(SessionStatus.CANCELLED, SessionRole.MENTOR)
+        ending_for(SessionStatus.CANCELLED, SessionParty.MENTOR)
 
 
 def test_the_role_is_the_side_the_actor_sits_on() -> None:
     mentor, mentee = uuid4(), uuid4()
-    assert role_of(mentor_id=mentor, actor_id=mentor) is SessionRole.MENTOR
-    assert role_of(mentor_id=mentor, actor_id=mentee) is SessionRole.MENTEE
+    assert role_of(mentor_id=mentor, actor_id=mentor) is SessionParty.MENTOR
+    assert role_of(mentor_id=mentor, actor_id=mentee) is SessionParty.MENTEE
+
+
+def test_the_other_party_is_the_side_the_actor_is_not() -> None:
+    mentor, mentee = uuid4(), uuid4()
+    assert other_party(mentor_id=mentor, mentee_id=mentee, actor_id=mentor) == (
+        mentee,
+        SessionParty.MENTEE,
+    )
+    assert other_party(mentor_id=mentor, mentee_id=mentee, actor_id=mentee) == (
+        mentor,
+        SessionParty.MENTOR,
+    )

@@ -19,11 +19,12 @@ import datetime as dt
 from typing import Any, Literal
 from uuid import UUID
 
-from sqlalchemy import and_, func, not_, or_, select, text
+from sqlalchemy import and_, func, not_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.enums import SessionStatus
 from app.infra.db.models.sessions import LIVE_STATUSES, Session
+from app.infra.db.session_store import is_a_party
 
 __all__ = [
     "awaiting_mentor",
@@ -97,7 +98,7 @@ async def booking_counts(session: AsyncSession, user_id: UUID, now: dt.datetime)
                 func.count().filter(and_(mentee, *upcoming_session(now))).label("mentee_upcoming"),
             )
             .select_from(Session)
-            .where(or_(mentor, mentee), text(LIVE_STATUSES))
+            .where(is_a_party(user_id), text(LIVE_STATUSES))
         )
     ).one()
     return {key: int(value) for key, value in row._mapping.items()}
