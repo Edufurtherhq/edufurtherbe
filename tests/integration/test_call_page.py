@@ -17,7 +17,7 @@ from tests.integration.test_api_meeting_provisioning import (
     pressed_in_time,
     started,
 )
-from tests.integration.test_entry_trouble import by_role, presses, trouble
+from tests.integration.test_entry_trouble import by_role, join_url, presses, trouble
 from tests.integration.test_presence_in_room import a_daily_call, joined, send
 
 from app.infra.clients.meetings import VenueUnavailableError
@@ -230,6 +230,52 @@ async def test_a_later_join_clears_a_reported_failure(
 
     assert await reported(db_engine, session["id"]) == {"mentor": None, "mentee": None}
     assert await trouble(api_client, setup, session["id"]) == (False, False)
+
+
+@pytest.mark.usefixtures("door")
+async def test_a_joined_report_answers_the_presses_daily_has_not(
+    api_client: httpx.AsyncClient, db_engine: AsyncEngine
+) -> None:
+    """The page saw them get in, so their unanswered presses are answered, as a
+    Daily sighting would; a later failure raises trouble again."""
+    setup, session, _ = await a_daily_call(api_client, db_engine, "report-presses")
+    for _ in range(2):
+        pressed = await api_client.post(join_url(session), headers=setup["mentor_headers"])
+        assert pressed.status_code == 200, pressed.text
+    await report(
+        api_client, session, setup["mentor_headers"], outcome="load_failed", type="load_failed"
+    )
+    assert await trouble(api_client, setup, session["id"]) == (True, False)
+
+    await report(api_client, session, setup["mentor_headers"], outcome="joined")
+
+    assert (await presses(db_engine, session["id"]))["mentor"] == (0, False)
+    assert await reported(db_engine, session["id"]) == {"mentor": None, "mentee": None}
+    assert await trouble(api_client, setup, session["id"]) == (False, False)
+
+    await report(
+        api_client, session, setup["mentor_headers"], outcome="join_error", type="join_error"
+    )
+
+    assert await trouble(api_client, setup, session["id"]) == (True, False)
+
+
+@pytest.mark.usefixtures("door")
+async def test_a_joined_report_keeps_a_blocked_camera(
+    api_client: httpx.AsyncClient, db_engine: AsyncEngine
+) -> None:
+    setup, session, _ = await a_daily_call(api_client, db_engine, "report-camera-joined")
+    await report(
+        api_client,
+        session,
+        setup["mentee_headers"],
+        outcome="join_error",
+        type="cam_blocked_site",
+    )
+
+    await report(api_client, session, setup["mentee_headers"], outcome="joined")
+
+    assert (await reported(db_engine, session["id"]))["mentee"] == "cam_blocked_site"
 
 
 @pytest.mark.usefixtures("door")

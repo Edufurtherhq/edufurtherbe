@@ -92,8 +92,10 @@ async def read_call_token(token: CallTokenDep, response: Response) -> CallTokenR
         "rises at once and the move to Meet is offered. "
         f"{problems_named(set(CallProblem) - COUNTED_CALL_PROBLEMS)} are recorded "
         "only: they follow you into Meet, or the window has closed. `joined` "
-        "clears an earlier report, a blocked camera excepted (the next "
-        "`call-token` clears that); `left` changes nothing. "
+        "answers your Join presses so far and clears an earlier report, a "
+        "blocked camera excepted (the next `call-token` clears that), as Daily "
+        "seeing you in the room would; a later failure raises trouble again. "
+        "`left` changes nothing. "
         "Kept only while arrivals are open on a confirmed Daily session; "
         f"outside that it is logged and nothing is stored. At most {_LIMIT}."
     ),
