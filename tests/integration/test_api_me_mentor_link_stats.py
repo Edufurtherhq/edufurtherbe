@@ -20,8 +20,8 @@ from tests.integration.factories import make_public_mentor, token_for
 
 from app.api.deps import PRIVATE_NO_STORE
 from app.domain.enums import LinkVia, ShareMethod
-from app.domain.link_tracking import TOP_REFERRERS, DaySpan, day_span
-from app.domain.mentor_stats import trend_windows
+from app.domain.link_tracking import TOP_REFERRERS, day_span
+from app.domain.mentor_stats import DaySpan, trend_windows
 from app.infra.db.link_stats import link_stats
 from app.infra.db.link_tracking import record_share, record_visit
 from conftest import add_user, bearer

@@ -44,8 +44,9 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
-from zoneinfo import ZoneInfo
 
+from app.domain.attendance import session_ends_at
+from app.domain.availability import in_zone
 from app.domain.bubble import legacy_anchor, parse_timestamp
 from app.domain.enums import AvailabilityExceptionType
 from app.domain.transform.identity import (
@@ -279,7 +280,7 @@ BUBBLE_FORMAT = "%b %d, %Y %I:%M %p"
 def _in_zone(raw: str, *, zone: str, export_timezone: dt.tzinfo) -> dt.time:
     """A stored stamp as the wall clock in ``zone`` on the stamp's own date:
     the time the mentor picked, with the offset that applied when they did."""
-    return parse_timestamp(raw, assume=export_timezone).astimezone(ZoneInfo(zone)).time()
+    return in_zone(zone, parse_timestamp(raw, assume=export_timezone)).time()
 
 
 def _one_session(start: dt.time, minutes: int | None) -> dt.time | None:
@@ -287,7 +288,7 @@ def _one_session(start: dt.time, minutes: int | None) -> dt.time | None:
     if not minutes:
         return None
     day = dt.date(2000, 1, 2)
-    end = dt.datetime.combine(day, start) + dt.timedelta(minutes=minutes)
+    end = session_ends_at(dt.datetime.combine(day, start), minutes)
     return end.time() if end.date() == day else None
 
 

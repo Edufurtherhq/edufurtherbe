@@ -32,9 +32,9 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Literal
 from urllib.parse import quote, urlencode, urlsplit, urlunsplit
-from zoneinfo import ZoneInfo
 
 from app.core.errors import AppError
+from app.domain.availability import in_zone
 from app.domain.email_lines import (
     LINE_NAMES,
     LINE_VARIABLES,
@@ -206,10 +206,6 @@ PENDING_REQUEST_PATH = "/bookings?tab=pending&booking={session_id}"
 MESSAGES_PATH = "/messages"
 CHAT_PATH = "/messages?with={user_id}"
 MESSAGE_SETTINGS_PATH = "/messages?settings=1"
-
-
-def _local(moment: dt.datetime, timezone: str) -> dt.datetime:
-    return moment.astimezone(ZoneInfo(timezone))
 
 
 def clock(moment: dt.datetime) -> str:
@@ -413,12 +409,12 @@ RESOLVERS: dict[str, Callable[[MessageContext], str]] = {
     "menteeName": lambda c: _needs(c.mentee_name, "menteeName"),
     # `%-d` is not portable to Windows, so the day is formatted without padding
     # by hand. The suite runs on both.
-    "sessionDate": lambda c: _local(_as_moment(c, "sessionDate"), c.recipient_timezone).strftime(
+    "sessionDate": lambda c: in_zone(c.recipient_timezone, _as_moment(c, "sessionDate")).strftime(
         DATE_FORMAT
     ),
-    "sessionTime": lambda c: clock(_local(_as_moment(c, "sessionTime"), c.recipient_timezone)),
+    "sessionTime": lambda c: clock(in_zone(c.recipient_timezone, _as_moment(c, "sessionTime"))),
     "sessionTimezone": lambda c: _zone_code(
-        _local(_as_moment(c, "sessionTimezone"), c.recipient_timezone)
+        in_zone(c.recipient_timezone, _as_moment(c, "sessionTimezone"))
     ),
     "sessionTopic": _topic,
     "sessionDetail": lambda c: c.detail or "",
@@ -560,8 +556,8 @@ RESOLVERS |= {f"message{n}Time": _card_time(n) for n in range(1, FEW_MAX + 1)}
 
 def _extra_moment(context: MessageContext, key: str, name: str) -> dt.datetime:
     """An instant the event carried, in the recipient's zone."""
-    return _local(
-        dt.datetime.fromisoformat(_needs(context.extras.get(key), name)), context.recipient_timezone
+    return in_zone(
+        context.recipient_timezone, dt.datetime.fromisoformat(_needs(context.extras.get(key), name))
     )
 
 

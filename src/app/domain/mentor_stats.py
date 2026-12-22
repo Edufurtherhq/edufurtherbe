@@ -19,6 +19,7 @@ import datetime as dt
 from typing import NamedTuple
 
 from app.domain.credits import end_of_month
+from app.domain.instants import require_aware
 
 __all__ = [
     "DEFAULT_MONTHS",
@@ -28,6 +29,7 @@ __all__ = [
     "MIN_MONTHS",
     "MIN_WINDOW_DAYS",
     "YEAR_REACH",
+    "DaySpan",
     "Window",
     "month_of",
     "month_windows",
@@ -59,6 +61,14 @@ MAX_MONTHS = 60
 YEAR_REACH = MAX_MONTHS // 12 - 1
 
 
+class DaySpan(NamedTuple):
+    """Days `[since, until)`: `since` is inside, `until` is not. Whose days
+    (UTC, or a period's zone) is the caller's to say."""
+
+    since: dt.date
+    until: dt.date
+
+
 class Window(NamedTuple):
     """`[since, until)`: `since` is inside, `until` is not."""
 
@@ -79,8 +89,7 @@ def window_ending(now: dt.datetime, days: int) -> Window:
     `timestamptz` columns must name its zone, and guessing one is how a figure
     shifts by the server's offset.
     """
-    if now.tzinfo is None:
-        raise ValueError("now must be timezone-aware")
+    require_aware(now, "now must be timezone-aware")
     return Window(since=now - dt.timedelta(days=days), until=now)
 
 
@@ -99,8 +108,7 @@ def year_windows(now: dt.datetime, year: int) -> tuple[Window, Window]:
     on a naive `now`, or a ``year`` after `now`'s or more than `YEAR_REACH`
     before it.
     """
-    if now.tzinfo is None:
-        raise ValueError("now must be timezone-aware")
+    require_aware(now, "now must be timezone-aware")
     latest = now.astimezone(dt.UTC).year
     if not latest - YEAR_REACH <= year <= latest:
         raise ValueError(f"year must be between {latest - YEAR_REACH} and {latest}")
@@ -118,8 +126,7 @@ def month_of(now: dt.datetime) -> Window:
     """The UTC calendar month ``now`` is in, to its end: both dashboards'
     `this_month`, and the last month of `month_windows`. Raises `ValueError`
     on a naive `now`."""
-    if now.tzinfo is None:
-        raise ValueError("now must be timezone-aware")
+    require_aware(now, "now must be timezone-aware")
     since = now.astimezone(dt.UTC).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     return Window(since=since, until=end_of_month(since))
 

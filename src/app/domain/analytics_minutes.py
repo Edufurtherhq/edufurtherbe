@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 
 from app.domain.analytics import Metric, SeriesPoint
+from app.domain.mentor_stats import DaySpan
 
 #: Minutes to deliver in each quarter (not running totals), Q1 first
 #: (EduFurther strategy, 2027 direction, "Quarterly targets"; owner,
@@ -117,11 +118,11 @@ class Minutes:
     year: YearPace
 
 
-def to_date(through: dt.date) -> tuple[tuple[dt.date, dt.date], tuple[dt.date, dt.date]]:
+def to_date(through: dt.date) -> tuple[DaySpan, DaySpan]:
     """The quarter and the year holding ``through``, each from its first day
     to the day after ``through``: the days the to-date figures count."""
     after = through + dt.timedelta(days=1)
-    return (quarter_of(through).first, after), (dt.date(through.year, 1, 1), after)
+    return DaySpan(quarter_of(through).first, after), DaySpan(dt.date(through.year, 1, 1), after)
 
 
 def standing(

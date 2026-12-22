@@ -72,6 +72,7 @@ from app.infra.db.predicates import (
     mentor_approved,
     mentor_listed,
     own_profile,
+    user_local,
 )
 from app.infra.db.public_visibility import mentor_is_published
 
@@ -445,11 +446,7 @@ async def local_time(session: AsyncSession, user_id: UUID, now: dt.datetime) -> 
     their today — UTC's would refuse a mentor in Auckland their own tomorrow —
     and which reminder stages are still ahead is measured on the same clock.
     """
-    row = (
-        await session.execute(
-            select(func.timezone(User.timezone, now)).where(User.id == user_id, LIVE)
-        )
-    ).first()
+    row = (await session.execute(select(user_local(now)).where(User.id == user_id, LIVE))).first()
     return None if row is None else row[0]
 
 
@@ -486,7 +483,7 @@ async def remind_returning_mentors(session: AsyncSession, *, now: dt.datetime) -
                 MentorProfile.return_on,
                 MentorProfile.return_reminder_stage,
                 paused_on(),
-                func.timezone(User.timezone, now),
+                user_local(now),
             )
         )
     ).all()

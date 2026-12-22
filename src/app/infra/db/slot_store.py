@@ -54,6 +54,7 @@ from app.domain.availability import (
     WeeklyWindow,
     bookable,
     local_date,
+    utc_midnight,
 )
 from app.domain.enums import AvailabilityExceptionType
 from app.infra.db.booking_rules import (
@@ -167,9 +168,8 @@ async def next_after_window(
     # The span both `list_slots` calls below ask the calendar about, read once.
     once = _OneRead(
         external_busy or NullFreeBusy(),
-        dt.datetime.combine(today, dt.time.min, tzinfo=dt.UTC) - dt.timedelta(days=1),
-        dt.datetime.combine(after_day, dt.time.min, tzinfo=dt.UTC)
-        + dt.timedelta(days=LOOK_PAST_WINDOW_DAYS + 2),
+        utc_midnight(today) - dt.timedelta(days=1),
+        utc_midnight(after_day) + dt.timedelta(days=LOOK_PAST_WINDOW_DAYS + 2),
     )
 
     async def free(start: dt.date, span: int, past: int) -> list[UtcInterval]:
@@ -448,8 +448,8 @@ async def list_slots(
     # instants. Days are the mentor's, but a session is an instant either way,
     # and asking one day wide on each side would only add rows `bookable`
     # discards.
-    span_start = dt.datetime.combine(start, dt.time.min, tzinfo=dt.UTC) - dt.timedelta(days=1)
-    span_end = dt.datetime.combine(end, dt.time.min, tzinfo=dt.UTC) + dt.timedelta(days=1)
+    span_start = utc_midnight(start) - dt.timedelta(days=1)
+    span_end = utc_midnight(end) + dt.timedelta(days=1)
     busy = list((await session.execute(_busy(user_id, span_start, span_end))).mappings())
     # **Held times are busy too**, shaped like booked sessions and carrying
     # their offering's break — a hold is a session that has not been written yet.

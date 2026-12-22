@@ -81,6 +81,7 @@ from uuid import UUID
 
 from app.core.config import Settings
 from app.domain.enums import CreditReason, CreditSource, CreditState
+from app.domain.instants import require_aware
 
 __all__ = [
     "HISTORICAL_SOURCES",
@@ -207,8 +208,7 @@ def end_of_month(moment: dt.datetime) -> dt.datetime:
     the offset gets silently discarded, which is the same reason every timestamp
     column here is ``timestamptz``.
     """
-    if moment.tzinfo is None:
-        raise ValueError("end_of_month needs an aware datetime; a naive one hides its offset")
+    require_aware(moment, "end_of_month needs an aware datetime; a naive one hides its offset")
 
     moment = moment.astimezone(dt.UTC)
     year, month = moment.year, moment.month

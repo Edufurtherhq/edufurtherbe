@@ -13,7 +13,6 @@ from app.domain.enums import LinkVia
 from app.domain.link_tracking import (
     MAX_REFERRER_HOST,
     VISITOR_KEY_BYTES,
-    DaySpan,
     day_span,
     guest_identity,
     member_identity,
@@ -21,7 +20,7 @@ from app.domain.link_tracking import (
     normalise_via,
     visitor_key,
 )
-from app.domain.mentor_stats import Window, trend_windows
+from app.domain.mentor_stats import DaySpan, Window, trend_windows
 
 #: One day's random key (`visitor_day_keys`).
 DAY_KEY = b"s" * 32
