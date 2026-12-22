@@ -20,25 +20,11 @@ import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
+from tests.integration.helpers.api_writes import language_ids, make_user, url
 
-from conftest import add_user, api_token, bearer, grant_admin
+from conftest import api_token, bearer
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
-
-
-async def make_user(engine: AsyncEngine, auth_id: UUID, email: str, *, admin: bool = False) -> UUID:
-    async with engine.begin() as conn:
-        user_id = await add_user(
-            conn,
-            email,
-            auth_id=auth_id,
-            first_name="Ada",
-            primary_role="mentee",
-            timezone="Africa/Lagos",
-        )
-        if admin:
-            await grant_admin(conn, user_id)
-    return user_id
 
 
 async def add_institution(engine: AsyncEngine, name: str, domain: str) -> UUID:
@@ -52,10 +38,6 @@ async def add_institution(engine: AsyncEngine, name: str, domain: str) -> UUID:
                 {"n": name, "d": domain},
             )
         ).scalar_one()
-
-
-def url(user_id: UUID, suffix: str) -> str:
-    return f"/api/v1/users/{user_id}/{suffix}"
 
 
 # --------------------------------------------------------------------------
@@ -763,16 +745,6 @@ async def test_an_emptied_string_becomes_null(
 # --------------------------------------------------------------------------
 # Languages — the item carried over from the previous PR
 # --------------------------------------------------------------------------
-
-
-async def language_ids(engine: AsyncEngine, *names: str) -> list[UUID]:
-    async with engine.connect() as conn:
-        rows = await conn.execute(
-            text("SELECT id, display_name FROM languages WHERE display_name = ANY(:n)"),
-            {"n": list(names)},
-        )
-        by_name = {row.display_name: row.id for row in rows}
-    return [by_name[name] for name in names]
 
 
 async def test_languages_replace_rather_than_merge(

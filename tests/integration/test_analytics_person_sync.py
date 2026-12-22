@@ -11,7 +11,7 @@ from uuid import UUID
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.factories import make_public_mentor
-from tests.integration.test_api_admin_credits import a_user
+from tests.integration.helpers.api_admin_credits import a_user
 
 from app.core.errors import UpstreamError
 from app.infra.analytics_person_sync import SyncReport, sync_person_properties

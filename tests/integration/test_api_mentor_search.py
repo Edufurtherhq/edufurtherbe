@@ -28,14 +28,13 @@ from tests.integration.factories import (
     make_bookable_mentor,
     make_public_mentor,
 )
+from tests.integration.helpers.api_mentor_search import URL, give_offering, set_headline, walk
 
 from app.api.schemas import common
 from app.api.schemas.common import MAX_SEARCH_OFFSET
 from conftest import add_user
 
 pytestmark = [pytest.mark.db, pytest.mark.anyio]
-
-URL = "/api/v1/mentors"
 
 
 async def ids(client: httpx.AsyncClient, url: str = URL) -> list[str]:
@@ -51,17 +50,6 @@ async def card(client: httpx.AsyncClient, mentor: UUID, url: str = URL) -> dict[
     found = [row for row in response.json()["data"] if row["id"] == str(mentor)]
     assert found, "a listed mentor is missing from Explore (#219)"
     return dict(found[0])
-
-
-async def give_offering(engine: AsyncEngine, mentor: UUID, slug: str) -> None:
-    async with engine.begin() as conn:
-        await conn.execute(
-            text(
-                "INSERT INTO mentor_service_offerings (mentor_user_id, service_offering_id) "
-                "SELECT :u, id FROM service_offerings WHERE slug = :s"
-            ),
-            {"u": mentor, "s": slug},
-        )
 
 
 # --------------------------------------------------------------------------
@@ -495,14 +483,6 @@ async def set_study(
                 text("UPDATE mentor_profiles SET primary_study_program = :p WHERE user_id = :u"),
                 {"u": mentor, "p": program},
             )
-
-
-async def set_headline(engine: AsyncEngine, mentor: UUID, headline: str) -> None:
-    async with engine.begin() as conn:
-        await conn.execute(
-            text("UPDATE mentor_profiles SET headline = :h WHERE user_id = :u"),
-            {"u": mentor, "h": headline},
-        )
 
 
 async def test_search_finds_a_mentor_by_first_name(
@@ -1059,19 +1039,6 @@ async def test_every_catalogue_offering_is_one_the_filter_accepts(
 # that read a different scope — missing the bookable rule, the filter or the
 # text match — would still return a plausible number.
 # --------------------------------------------------------------------------
-
-
-async def walk(client: httpx.AsyncClient, query: str) -> tuple[int | None, list[str]]:
-    """The first page's `total`, and every id across every page."""
-    first = (await client.get(f"{URL}?{query}&limit=1")).json()
-    total, seen, body = first["total"], [], first
-    for _ in range(10):  # bounded: a cursor that never advances fails rather than hangs
-        seen.extend(row["id"] for row in body["data"])
-        if body["next_cursor"] is None:
-            return total, seen
-        body = (await client.get(f"{URL}?{query}&limit=1&cursor={body['next_cursor']}")).json()
-        assert body["total"] is None, "only the first page is counted"
-    raise AssertionError("paging never terminated")
 
 
 async def test_the_total_is_how_many_mentors_the_pages_list(

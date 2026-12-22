@@ -7,7 +7,7 @@ from uuid import UUID, uuid4
 import httpx
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.integration.test_api_writes import make_user
+from tests.integration.helpers.api_writes import make_user
 
 from conftest import api_token, bearer
 

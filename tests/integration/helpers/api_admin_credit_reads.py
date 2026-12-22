@@ -5,7 +5,7 @@ from __future__ import annotations
 from uuid import uuid4
 
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.integration.test_api_admin_credits import a_user
+from tests.integration.helpers.api_admin_credits import a_user
 
 from conftest import api_token, bearer
 

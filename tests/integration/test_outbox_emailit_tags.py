@@ -19,10 +19,11 @@ from pydantic import SecretStr
 from sqlalchemy import event, func, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 from tests.emailit_fakes import FakeAudiences
+from tests.integration.helpers.outbox_emailit_tags import tag_rows
 from tests.integration.thank_you_fakes import Invite, an_invite
 
 from app.core.config import Settings
-from app.domain.notifications import Channel, Notification
+from app.domain.notifications import Notification
 from app.domain.thank_you_videos import APPROVED_TAG, RECEIVED_TAG
 from app.infra.clients.emailit_audiences import AudienceOutcome, AudiencesPort, GuardedAudiences
 from app.infra.db.models.platform import OutboxEvent
@@ -62,19 +63,6 @@ async def queue_tag(engine: AsyncEngine, invite: Invite, tag: str, *, remove: bo
             remove=remove,
         )
         await session.commit()
-
-
-async def tag_rows(engine: AsyncEngine) -> list[dict[str, Any]]:
-    async with engine.connect() as conn:
-        found = await conn.execute(
-            text(
-                "SELECT event_type, entity_type, entity_id, destination, payload, status, "
-                "attempts, error_detail FROM outbox_events WHERE destination = :d "
-                "ORDER BY created_at, id"
-            ),
-            {"d": Channel.EMAILIT_TAG.value},
-        )
-        return [dict(row) for row in found.mappings()]
 
 
 async def drained(engine: AsyncEngine, audiences: AudiencesPort) -> dict[str, int]:

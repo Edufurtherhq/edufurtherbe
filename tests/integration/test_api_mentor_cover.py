@@ -16,7 +16,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.factories import admin_token, make_bookable_mentor, token_for
-from tests.integration.test_api_writes import make_user, url
+from tests.integration.helpers.api_writes import make_user, url
 
 from app.domain.enums import CoverArt, CoverColor
 from conftest import api_token, bearer

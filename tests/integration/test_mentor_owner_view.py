@@ -12,38 +12,16 @@ a mentor strangers cannot see has nothing bookable, so it reads `none`.
 from __future__ import annotations
 
 import datetime as dt
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.integration.factories import make_bookable_mentor, make_public_mentor, token_for
-
-from conftest import add_user, api_token, bearer
+from tests.integration.factories import make_bookable_mentor, make_public_mentor
+from tests.integration.helpers.mentor_owner_view import a_stranger, auth_of, url
 
 pytestmark = [pytest.mark.db, pytest.mark.anyio]
-
-
-def url(handle: object, tail: str = "") -> str:
-    return f"/api/v1/mentors/{handle}{tail}"
-
-
-async def auth_of(engine: AsyncEngine, user: UUID) -> dict[str, str]:
-    return bearer(await token_for(engine, user))
-
-
-async def a_stranger(engine: AsyncEngine, tag: str) -> dict[str, str]:
-    auth_id = uuid4()
-    async with engine.begin() as conn:
-        await add_user(
-            conn,
-            f"stranger-{tag}@example.test",
-            auth_id=auth_id,
-            primary_role="mentee",
-            timezone="UTC",
-        )
-    return bearer(api_token(auth_id))
 
 
 async def set_status(engine: AsyncEngine, mentor: UUID, **columns: str) -> None:

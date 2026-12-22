@@ -37,7 +37,7 @@ from tests.integration.helpers.account_purge import (
     purge,
 )
 from tests.integration.helpers.api_session_transitions import a_booking
-from tests.integration.test_outbox_emailit_tags import tag_rows
+from tests.integration.helpers.outbox_emailit_tags import tag_rows
 from tests.integration.thank_you_fakes import Mux, an_invite
 
 from app.domain.analytics_events import AnalyticsEvent

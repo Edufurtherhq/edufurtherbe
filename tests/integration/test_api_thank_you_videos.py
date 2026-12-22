@@ -32,7 +32,7 @@ from tests.integration.helpers.api_thank_you_videos import (
     send,
     upload,
 )
-from tests.integration.test_outbox_emailit_tags import tag_rows
+from tests.integration.helpers.outbox_emailit_tags import tag_rows
 from tests.integration.thank_you_fakes import (  # noqa: F401 - wired_fixture is a fixture
     APP,
     Invite,

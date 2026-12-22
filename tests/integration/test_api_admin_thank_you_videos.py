@@ -23,8 +23,8 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from tests.integration.helpers.api_admin_credit_reads import an_admin
-from tests.integration.test_api_admin_credits import a_user
-from tests.integration.test_outbox_emailit_tags import tag_rows
+from tests.integration.helpers.api_admin_credits import a_user
+from tests.integration.helpers.outbox_emailit_tags import tag_rows
 from tests.integration.thank_you_fakes import (  # noqa: F401 - wired_fixture is a fixture
     Invite,
     Wired,

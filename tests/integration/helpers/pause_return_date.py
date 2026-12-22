@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 import httpx
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.integration.test_mentor_status_log import add_mentor, make_user
+from tests.integration.helpers.mentor_status_log import add_mentor, make_user
 
 from conftest import api_token, bearer
 

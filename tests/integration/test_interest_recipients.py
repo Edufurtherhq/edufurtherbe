@@ -15,7 +15,7 @@ from uuid import UUID, uuid4
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
-from tests.integration.test_mentor_status_log import make_user
+from tests.integration.helpers.mentor_status_log import make_user
 
 from app.infra.db.interest_store import waiting_for
 

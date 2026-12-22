@@ -11,7 +11,7 @@ import httpx
 import pytest
 from tests.posthog_fakes import body_of, funnel_answer, posthog_reader, time_answer
 from tests.unit.helpers.analytics_activation import APPROVED, DAY, mentor
-from tests.unit.test_analytics_behaviour import INTERNAL, LEFT_OUT, WINDOW, person
+from tests.unit.helpers.analytics_behaviour import INTERNAL, LEFT_OUT, WINDOW, person
 
 from app.core.errors import AnalyticsUpstreamError
 from app.domain.analytics_activation import activation_steps, path_reached
