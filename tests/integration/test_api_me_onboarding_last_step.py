@@ -13,7 +13,7 @@ import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.integration.test_api_onboarding_completion import seed
+from tests.integration.helpers.api_onboarding_completion import seed
 
 from app.domain.onboarding import STEPS
 from conftest import api_token, bearer

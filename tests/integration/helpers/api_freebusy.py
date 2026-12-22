@@ -11,7 +11,7 @@ from cryptography.fernet import Fernet
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.factories import token_for
-from tests.integration.test_api_slots import make_mentee
+from tests.integration.helpers.api_slots import make_mentee
 
 from app.core.config import Settings
 from app.domain.availability import UtcInterval

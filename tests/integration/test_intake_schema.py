@@ -14,86 +14,22 @@ its offering, and an *answer* restricts its question.
 
 from __future__ import annotations
 
-import datetime as dt
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import pytest
-import pytest_asyncio
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.factories import add_question, add_session_type, make_public_mentor
-
-from conftest import add_user
+from tests.integration.helpers.intake_schema import (
+    add_answer,
+    add_option,
+    add_session,
+    add_submission,
+    form,  # noqa: F401 - fixtures
+)
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
-
-
-async def add_option(engine: AsyncEngine, question: UUID, label: str = "Yes") -> UUID:
-    async with engine.begin() as conn:
-        return (
-            await conn.execute(
-                text(
-                    "INSERT INTO session_type_question_options (question_id, option_text) "
-                    "VALUES (:q, :o) RETURNING id"
-                ),
-                {"q": question, "o": label},
-            )
-        ).scalar_one()
-
-
-async def add_session(engine: AsyncEngine, mentor: UUID, session_type: UUID) -> tuple[UUID, UUID]:
-    """A booked session and its mentee. Returns `(session_id, mentee_id)`."""
-    async with engine.begin() as conn:
-        mentee = await add_user(
-            conn,
-            f"mentee-{uuid4()}@example.test",
-            first_name="Mo",
-            primary_role="mentee",
-            timezone="Africa/Lagos",
-        )
-        session = (
-            await conn.execute(
-                text(
-                    "INSERT INTO sessions "
-                    "(mentor_id, mentee_id, session_type_id, starts_at, duration_minutes, status) "
-                    "VALUES (:m, :e, :t, :s, 45, 'confirmed') RETURNING id"
-                ),
-                {
-                    "m": mentor,
-                    "e": mentee,
-                    "t": session_type,
-                    "s": dt.datetime.now(dt.UTC) + dt.timedelta(days=3),
-                },
-            )
-        ).scalar_one()
-    return session, mentee
-
-
-async def add_submission(engine: AsyncEngine, session: UUID, mentee: UUID) -> UUID:
-    async with engine.begin() as conn:
-        return (
-            await conn.execute(
-                text(
-                    "INSERT INTO intake_submissions (session_id, mentee_id) "
-                    "VALUES (:s, :m) RETURNING id"
-                ),
-                {"s": session, "m": mentee},
-            )
-        ).scalar_one()
-
-
-async def add_answer(
-    engine: AsyncEngine, submission: UUID, question: UUID, **forms: object
-) -> None:
-    extra_columns = "".join(f", {key}" for key in forms)
-    extra_values = "".join(f", :{key}" for key in forms)
-    statement = (
-        f"INSERT INTO intake_answers (submission_id, question_id{extra_columns}) "  # noqa: S608
-        f"VALUES (:s, :q{extra_values})"
-    )
-    async with engine.begin() as conn:
-        await conn.execute(text(statement), {"s": submission, "q": question, **forms})
 
 
 async def add_intake_file(engine: AsyncEngine, submission: UUID, key: str) -> None:
@@ -109,20 +45,6 @@ async def add_intake_file(engine: AsyncEngine, submission: UUID, key: str) -> No
         )
 
 
-@pytest_asyncio.fixture
-async def form(db_engine: AsyncEngine) -> tuple[UUID, UUID, UUID]:
-    """A mentor's offering, one question on it, and a booked session's submission.
-
-    Returns `(session_type, question, submission)`.
-    """
-    mentor = await make_public_mentor(db_engine, f"intake-{uuid4().hex[:8]}")
-    session_type = await add_session_type(db_engine, mentor)
-    question, _ = await add_question(db_engine, session_type)
-    session, mentee = await add_session(db_engine, mentor, session_type)
-    submission = await add_submission(db_engine, session, mentee)
-    return session_type, question, submission
-
-
 # --------------------------------------------------------------------------
 # exactly_one_answer_form
 # --------------------------------------------------------------------------
@@ -136,7 +58,9 @@ async def form(db_engine: AsyncEngine) -> tuple[UUID, UUID, UUID]:
     ],
 )
 async def test_each_answer_form_is_accepted_on_its_own(
-    db_engine: AsyncEngine, form: tuple[UUID, UUID, UUID], form_field: dict[str, object]
+    db_engine: AsyncEngine,
+    form: tuple[UUID, UUID, UUID],  # noqa: F811
+    form_field: dict[str, object],
 ) -> None:
     """The positive case, per form — asserted because a constraint that refused
     everything would pass every negative test below."""
@@ -148,7 +72,8 @@ async def test_each_answer_form_is_accepted_on_its_own(
 
 
 async def test_a_file_answer_must_name_an_uploaded_file(
-    db_engine: AsyncEngine, form: tuple[UUID, UUID, UUID]
+    db_engine: AsyncEngine,
+    form: tuple[UUID, UUID, UUID],  # noqa: F811
 ) -> None:
     """`fk_intake_answers_file_storage_key`: an answer cannot point at an
     object no `intake_files` row records, so retention can always find it."""
@@ -159,7 +84,8 @@ async def test_a_file_answer_must_name_an_uploaded_file(
 
 
 async def test_a_selected_option_is_accepted_on_its_own(
-    db_engine: AsyncEngine, form: tuple[UUID, UUID, UUID]
+    db_engine: AsyncEngine,
+    form: tuple[UUID, UUID, UUID],  # noqa: F811
 ) -> None:
     """The third form, which needs an option row to point at — the reason
     `session_type_question_options` ships even though nothing writes it yet."""
@@ -171,7 +97,8 @@ async def test_a_selected_option_is_accepted_on_its_own(
 
 
 async def test_an_answer_carrying_nothing_is_refused(
-    db_engine: AsyncEngine, form: tuple[UUID, UUID, UUID]
+    db_engine: AsyncEngine,
+    form: tuple[UUID, UUID, UUID],  # noqa: F811
 ) -> None:
     """**The case a chain of `OR`s would permit**, and why the constraint sums.
 
@@ -186,7 +113,8 @@ async def test_an_answer_carrying_nothing_is_refused(
 
 
 async def test_an_answer_carrying_two_forms_is_refused(
-    db_engine: AsyncEngine, form: tuple[UUID, UUID, UUID]
+    db_engine: AsyncEngine,
+    form: tuple[UUID, UUID, UUID],  # noqa: F811
 ) -> None:
     """The other direction: a file upload that also carries prose leaves *which
     one is the answer* a question with two candidates and no rule."""
@@ -225,7 +153,8 @@ async def test_a_session_has_at_most_one_submission(db_engine: AsyncEngine) -> N
 
 
 async def test_a_question_is_answered_once_per_submission(
-    db_engine: AsyncEngine, form: tuple[UUID, UUID, UUID]
+    db_engine: AsyncEngine,
+    form: tuple[UUID, UUID, UUID],  # noqa: F811
 ) -> None:
     """`ux_intake_answers_one_per_question`: a text or file answer is one row per
     question. Two is the same failure one level down."""
@@ -237,7 +166,8 @@ async def test_a_question_is_answered_once_per_submission(
 
 
 async def test_a_multiple_choice_answer_is_a_row_per_option(
-    db_engine: AsyncEngine, form: tuple[UUID, UUID, UUID]
+    db_engine: AsyncEngine,
+    form: tuple[UUID, UUID, UUID],  # noqa: F811
 ) -> None:
     """#207: several options chosen are several rows — the positive case the
     old one-row-per-question constraint refused."""
@@ -250,7 +180,8 @@ async def test_a_multiple_choice_answer_is_a_row_per_option(
 
 
 async def test_an_option_is_chosen_once_per_submission(
-    db_engine: AsyncEngine, form: tuple[UUID, UUID, UUID]
+    db_engine: AsyncEngine,
+    form: tuple[UUID, UUID, UUID],  # noqa: F811
 ) -> None:
     """`ux_intake_answers_one_per_option`: the same option twice is refused."""
     _, question, submission = form
@@ -291,7 +222,8 @@ async def test_an_unknown_intake_status_is_refused(db_engine: AsyncEngine) -> No
 
 
 async def test_a_new_submission_starts_as_a_draft(
-    db_engine: AsyncEngine, form: tuple[UUID, UUID, UUID]
+    db_engine: AsyncEngine,
+    form: tuple[UUID, UUID, UUID],  # noqa: F811
 ) -> None:
     """The server default, and the reason the row exists before the mentee has
     finished: answers need somewhere to go while they are still typing."""
@@ -339,7 +271,8 @@ async def test_deleting_an_offering_takes_its_questions(db_engine: AsyncEngine) 
 
 
 async def test_a_question_with_answers_cannot_be_deleted(
-    db_engine: AsyncEngine, form: tuple[UUID, UUID, UUID]
+    db_engine: AsyncEngine,
+    form: tuple[UUID, UUID, UUID],  # noqa: F811
 ) -> None:
     """**The asymmetry, and it is deliberate.** The question cascades *from* its
     offering and is restricted *by* its answers.
@@ -360,7 +293,8 @@ async def test_a_question_with_answers_cannot_be_deleted(
 
 
 async def test_a_retired_question_keeps_its_answers(
-    db_engine: AsyncEngine, form: tuple[UUID, UUID, UUID]
+    db_engine: AsyncEngine,
+    form: tuple[UUID, UUID, UUID],  # noqa: F811
 ) -> None:
     """The path the restriction above leaves open, asserted so the pair is
     legible: soft-delete the question, and the answer survives pointing at it."""
@@ -383,7 +317,8 @@ async def test_a_retired_question_keeps_its_answers(
 
 
 async def test_an_option_in_use_cannot_be_deleted(
-    db_engine: AsyncEngine, form: tuple[UUID, UUID, UUID]
+    db_engine: AsyncEngine,
+    form: tuple[UUID, UUID, UUID],  # noqa: F811
 ) -> None:
     """`RESTRICT` on `selected_option_id`: which choice was made is evidence too,
     and it is the reason the options table needs no `deleted_at` of its own."""
@@ -400,7 +335,8 @@ async def test_an_option_in_use_cannot_be_deleted(
 
 
 async def test_deleting_a_submission_takes_its_answers(
-    db_engine: AsyncEngine, form: tuple[UUID, UUID, UUID]
+    db_engine: AsyncEngine,
+    form: tuple[UUID, UUID, UUID],  # noqa: F811
 ) -> None:
     """`CASCADE`: an answer belongs to the form it was given on, and has no
     meaning detached from it."""

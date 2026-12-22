@@ -15,7 +15,7 @@ import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.integration.test_api_application_alert import a_user, apply_as, grant
+from tests.integration.helpers.api_application_alert import a_user, apply_as, grant
 from tests.integration.test_api_notifications import Recorder, a_booking, queued, sweep
 
 from app.domain.messages import DELETED_PARTY_LABELS, build_variables

@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 import pytest
 import yaml
 from tests.unit.helpers.wrap_content import LETTER, MENTOR, QUOTES, a_file, refused
-from tests.unit.test_wrap_scenes import ACTIVE, GOODNESS, LIGHT, MUHAMMAD
+from tests.unit.helpers.wrap_scenes import ACTIVE, GOODNESS, LIGHT, MUHAMMAD
 
 from app.domain.wrap_content import (
     ContentError,

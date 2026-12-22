@@ -34,7 +34,7 @@ from tests.integration.helpers.api_freebusy import (
     connect_calendar,
     read_slots,
 )
-from tests.integration.test_api_slots import at, make_mentor
+from tests.integration.helpers.api_slots import at, make_mentor
 from tests.off_the_loop import guarded
 
 from app.domain.availability import UtcInterval

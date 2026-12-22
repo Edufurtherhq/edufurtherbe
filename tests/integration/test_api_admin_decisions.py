@@ -20,6 +20,7 @@ from tests.integration.factories import (
     make_public_mentor,
     status_event,
 )
+from tests.integration.helpers.api_admin_decisions import deciding_admin
 from tests.integration.test_api_admin import make_user, queued_for
 
 from app.domain.admin_notes import NOTE_BODY_MAX_LENGTH
@@ -46,12 +47,6 @@ async def state(engine: AsyncEngine, mentor: UUID) -> tuple[str, str]:
             )
         ).one()
         return str(row[0]), str(row[1])
-
-
-async def deciding_admin(engine: AsyncEngine) -> tuple[str, UUID]:
-    auth_id = uuid4()
-    admin = await make_user(engine, auth_id, f"d-{auth_id}@example.test", role="mentor_approval")
-    return api_token(auth_id), admin
 
 
 # --------------------------------------------------------------------------
