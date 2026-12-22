@@ -27,10 +27,9 @@ from app.domain.credit_log import (
 from app.domain.enums import CreditReason
 from app.infra.db import keyset
 from app.infra.db.models.credits import AdminCreditGrant, CreditLot, CreditTransaction
-from app.infra.db.models.mentoring import MentorProfile
 from app.infra.db.models.sessions import Session
 from app.infra.db.models.user import User, UserProfile
-from app.infra.db.predicates import LIVE, live, person_like
+from app.infra.db.predicates import LIVE, live, own_profile, person_like
 from app.infra.db.session_stats import BY_MENTEE, BY_MENTOR
 from app.infra.db.session_store import cancelled_by
 
@@ -56,12 +55,7 @@ def is_mentee() -> Any:
     #5), so a mentor's id answers nothing."""
     return and_(
         LIVE,
-        not_(
-            exists().where(
-                MentorProfile.user_id == User.id,
-                MentorProfile.deleted_at.is_(None),
-            )
-        ),
+        not_(exists().where(*own_profile(User.id))),
     )
 
 

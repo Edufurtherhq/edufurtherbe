@@ -21,7 +21,6 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.enums import WrapKind
-from app.domain.mentor_stats import Window
 from app.domain.messages import app_url, tracked
 from app.domain.slugs import profile_path
 from app.domain.wrap_closings import BODY_MAX_WORDS
@@ -154,15 +153,11 @@ class LetterRow:
         return not self.excluded and self.entry is not None and not self.unfilled
 
 
-def _window(edition: WrapEdition) -> Window:
-    return Window(edition.window_start, edition.window_end)
-
-
 async def letter_rows(
     session: AsyncSession, edition: WrapEdition, *, now: dt.datetime, app_base_url: str | None
 ) -> list[LetterRow]:
     """Every letter mentor of ``edition``, the most minutes first."""
-    wraps = await audience_figures(session, _window(edition), year=edition.year, now=now)
+    wraps = await audience_figures(session, edition.window, year=edition.year, now=now)
     taken = await overrides(session, edition.id)
     rows = []
     for wrap in wraps:
@@ -182,7 +177,7 @@ async def letter_row(
 ) -> LetterRow | None:
     """``mentor``'s row as `letter_rows` gives it; ``None`` when they are not
     a letter mentor of ``edition``."""
-    wrap = await mentor_figures(session, _window(edition), mentor, year=edition.year, now=now)
+    wrap = await mentor_figures(session, edition.window, mentor, year=edition.year, now=now)
     if wrap is None:
         return None
     entry = await mentor_content(session, edition.id, mentor)
@@ -227,7 +222,7 @@ async def load_content(
         raise WrapRuleError(f"no mentor letter edition {key!r}")
     audience = {
         w.mentor_id: w
-        for w in await audience_figures(session, _window(edition), year=edition.year, now=now)
+        for w in await audience_figures(session, edition.window, year=edition.year, now=now)
     }
     named = [r for mentor in parsed.mentors for r in parsed.review_ids(mentor)]
     reviews = await _published_reviews(session, [*named, *parsed.platform_review_ids()])

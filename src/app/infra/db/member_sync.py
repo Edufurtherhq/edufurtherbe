@@ -75,6 +75,7 @@ from app.infra.db.predicates import (
     has_mentee_goal,
     live,
     onboarded,
+    own_profile,
 )
 from app.infra.db.session_stats import attended_by, missed_by
 
@@ -221,11 +222,7 @@ def _milestones() -> dict[Milestone, Any]:
 
     return {
         Milestone.ONBOARDING_STARTED: exists().where(UserOnboarding.user_id == User.id),
-        Milestone.MENTOR_APPLIED: exists().where(
-            MentorProfile.user_id == User.id,
-            application_submitted(),
-            MentorProfile.deleted_at.is_(None),
-        ),
+        Milestone.MENTOR_APPLIED: exists().where(*own_profile(User.id), application_submitted()),
         Milestone.MENTOR_APPROVED: _APPROVED,
         # Booked once the mentor's yes is in: a request still waiting, declined
         # or expired is not a session, and a tag is never taken back.

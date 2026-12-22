@@ -35,7 +35,7 @@ from app.infra.db.models.mentoring import MentorProfile
 from app.infra.db.models.user import UserProfile
 from app.infra.db.offerings import claims_a_live_help_area
 from app.infra.db.outbox import enqueue
-from app.infra.db.predicates import blank, mentor_approved
+from app.infra.db.predicates import blank, education_of, mentor_approved, own_profile
 from app.infra.db.public_visibility import has_live_offering, has_weekly_hours
 
 __all__ = [
@@ -58,8 +58,7 @@ def _filled(column: Any) -> Any:
 
 def _has_education() -> Any:
     return exists().where(
-        EducationEntry.user_id == MentorProfile.user_id,
-        EducationEntry.deleted_at.is_(None),
+        *education_of(MentorProfile.user_id),
         EducationEntry.degree_level_id.is_not(None),
         _filled(EducationEntry.study_course),
         EducationEntry.date_start.is_not(None),
@@ -93,7 +92,7 @@ async def application_evidence(
                     MentorProfile.submitted_at,
                 )
                 .outerjoin(UserProfile, UserProfile.user_id == MentorProfile.user_id)
-                .where(MentorProfile.user_id == user_id, MentorProfile.deleted_at.is_(None))
+                .where(*own_profile(user_id))
             )
         )
         .mappings()

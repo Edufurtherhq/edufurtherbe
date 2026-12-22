@@ -14,6 +14,7 @@ predicate inside SQL is not a symbol that ruff or mypy can bind.
 import inspect
 from pathlib import Path
 from types import ModuleType
+from uuid import uuid4
 
 import pytest
 from sqlalchemy import Delete, Select, Update
@@ -170,3 +171,135 @@ def test_the_live_user_rule_is_written_only_in_predicates() -> None:
         if path.name != "predicates.py" and "User.deleted_at.is_(None)" in path.read_text("utf-8")
     ]
     assert copies == []
+
+
+# --------------------------------------------------------------------------
+# A live mentor profile, a live education entry: one spelling each
+# --------------------------------------------------------------------------
+
+
+def test_a_live_profile_is_one_clause() -> None:
+    from app.infra.db.predicates import profile_live
+
+    assert sql(profile_live()) == "mentor_profiles.deleted_at IS NULL"
+
+
+def test_own_profile_scopes_to_the_user_and_the_live_profile() -> None:
+    """Object-level scope in the query: the user's row, and only a live one."""
+    from app.infra.db.predicates import own_profile
+
+    user = uuid4()
+    clauses = [sql(clause) for clause in own_profile(user)]
+
+    assert clauses == [
+        "mentor_profiles.user_id = %(user_id_1)s::UUID",
+        "mentor_profiles.deleted_at IS NULL",
+    ]
+
+
+@pytest.mark.parametrize(
+    "name", ["application_in_review", "application_approved", "application_declined"]
+)
+def test_each_application_state_is_on_a_live_profile(name: str) -> None:
+    from app.infra.db import predicates
+
+    clauses = [sql(clause) for clause in getattr(predicates, name)()]
+
+    assert "mentor_profiles.deleted_at IS NULL" in clauses
+
+
+def test_education_of_scopes_to_the_user_and_the_live_entry() -> None:
+    from app.infra.db.predicates import education_live, education_of
+
+    user = uuid4()
+
+    assert sql(education_live()) == "education_entries.deleted_at IS NULL"
+    assert [sql(clause) for clause in education_of(user)] == [
+        "education_entries.user_id = %(user_id_1)s::UUID",
+        "education_entries.deleted_at IS NULL",
+    ]
+
+
+@pytest.mark.parametrize(
+    "spelling",
+    [
+        "MentorProfile.deleted_at.is_(None)",
+        "SessionType.deleted_at.is_(None)",
+        "EducationEntry.deleted_at.is_(None)",
+        'deleted_at IS NULL"',
+    ],
+)
+def test_the_live_profile_and_education_rules_are_written_only_in_predicates(
+    spelling: str,
+) -> None:
+    """`profile_live` and `education_live` are the one spelling of each rule;
+    every store composes them, so a third condition lands everywhere at once.
+    The last spelling is the raw SQL form a route once held."""
+    source = PROJECT_ROOT / "src" / "app"
+    copies = [
+        path.relative_to(PROJECT_ROOT).as_posix()
+        for path in source.rglob("*.py")
+        if path.name != "predicates.py"
+        and "models" not in path.parts
+        and "etl" not in path.parts
+        and path.name != "demo_seed.py"
+        and spelling in path.read_text("utf-8")
+        and (spelling != 'deleted_at IS NULL"' or "mentor_profiles" in path.read_text("utf-8"))
+    ]
+    assert copies == []
+
+
+# --------------------------------------------------------------------------
+# A mentor's all-time held and missed counts
+# --------------------------------------------------------------------------
+
+
+def test_the_all_time_held_count_correlates_to_the_profile() -> None:
+    """The admin mentor list's and the card's figure: `held_count` all time,
+    correlated to the outer `mentor_profiles`, the same SQL the two hand-built
+    subqueries compiled to."""
+    from sqlalchemy import func, select
+
+    from app.infra.db.models.mentoring import MentorProfile
+    from app.infra.db.models.sessions import Session
+    from app.infra.db.session_stats import delivered, held, held_count
+
+    before = (
+        select(func.count())
+        .select_from(Session)
+        .where(held(MentorProfile.user_id, None))
+        .correlate(MentorProfile)
+        .scalar_subquery()
+    )
+    card = (
+        select(func.count())
+        .select_from(Session)
+        .where(delivered(MentorProfile.user_id))
+        .correlate(MentorProfile)
+        .scalar_subquery()
+    )
+    now = held_count(MentorProfile.user_id, None, correlate=MentorProfile)
+
+    assert sql(select(MentorProfile.id, now)) == sql(select(MentorProfile.id, before))
+    assert sql(select(MentorProfile.id, now)) == sql(select(MentorProfile.id, card))
+    assert sql(select(MentorProfile.id, now)).count("FROM mentor_profiles") == 1
+
+
+def test_the_all_time_missed_count_correlates_to_the_profile() -> None:
+    from sqlalchemy import func, select
+
+    from app.infra.db.models.mentoring import MentorProfile
+    from app.infra.db.models.sessions import Session
+    from app.infra.db.session_stats import missed, missed_count
+
+    before = (
+        select(func.count())
+        .select_from(Session)
+        .where(missed(MentorProfile.user_id, None))
+        .correlate(MentorProfile)
+        .scalar_subquery()
+    )
+    now = missed_count(MentorProfile.user_id, None, correlate=MentorProfile)
+
+    assert sql(select(MentorProfile.id, now)) == sql(select(MentorProfile.id, before))
+    assert sql(select(MentorProfile.id, now)).count("FROM mentor_profiles") == 1

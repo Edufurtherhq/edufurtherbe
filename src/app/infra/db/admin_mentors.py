@@ -32,6 +32,7 @@ from app.domain.sessions import BOOKED_STATUSES
 from app.infra.db.analytics_reliability import mentor_reliability
 from app.infra.db.availability_store import list_rules
 from app.infra.db.mentor_listing import newest_unlisting, own_pause, paused_by_mentor
+from app.infra.db.mentor_search_store import completed_sessions
 from app.infra.db.models.mentoring import MentorProfile, MentorStatusEvent
 from app.infra.db.models.sessions import Session
 from app.infra.db.models.user import User, UserProfile
@@ -53,9 +54,8 @@ from app.infra.db.qualifications import top_qualification
 from app.infra.db.session_stats import (
     MENTOR,
     attendance_rate,
-    held,
-    missed,
     missed_by,
+    missed_count,
     party_column,
 )
 
@@ -83,34 +83,12 @@ def _tab_column() -> Any:
     )
 
 
-def _completed() -> Any:
-    """How many sessions this mentor delivered, all time (the profile's figure)."""
-    return (
-        select(func.count())
-        .select_from(Session)
-        .where(held(MentorProfile.user_id, None))
-        .correlate(MentorProfile)
-        .scalar_subquery()
-    )
-
-
 def _upcoming(now: dt.datetime) -> Any:
     """Confirmed sessions of this mentor's that have not started (`/me`'s rule)."""
     return (
         select(func.count())
         .select_from(Session)
         .where(party_column(SessionParty.MENTOR) == MentorProfile.user_id, *upcoming_session(now))
-        .correlate(MentorProfile)
-        .scalar_subquery()
-    )
-
-
-def _missed_by_mentor() -> Any:
-    """Settled sessions this mentor missed, all time (the dashboard's rule)."""
-    return (
-        select(func.count())
-        .select_from(Session)
-        .where(missed(MentorProfile.user_id, None))
         .correlate(MentorProfile)
         .scalar_subquery()
     )
@@ -171,9 +149,11 @@ def _row_statement(now: dt.datetime) -> Any:
             case((paused & self_paused, MentorProfile.return_on), else_=None).label("return_on"),
             school.c.institution.label("school_name"),
             school.c.institution_country.label("school_country"),
-            _completed().label("completed_sessions"),
+            completed_sessions().label("completed_sessions"),
             _upcoming(now).label("upcoming_sessions"),
-            _missed_by_mentor().label("missed_by_mentor"),
+            missed_count(MentorProfile.user_id, None, correlate=MentorProfile).label(
+                "missed_by_mentor"
+            ),
             attendance_rate(MentorProfile.user_id, MENTOR).label("show_up_rate"),
         )
         .select_from(MentorProfile)

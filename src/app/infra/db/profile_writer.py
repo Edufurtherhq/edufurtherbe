@@ -58,6 +58,7 @@ from app.infra.db.models.reference import Country
 from app.infra.db.models.scholarships import UserAward
 from app.infra.db.models.user import User, UserLanguage, UserProfile
 from app.infra.db.offerings import live_offering_ids
+from app.infra.db.predicates import own_profile
 from app.infra.db.slugs import NAME_AND_HANDLE, settle_name_slug
 
 GOAL_COLUMNS = (
@@ -444,11 +445,7 @@ async def update_mentor_profile(
     await _refuse_unknown_mentor_ids(session, payload)
     values = {key: value for key, value in payload.items() if key in MENTOR_COLUMNS}
     if values:
-        await session.execute(
-            update(MentorProfile)
-            .where(MentorProfile.user_id == user_id, MentorProfile.deleted_at.is_(None))
-            .values(**values)
-        )
+        await session.execute(update(MentorProfile).where(*own_profile(user_id)).values(**values))
     await _write_offerings(session, user_id, payload)
     await _write_guide_countries(session, user_id, payload)
     return True

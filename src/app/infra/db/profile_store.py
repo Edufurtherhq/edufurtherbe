@@ -31,7 +31,7 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import Select, select
+from sqlalchemy import Select, literal, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.enums import ApprovalStatus, MentorStatusType
@@ -51,6 +51,7 @@ from app.infra.db.models.reference import Country, Language
 from app.infra.db.models.scholarships import ScholarshipProgram, UserAward
 from app.infra.db.models.user import UserLanguage
 from app.infra.db.offerings import offerings_for
+from app.infra.db.predicates import education_of, own_profile
 from app.infra.db.session_type_limit import effective_limit
 
 #: The institution columns an embedded reference carries, matching what
@@ -89,7 +90,7 @@ def _education_statement(user_id: UUID) -> Select[Any]:
         .outerjoin(Institution, Institution.id == EducationEntry.institution_id)
         .outerjoin(Country, Country.id == Institution.country_id)
         .outerjoin(DegreeLevel, DegreeLevel.id == EducationEntry.degree_level_id)
-        .where(EducationEntry.user_id == user_id, EducationEntry.deleted_at.is_(None))
+        .where(*education_of(user_id))
         # **The entry the user ticked "most recent" leads** (owner, 15 Dec: the
         # tick exists to show that degree first); with none ticked, which is
         # nearly every migrated profile (D98), the newest by `date_end` leads.
@@ -331,7 +332,7 @@ async def get_mentor_profile(session: AsyncSession, user_id: UUID) -> dict[str, 
                     Country.display_name.label("primary_study_country_name"),
                 )
                 .outerjoin(Country, Country.id == MentorProfile.primary_study_country_id)
-                .where(MentorProfile.user_id == user_id, MentorProfile.deleted_at.is_(None))
+                .where(*own_profile(user_id))
             )
         )
         .mappings()
@@ -352,6 +353,16 @@ async def get_mentor_profile(session: AsyncSession, user_id: UUID) -> dict[str, 
     }
 
 
+async def has_live_mentor_profile(session: AsyncSession, user_id: UUID) -> bool:
+    """Whether ``user_id`` has a live mentor profile (`own_profile`): the one
+    "is this caller a mentor" check, read before a create a non-mentor may not
+    make (a second application, a session type)."""
+    found = await session.execute(
+        select(literal(1)).select_from(MentorProfile).where(*own_profile(user_id))
+    )
+    return found.first() is not None
+
+
 async def stored_booking_window_days(session: AsyncSession, user_id: UUID) -> int | None:
     """The mentor's own booking window, or `None` (unset, or no live mentor).
 
@@ -360,9 +371,7 @@ async def stored_booking_window_days(session: AsyncSession, user_id: UUID) -> in
     """
     stored: int | None = (
         await session.execute(
-            select(MentorProfile.booking_window_days).where(
-                MentorProfile.user_id == user_id, MentorProfile.deleted_at.is_(None)
-            )
+            select(MentorProfile.booking_window_days).where(*own_profile(user_id))
         )
     ).scalar_one_or_none()
     return stored

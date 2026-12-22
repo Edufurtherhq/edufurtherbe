@@ -19,6 +19,7 @@ from sqlalchemy import func, select
 
 from app.infra.db.models.education import DegreeLevel, EducationEntry, Institution
 from app.infra.db.models.reference import Country
+from app.infra.db.predicates import education_of
 
 __all__ = ["top_qualification"]
 
@@ -73,10 +74,7 @@ def top_qualification(user: Any, name: str = "top_qualification") -> Any:
         .outerjoin(Institution, Institution.id == EducationEntry.institution_id)
         .outerjoin(_INSTITUTION_COUNTRY, _INSTITUTION_COUNTRY.c.id == Institution.country_id)
         .outerjoin(_DEGREE_LEVEL, _DEGREE_LEVEL.c.id == EducationEntry.degree_level_id)
-        .where(
-            EducationEntry.user_id == user,
-            EducationEntry.deleted_at.is_(None),
-        )
+        .where(*education_of(user))
         .order_by(
             _DEGREE_LEVEL.c.sort_order.desc().nullslast(),
             EducationEntry.date_end.desc().nullslast(),

@@ -26,11 +26,12 @@ import datetime as dt
 from typing import Any, Literal
 from uuid import UUID
 
-from sqlalchemy import Select, and_, exists, func, literal, not_, or_, select, text
+from sqlalchemy import Select, and_, exists, func, literal, not_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.suggestions import APPROVED_IN_ADVANCE_AFTER
 from app.infra.db.booking_rules import effective_break_minutes
+from app.infra.db.locks import LockNamespace, xact_lock
 from app.infra.db.models.mentoring import MentorProfile
 from app.infra.db.models.sessions import Session, SessionTypeBookingConfig
 from app.infra.db.models.suggestions import SessionSuggestion
@@ -45,11 +46,6 @@ __all__ = [
     "suggestion_reminder_state",
     "takeable",
 ]
-
-#: Namespace for the per-mentor slot lock, beside `CREDIT_LOCK_NAMESPACE` and for
-#: its reason: `pg_advisory_xact_lock` has one global keyspace. ``'SLOT'`` as four
-#: ASCII bytes.
-SLOT_LOCK_NAMESPACE = 0x534C4F54
 
 
 def active_hold(now: Any) -> list[Any]:
@@ -233,10 +229,7 @@ async def lock_mentor_slots(session: AsyncSession, mentor_id: UUID) -> None:
     its own, so whichever commits second sees the first. Held until the
     transaction ends.
     """
-    await session.execute(
-        text("SELECT pg_advisory_xact_lock(:ns, hashtext(:key))"),
-        {"ns": SLOT_LOCK_NAMESPACE, "key": str(mentor_id)},
-    )
+    await xact_lock(session, LockNamespace.SLOT, str(mentor_id))
 
 
 async def suggestion_reminder_state(

@@ -511,9 +511,11 @@ def held(user: Any, window: Bounds | None, side: SessionParty = SessionParty.MEN
     return and_(scope, during(Session.starts_at, window))
 
 
-def held_count(mentor: Any, window: Bounds) -> Any:
-    """How many sessions `held()` matches, as a scalar subquery."""
-    return select(func.count()).select_from(Session).where(held(mentor, window)).scalar_subquery()
+def held_count(mentor: Any, window: Bounds | None, *, correlate: Any = None) -> Any:
+    """How many sessions `held()` matches, as a scalar subquery: all time for
+    ``window=None``. ``correlate`` names the outer table when ``mentor`` is
+    its column (`MentorProfile.user_id` on the card and the admin list)."""
+    return _count(held(mentor, window), correlate)
 
 
 def missed(
@@ -532,9 +534,18 @@ def missed(
     return and_(party_column(side) == user, during(Session.starts_at, window), missed_by(party))
 
 
-def missed_count(mentor: Any, window: Bounds) -> Any:
-    """How many of the mentor's sessions `missed()` matches, as a scalar subquery."""
-    return select(func.count()).select_from(Session).where(missed(mentor, window)).scalar_subquery()
+def missed_count(mentor: Any, window: Bounds | None, *, correlate: Any = None) -> Any:
+    """How many of the mentor's sessions `missed()` matches, as a scalar
+    subquery, as `held_count` takes its window and correlation."""
+    return _count(missed(mentor, window), correlate)
+
+
+def _count(predicate: Any, correlate: Any) -> Any:
+    """``count(*)`` of the sessions ``predicate`` matches, as a scalar subquery."""
+    statement = select(func.count()).select_from(Session).where(predicate)
+    if correlate is not None:
+        statement = statement.correlate(correlate)
+    return statement.scalar_subquery()
 
 
 def _misses(mentor: Any, window: Bounds) -> Any:

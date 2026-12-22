@@ -8,7 +8,6 @@ from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import Depends, File, Path, Query, Request, UploadFile
-from sqlalchemy import text
 
 from app.api.deps.bio_draft import queue_bio_draft
 from app.api.deps.core import (
@@ -93,6 +92,7 @@ from app.infra.db.pending_requests import booking_counts
 from app.infra.db.profile_store import (
     get_goal,
     get_mentor_profile,
+    has_live_mentor_profile,
     list_awards,
     list_education,
     list_languages,
@@ -536,11 +536,7 @@ async def created_mentor_profile(
     violation surfacing as a 500.
     """
     refuse_window_out_of_range(payload.booking_window_days, window)
-    existing = await session.execute(
-        text("SELECT 1 FROM mentor_profiles WHERE user_id = :u AND deleted_at IS NULL"),
-        {"u": user_id},
-    )
-    if existing.first() is not None:
+    if await has_live_mentor_profile(session, user_id):
         raise ConflictError("this user already has a mentor profile")
 
     profile_id = await create_mentor_profile(

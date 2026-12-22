@@ -24,13 +24,10 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.booking_limits import LiveBooking, limit_breached
+from app.infra.db.locks import LockNamespace, xact_lock
 from app.infra.db.models.sessions import LIVE_STATUSES, Session
 
-__all__ = ["MENTEE_LIMIT_LOCK_NAMESPACE", "check_mentee_limits"]
-
-#: ``'MLIM'`` as four ASCII bytes. Its own namespace, so this lock never
-#: collides with the credit lock ``spend_credit`` takes on the same mentee.
-MENTEE_LIMIT_LOCK_NAMESPACE = 0x4D4C494D
+__all__ = ["check_mentee_limits"]
 
 
 async def check_mentee_limits(
@@ -46,10 +43,7 @@ async def check_mentee_limits(
     Call it inside the booking's transaction and before the insert: the lock is
     held until that transaction ends.
     """
-    await session.execute(
-        text("SELECT pg_advisory_xact_lock(:ns, hashtext(:key))"),
-        {"ns": MENTEE_LIMIT_LOCK_NAMESPACE, "key": str(mentee_id)},
-    )
+    await xact_lock(session, LockNamespace.MENTEE_LIMIT, str(mentee_id))
     rows = (
         await session.execute(
             select(Session.mentor_id, Session.starts_at, Session.duration_minutes).where(

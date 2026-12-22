@@ -31,6 +31,7 @@ from app.domain.analytics_events import AnalyticsEvent, granted_properties, spen
 from app.domain.credits import expiry_for, refund_expiry
 from app.domain.enums import CreditReason, CreditSource
 from app.infra.db.credit_store import paying_sessions, spendable_now
+from app.infra.db.locks import LockNamespace, xact_lock
 from app.infra.db.models.credits import _REFUND_PREDICATE, CreditLot, CreditTransaction
 from app.infra.db.outbox import enqueue_analytics, enqueue_analytics_each
 
@@ -116,24 +117,6 @@ async def grant(
     return (await grant_many(session, {user_id: quantity}, source=source, now=now))[user_id]
 
 
-#: Namespace for every advisory lock this module takes, so a credit lock can
-#: never collide with one some other subsystem takes on the same user id.
-#: ``pg_advisory_xact_lock`` has a global keyspace — two callers hashing the same
-#: uuid into it would serialise against each other for no reason, or worse,
-#: believe they held a lock on the thing they meant.
-#:
-#: ``'CRED'`` read as four ASCII bytes: ``0x43524544``. Arbitrary, and that is
-#: fine; what matters is that it is *stated* rather than left as a bare literal
-#: somebody later reuses — and that the comment and the number agree, which they
-#: did not until code review caught it. The old value, ``1_128_616_772``, is
-#: ``0x43455344`` = ``CESD``.
-#:
-#: Changing it is safe precisely because nothing has shipped: an advisory lock
-#: holds only for the life of a transaction, so there is no persisted state
-#: keyed on the old number.
-CREDIT_LOCK_NAMESPACE = 0x43524544
-
-
 async def spend_credit(
     session: AsyncSession, user_id: UUID, session_id: UUID, *, now: dt.datetime
 ) -> UUID:
@@ -168,15 +151,7 @@ async def spend_credit(
     ``NULLS LAST`` is PostgreSQL's default for ``ASC`` and is written anyway,
     because the whole ordering turns on it.
     """
-    # `hashtextextended` is stable across sessions and returns bigint; the
-    # two-argument form of the lock takes two int4s, so `hashtext` is the right
-    # width. Collisions across *different* users are possible in principle and
-    # harmless in practice: the cost is one booking briefly waiting for an
-    # unrelated one, never a lost update.
-    await session.execute(
-        text("SELECT pg_advisory_xact_lock(:ns, hashtext(:key))"),
-        {"ns": CREDIT_LOCK_NAMESPACE, "key": str(user_id)},
-    )
+    await xact_lock(session, LockNamespace.CREDIT, str(user_id))
 
     lot_id = await session.scalar(
         select(CreditLot.id)
