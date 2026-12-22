@@ -27,7 +27,16 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.domain.enums import ThankYouInviteStatus, UploadRefusal, VideoProvider
 from app.domain.thank_you_videos import REVIEW_REASON_MAX_LENGTH, TOKEN_HASH_BYTES
 from app.infra.db.base import Base, TimestampMixin
-from app.infra.db.types import check_is_known, str_enum
+from app.infra.db.types import check_is_known, sql_values, str_enum
+
+#: A clip past the invite, and a clip an admin has decided: rendered into the
+#: CHECKs below from the enum, in the order the constraints were created.
+_PAST_THE_INVITE = (
+    ThankYouInviteStatus.UPLOADED,
+    ThankYouInviteStatus.APPROVED,
+    ThankYouInviteStatus.REJECTED,
+)
+_REVIEWED = (ThankYouInviteStatus.APPROVED, ThankYouInviteStatus.REJECTED)
 
 
 class ThankYouVideoInvite(TimestampMixin, Base):
@@ -106,13 +115,13 @@ class ThankYouVideoInvite(TimestampMixin, Base):
         # A clip past the invite always has the mentee's consent and its host, so
         # no writer can approve a clip nobody agreed to (decision 372).
         CheckConstraint(
-            "status NOT IN ('uploaded', 'approved', 'rejected') "
+            f"status NOT IN ({sql_values(_PAST_THE_INVITE)}) "
             "OR (consent_at IS NOT NULL AND video_provider IS NOT NULL)",
             name="clip_has_consent_and_host",
         ),
         # A review always says when it happened.
         CheckConstraint(
-            "status NOT IN ('approved', 'rejected') OR reviewed_at IS NOT NULL",
+            f"status NOT IN ({sql_values(_REVIEWED)}) OR reviewed_at IS NOT NULL",
             name="review_has_time",
         ),
         CheckConstraint(

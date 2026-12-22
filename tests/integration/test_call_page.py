@@ -9,7 +9,6 @@ from typing import Any
 
 import httpx
 import pytest
-from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.meeting_fakes import FakeDoor
 from tests.integration.test_api_meeting_provisioning import (
@@ -18,7 +17,7 @@ from tests.integration.test_api_meeting_provisioning import (
     pressed_in_time,
     started,
 )
-from tests.integration.test_entry_trouble import presses, trouble
+from tests.integration.test_entry_trouble import by_role, presses, trouble
 from tests.integration.test_presence_in_room import a_daily_call, joined, send
 
 from app.infra.clients.meetings import VenueUnavailableError
@@ -43,12 +42,8 @@ async def report(
 
 
 async def reported(engine: AsyncEngine, session_id: str) -> dict[str, str | None]:
-    async with engine.connect() as conn:
-        rows = await conn.execute(
-            text("SELECT role, call_trouble_type FROM session_participants WHERE session_id = :i"),
-            {"i": session_id},
-        )
-        return {row.role: row.call_trouble_type for row in rows}
+    rows = await by_role(engine, session_id, "call_trouble_type")
+    return {role: row.call_trouble_type for role, row in rows.items()}
 
 
 async def test_a_party_gets_the_room_and_a_token_and_nothing_is_recorded(

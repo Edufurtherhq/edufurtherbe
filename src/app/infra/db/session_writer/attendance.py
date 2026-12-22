@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from typing import Any, cast
 from uuid import UUID
 
-from sqlalchemy import and_, case, func, insert, or_, select, text, true, update
+from sqlalchemy import ColumnElement, and_, case, func, insert, or_, select, text, true, update
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -94,6 +94,12 @@ class PresenceCheck:
 RECORDS_READ_BUDGET = dt.timedelta(seconds=45)
 
 
+def own_participant(session_id: UUID, actor_id: UUID) -> ColumnElement[bool]:
+    """The caller's own participant row on a session, and nobody else's: every
+    write a party makes about themselves is scoped by this, in the query."""
+    return and_(SessionParticipant.session_id == session_id, SessionParticipant.user_id == actor_id)
+
+
 async def venue_row(session: AsyncSession, session_id: UUID, actor_id: UUID) -> dict[str, Any]:
     """As much of the caller's own session as a way into it needs.
 
@@ -173,10 +179,7 @@ async def _count_press(
         return
     await session.execute(
         update(SessionParticipant)
-        .where(
-            SessionParticipant.session_id == session_id,
-            SessionParticipant.user_id == actor_id,
-        )
+        .where(own_participant(session_id, actor_id))
         .values(**_a_press(now))
     )
 
@@ -309,10 +312,7 @@ async def record_arrival(
 
     recorded = await session.execute(
         update(SessionParticipant)
-        .where(
-            SessionParticipant.session_id == session_id,
-            SessionParticipant.user_id == actor_id,
-        )
+        .where(own_participant(session_id, actor_id))
         .values(
             joined_at=func.coalesce(SessionParticipant.joined_at, now),
             # **The press is the evidence only where nothing saw the room**

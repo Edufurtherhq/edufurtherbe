@@ -79,9 +79,9 @@ from app.core.config import (
 from app.core.errors import ConfigurationError
 from app.domain.analytics import TabCache
 from app.domain.attendance import (
-    CALL_REPORT_KEYS,
-    CALL_REPORT_WINDOW_SECONDS,
-    CALL_REPORTS_PER_WINDOW,
+    CALL_PAGE_KEYS,
+    CALL_PAGE_REQUESTS_PER_WINDOW,
+    CALL_PAGE_WINDOW_SECONDS,
 )
 from app.domain.rate_limits import KeyedSlidingWindows, SlidingWindow
 from app.domain.thank_you_videos import (
@@ -641,7 +641,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.state.platform_wrap_public_cache = TabCache()
     # The call page's tokens and reports, per person and endpoint (decision 393).
     application.state.call_page_windows = KeyedSlidingWindows(
-        CALL_REPORTS_PER_WINDOW, CALL_REPORT_WINDOW_SECONDS, max_keys=CALL_REPORT_KEYS
+        CALL_PAGE_REQUESTS_PER_WINDOW, CALL_PAGE_WINDOW_SECONDS, max_keys=CALL_PAGE_KEYS
     )
     # Thank-you video upload URLs, per invite (decision 372).
     application.state.thank_you_upload_windows = KeyedSlidingWindows(

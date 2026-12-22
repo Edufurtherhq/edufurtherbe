@@ -21,7 +21,7 @@ __all__ = ["CallReportedDep", "CallTokenDep"]
 
 
 def _within_rate(request: Request, kind: str, user_id: object) -> None:
-    """At most `CALL_REPORTS_PER_WINDOW` a minute per person, per endpoint: a
+    """At most `CALL_PAGE_REQUESTS_PER_WINDOW` a minute per person, per endpoint: a
     token costs a call to Daily, so a page stuck retrying must not spend the
     platform's Daily budget."""
     within_keyed_window(

@@ -40,17 +40,22 @@ async def trouble(
     return body["mentor"]["entry_trouble"], body["mentee"]["entry_trouble"]
 
 
-async def presses(engine: AsyncEngine, session_id: str) -> dict[str, tuple[int, bool]]:
-    """Each role's unanswered presses, and whether a first one is recorded."""
+async def by_role(engine: AsyncEngine, session_id: str, columns: str) -> dict[str, Any]:
+    """Each party's `columns` of their participant row, by role."""
     async with engine.connect() as conn:
         rows = await conn.execute(
-            text(
-                "SELECT role, entry_attempts, entry_pending_since IS NOT NULL AS pending "
-                "FROM session_participants WHERE session_id = :i"
-            ),
+            text(f"SELECT role, {columns} FROM session_participants WHERE session_id = :i"),  # noqa: S608
             {"i": session_id},
         )
-        return {row.role: (row.entry_attempts, row.pending) for row in rows}
+        return {row.role: row for row in rows}
+
+
+async def presses(engine: AsyncEngine, session_id: str) -> dict[str, tuple[int, bool]]:
+    """Each role's unanswered presses, and whether a first one is recorded."""
+    rows = await by_role(
+        engine, session_id, "entry_attempts, entry_pending_since IS NOT NULL AS pending"
+    )
+    return {role: (row.entry_attempts, row.pending) for role, row in rows.items()}
 
 
 async def back_date_pending(engine: AsyncEngine, session_id: str, minutes: int) -> None:

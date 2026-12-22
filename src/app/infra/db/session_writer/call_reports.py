@@ -12,23 +12,22 @@ import datetime as dt
 import logging
 from uuid import UUID
 
-from sqlalchemy import ColumnElement, and_, update
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.attendance import counted_problem, entry_trouble_applies
 from app.domain.enums import CallOutcome, CallProblem
 from app.infra.db.models import SessionParticipant
 from app.infra.db.room_stays import report_answered_by_a_join, report_kept_in_room
-from app.infra.db.session_writer.attendance import venue_row
+from app.infra.db.session_writer.attendance import own_participant, venue_row
 
 __all__ = ["clear_camera_report", "report_call"]
 
 logger = logging.getLogger(__name__)
 
 
-def _own(session_id: UUID, actor_id: UUID) -> ColumnElement[bool]:
-    """The caller's own participant row, and nobody else's."""
-    return and_(SessionParticipant.session_id == session_id, SessionParticipant.user_id == actor_id)
+#: No report: both columns go together (`call_trouble_at_with_type`).
+_NO_REPORT = {"call_trouble_type": None, "call_trouble_at": None}
 
 
 async def report_call(
@@ -78,14 +77,14 @@ async def report_call(
     if counted is not None:
         await session.execute(
             update(SessionParticipant)
-            .where(_own(session_id, actor_id))
+            .where(own_participant(session_id, actor_id))
             .values(call_trouble_type=counted.value, call_trouble_at=now)
         )
     elif outcome is CallOutcome.JOINED:
         await session.execute(
             update(SessionParticipant)
-            .where(_own(session_id, actor_id), report_answered_by_a_join())
-            .values(call_trouble_type=None, call_trouble_at=None)
+            .where(own_participant(session_id, actor_id), report_answered_by_a_join())
+            .values(**_NO_REPORT)
         )
 
 
@@ -97,8 +96,8 @@ async def clear_camera_report(session: AsyncSession, session_id: UUID, actor_id:
     await session.execute(
         update(SessionParticipant)
         .where(
-            _own(session_id, actor_id),
+            own_participant(session_id, actor_id),
             report_kept_in_room(),
         )
-        .values(call_trouble_type=None, call_trouble_at=None)
+        .values(**_NO_REPORT)
     )

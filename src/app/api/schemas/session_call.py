@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
+from app.domain.attendance import COUNTED_CALL_PROBLEMS
 from app.domain.enums import CallOutcome, CallProblem
 
-__all__ = ["CallReportWrite", "CallTokenRead"]
+__all__ = ["CallReportWrite", "CallTokenRead", "problems_named"]
 
 
 class CallTokenRead(BaseModel):
@@ -24,6 +27,13 @@ class CallTokenRead(BaseModel):
     )
 
 
+def problems_named(problems: Iterable[CallProblem]) -> str:
+    """The problems as sorted inline code joined by commas and "and": how the
+    contract names a list, written from the domain's sets so it cannot drift."""
+    named = [f"`{problem.value}`" for problem in sorted(problems)]
+    return named[0] if len(named) == 1 else ", ".join(named[:-1]) + " and " + named[-1]
+
+
 class CallReportWrite(BaseModel):
     """What happened when the call page tried to open the call."""
 
@@ -34,8 +44,8 @@ class CallReportWrite(BaseModel):
         default=None,
         description=(
             "Why it failed, sent with a failure only. Counted as entry trouble by "
-            "this, not by `outcome`: `join_error`, `load_failed`, "
-            "`browser_unsupported` and `cam_blocked_site` count; the rest are "
-            "recorded only. A failure with none is its outcome's own."
+            f"this, not by `outcome`: {problems_named(COUNTED_CALL_PROBLEMS)} "
+            "count; the rest are recorded only. A failure with none is its "
+            "outcome's own."
         ),
     )

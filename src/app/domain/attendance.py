@@ -50,9 +50,9 @@ from app.domain.sessions import CANCELLATION_CUTOFF
 
 __all__ = [
     "CALL_GRACE_CEILING",
-    "CALL_REPORTS_PER_WINDOW",
-    "CALL_REPORT_KEYS",
-    "CALL_REPORT_WINDOW_SECONDS",
+    "CALL_PAGE_KEYS",
+    "CALL_PAGE_REQUESTS_PER_WINDOW",
+    "CALL_PAGE_WINDOW_SECONDS",
     "COUNTED_CALL_PROBLEMS",
     "DOOR_STATUSES",
     "ENTRY_TROUBLE_AFTER",
@@ -343,14 +343,14 @@ COUNTED_CALL_PROBLEMS = frozenset(
 IN_ROOM_CALL_PROBLEMS = frozenset({CallProblem.CAM_BLOCKED_SITE})
 
 
-#: How many call reports one person may send a minute (decision 393): a page
-#: sends one per join attempt and one on leaving, so this is far above real use
-#: and only stops a loop or a script.
-CALL_REPORTS_PER_WINDOW = 30
-CALL_REPORT_WINDOW_SECONDS = 60.0
+#: How many tokens, and separately how many reports, one person may ask of the
+#: call page's endpoints per window (decision 393): a page asks one of each per
+#: join attempt, so this is far above real use and only stops a loop or a script.
+CALL_PAGE_REQUESTS_PER_WINDOW = 30
+CALL_PAGE_WINDOW_SECONDS = 60.0
 #: People tracked at once; past it the least recent is forgotten, which can only
-#: allow a report, never refuse one wrongly.
-CALL_REPORT_KEYS = 10_000
+#: allow a request, never refuse one wrongly.
+CALL_PAGE_KEYS = 10_000
 
 
 def counted_problem(outcome: CallOutcome, problem: CallProblem | None) -> CallProblem | None:

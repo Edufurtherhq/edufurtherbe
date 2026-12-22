@@ -31,7 +31,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.domain.enums import WrapAudience, WrapKind, WrapStatus
 from app.domain.wraps import EDITION_KEY_PATTERN, YEARS
 from app.infra.db.base import Base, TimestampMixin
-from app.infra.db.types import check_is_known, str_enum
+from app.infra.db.types import check_is_known, sql_values, str_enum
 
 
 def _edition_id() -> Mapped[uuid.UUID]:
@@ -96,7 +96,9 @@ class WrapEdition(TimestampMixin, Base):
         CheckConstraint("jsonb_typeof(content) = 'object'", name="content_is_object"),
         # Live or archived means it went live, and when.
         CheckConstraint(
-            "status NOT IN ('live', 'archived') OR live_at IS NOT NULL", name="live_has_time"
+            f"status NOT IN ({sql_values((WrapStatus.LIVE, WrapStatus.ARCHIVED))}) "
+            "OR live_at IS NOT NULL",
+            name="live_has_time",
         ),
     )
 
