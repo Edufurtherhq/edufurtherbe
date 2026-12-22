@@ -14,7 +14,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.api.schemas.common import Normalised
+from app.api.schemas.common import CoverArtField, Normalised
 from app.api.schemas.user import CreditsRead
 from app.domain.credit_log import CreditEntryKind, RefundReason
 from app.domain.enums import CoverColor
@@ -135,6 +135,7 @@ class AdminMenteeRead(BaseModel):
     email: str
     avatar_url: str | None = None
     cover_color: CoverColor | None = None
+    cover_art: CoverArtField
     credits: CreditsRead
 
 

@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from fastapi import APIRouter, Response, status
 
 from app.api.deps.core import private_no_store
 from app.api.deps.session_call import CallReportedDep, CallTokenDep
+from app.api.errors import rate_limited
 from app.api.routes.sessions import DOOR_RESPONSES
 from app.api.schemas.session_call import CallTokenRead, problems_named
 from app.domain.attendance import (
@@ -28,7 +31,7 @@ _PARTY: dict[int | str, dict[str, str]] = {
     status.HTTP_404_NOT_FOUND: DOOR_RESPONSES[status.HTTP_404_NOT_FOUND],
 }
 
-CALL_TOKEN_RESPONSES: dict[int | str, dict[str, str]] = {
+CALL_TOKEN_RESPONSES: dict[int | str, dict[str, Any]] = {
     **_PARTY,
     status.HTTP_409_CONFLICT: {
         "description": (
@@ -40,17 +43,13 @@ CALL_TOKEN_RESPONSES: dict[int | str, dict[str, str]] = {
             "to Meet, whose way in is `/door`."
         )
     },
-    status.HTTP_429_TOO_MANY_REQUESTS: {
-        "description": f"More than {_LIMIT} tokens. `Retry-After` says when."
-    },
+    **rate_limited(f"more tokens than {_LIMIT}."),
     status.HTTP_502_BAD_GATEWAY: {"description": "Daily could not issue a token. Try again."},
 }
 
-CALL_REPORT_RESPONSES: dict[int | str, dict[str, str]] = {
+CALL_REPORT_RESPONSES: dict[int | str, dict[str, Any]] = {
     **_PARTY,
-    status.HTTP_429_TOO_MANY_REQUESTS: {
-        "description": f"More than {_LIMIT} reports. `Retry-After` says when."
-    },
+    **rate_limited(f"more reports than {_LIMIT}."),
 }
 
 

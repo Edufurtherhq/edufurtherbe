@@ -23,7 +23,7 @@ as one problem would be applying a rule past its reason.
 from __future__ import annotations
 
 import datetime as dt
-from typing import Annotated, Literal, cast
+from typing import Annotated, cast
 from uuid import UUID
 
 from pydantic import AwareDatetime, BaseModel, BeforeValidator, ConfigDict, Field
@@ -52,6 +52,7 @@ from app.domain.meetings import meet_invite_for
 from app.domain.missed_reasons import NOTE_MAX_LENGTH
 from app.domain.refunds import RefundPolicy
 from app.domain.request_reminders import REMINDER_MESSAGE_MAX_LENGTH
+from app.domain.suggestions import SuggestionStatus
 
 
 class PartyRead(PersonBaseRead):
@@ -207,7 +208,7 @@ class SuggestionRead(BaseModel):
     held_until: dt.datetime = Field(
         description="Until when the time is kept for the mentee alone — two hours from the offer."
     )
-    status: Literal["active", "booked", "expired"] = Field(
+    status: SuggestionStatus = Field(
         description=(
             "`active` while held and unbooked; `booked` once the mentee booked "
             "it; `expired` once the hold lapsed unbooked. An expired time may "

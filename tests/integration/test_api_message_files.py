@@ -215,6 +215,8 @@ async def test_unsent_uploads_are_bounded_per_person(
     assert all(r.status_code == 201 for r in held)
     assert refused.status_code == 409
     assert "not yet sent" in refused.json()["detail"]
+    assert refused.json()["type"] == "/problems/pending-upload-limit-reached"
+    assert refused.json()["limit"] == MAX_PENDING_UPLOADS
 
 
 async def test_an_unconfigured_bucket_refuses_as_misconfigured(

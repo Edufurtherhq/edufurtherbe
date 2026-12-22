@@ -18,7 +18,7 @@ from app.api.deps.wraps import (
     SealedStateDep,
     SetGoalsDep,
 )
-from app.api.errors import UNAUTHORISED, retry_after_header
+from app.api.errors import UNAUTHORISED, rate_limited
 from app.api.schemas.wrap_platform import PlatformWrapRead
 from app.api.schemas.wraps import WrapLetterRead, WrapsCurrentRead, WrapStateRead
 
@@ -187,10 +187,7 @@ async def read_platform_wrap(wrap: PlatformWrapDep, response: Response) -> Platf
     ),
     responses={
         **NO_PLATFORM,
-        status.HTTP_429_TOO_MANY_REQUESTS: {
-            "description": "Too many public reads this minute; `Retry-After` says when to retry.",
-            "headers": retry_after_header("Seconds until the page may be asked for again."),
-        },
+        **rate_limited("too many public reads this minute."),
     },
 )
 async def read_public_platform_wrap(

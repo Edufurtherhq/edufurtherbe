@@ -13,7 +13,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationInfo, field_validator
 
-from app.api.schemas.common import Normalised, TeamNote
+from app.api.schemas.common import CoverArtField, CoverRead, Normalised, TeamNote
 from app.domain.admin_notes import NOTE_BODY_MAX_LENGTH
 from app.domain.enums import CoverColor, FeaturedSource
 from app.domain.session_type_limit import SESSION_TYPE_LIMIT_CEILING
@@ -229,6 +229,7 @@ class AdminNoteAuthorRead(BaseModel):
     last_name: str | None
     avatar_url: str | None
     cover_color: CoverColor | None
+    cover_art: CoverArtField
 
 
 class AdminNoteRead(BaseModel):
@@ -250,7 +251,7 @@ class AdminNoteRead(BaseModel):
                 first_name=row["author_first_name"],  # type: ignore[arg-type]
                 last_name=row["author_last_name"],  # type: ignore[arg-type]
                 avatar_url=row["author_avatar_url"],  # type: ignore[arg-type]
-                cover_color=row["author_cover_color"],  # type: ignore[arg-type]
+                **CoverRead.cover_of(row["author_cover_color"], row["author_cover_art"]),
             ),
         )
 

@@ -25,7 +25,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.errors import ConflictError
+from app.core.errors import PendingUploadLimitReachedError
 from app.domain.enums import IntakeFileType
 from app.domain.intake_files import MAX_PENDING_UPLOADS, UPLOAD_RATE_WINDOW
 from app.infra.db.per_user_cap import refuse_over_window
@@ -41,7 +41,7 @@ async def refuse_pending(session: AsyncSession, unused: Any, message: str) -> No
     unused ones (``unused``: their rows that nothing uses yet)."""
     pending = (await session.execute(select(func.count()).where(unused))).scalar_one()
     if pending >= MAX_PENDING_UPLOADS:
-        raise ConflictError(message)
+        raise PendingUploadLimitReachedError(message, limit=MAX_PENDING_UPLOADS)
 
 
 async def within_upload_rate(

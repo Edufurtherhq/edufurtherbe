@@ -190,8 +190,11 @@ ADDED = {
     # The first full day of recorded activity (decision 343).
     "ActiveMembersRead": ("history_from",),
     # The mentor's own reason for pausing, and their return date (decision 390).
-    "AdminMentorRowRead": ("mentor_pause_reason", "mentor_pause_note", "return_on"),
-    "AdminMentorRead": ("mentor_pause_reason", "mentor_pause_note", "return_on"),
+    "AdminMentorRowRead": ("mentor_pause_reason", "mentor_pause_note", "return_on", "cover_art"),
+    "AdminMentorRead": ("mentor_pause_reason", "mentor_pause_note", "return_on", "cover_art"),
+    # The cover's art on the admin cards, as every other card sends it (audit PR 12).
+    "AdminMenteeRead": ("cover_art",),
+    "AdminNoteAuthorRead": ("cover_art",),
     "AdminPausedRead": ("mentor_reason", "mentor_note", "return_on"),
 }
 

@@ -15,6 +15,7 @@ from typing import Any
 from pydantic import Field
 
 from app.api.schemas.common import AvatarFocusRead, CoverRead, PersonCardRead
+from app.domain.availability import NextAvailableState
 from app.domain.met_mentors import (
     Bookability,
     UnavailableReason,
@@ -115,6 +116,6 @@ class MetMentorRead(CoverRead, PersonCardRead):
             bookability=state,
             next_session_at=row["next_session_at"],
             unavailable_reason=unavailable_reason(
-                state, next_available=str(row["next_available_state"])
+                state, next_available=NextAvailableState(row["next_available_state"])
             ),
         )

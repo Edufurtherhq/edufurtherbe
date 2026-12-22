@@ -23,6 +23,7 @@ __all__ = [
     "AdminSessionEventKind",
     "AdminSessionSearch",
     "AdminSessionSort",
+    "SessionActor",
     "event_kind",
 ]
 
@@ -84,6 +85,17 @@ class AdminSessionSearch:
             starts_from=starts_from,
             starts_until=starts_until,
         )
+
+
+class SessionActor(StrEnum):
+    """Who did something to a session, as the admin Sessions page names them
+    (decision 388): a party as themselves, an admin through the console, or the
+    system (a job or the API)."""
+
+    MENTEE = "mentee"
+    MENTOR = "mentor"
+    ADMIN = "admin"
+    SYSTEM = "system"
 
 
 class AdminSessionEventKind(StrEnum):

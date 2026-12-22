@@ -8,7 +8,7 @@ email an admin may see, so one client mapper reads a party everywhere.
 from __future__ import annotations
 
 import datetime as dt
-from typing import Any, Literal
+from typing import Any
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -16,11 +16,8 @@ from pydantic import BaseModel, Field
 from app.api.schemas.common import SessionTypeRefRead
 from app.api.schemas.intake import SessionAnswerRead
 from app.api.schemas.sessions import MissedReasonRead, PartyRead, party_of
-from app.domain.admin_sessions import AdminSessionEventKind
+from app.domain.admin_sessions import AdminSessionEventKind, SessionActor
 from app.domain.enums import MeetingProvider, MissedReason, SessionReasonCode, SessionStatus
-
-#: Who did something: a party as themselves, an admin, or the system.
-Actor = Literal["mentee", "mentor", "admin", "system"]
 
 
 class AdminSessionCountsRead(BaseModel):
@@ -104,7 +101,7 @@ class AdminSessionRowRead(BaseModel):
     rescheduled_from_session_id: UUID | None = Field(
         description="The session this one was moved from; `null` when it was booked directly."
     )
-    cancelled_by: Actor | None = Field(
+    cancelled_by: SessionActor | None = Field(
         description=(
             "Who called it off, while `cancelled`: a party as themselves, an "
             "admin, or the system. `null` on every other status, and on a "
@@ -184,7 +181,7 @@ class AdminSessionEventRead(BaseModel):
             "party moving a Daily call nobody could get into to Google Meet."
         )
     )
-    actor: Actor | None = Field(
+    actor: SessionActor | None = Field(
         description="Who did it; `null` for a person nobody recorded (a migrated event)."
     )
     at: dt.datetime

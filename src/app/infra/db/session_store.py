@@ -45,6 +45,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.domain.enums import SessionParty, SessionStatus
+from app.domain.suggestions import SuggestionStatus
 from app.infra.db import keyset
 from app.infra.db.holds import active_hold
 from app.infra.db.models.missed_reasons import SessionMissedReason
@@ -153,9 +154,12 @@ _SESSION_COLUMNS = (
     SessionSuggestion.held_until.label("suggestion_held_until"),
     SessionSuggestion.accepted_session_id.label("suggestion_booked_session_id"),
     case(
-        (SessionSuggestion.accepted_session_id.is_not(None), literal("booked")),
-        (and_(*active_hold(func.now())), literal("active")),
-        else_=literal("expired"),
+        (
+            SessionSuggestion.accepted_session_id.is_not(None),
+            literal(SuggestionStatus.BOOKED.value),
+        ),
+        (and_(*active_hold(func.now())), literal(SuggestionStatus.ACTIVE.value)),
+        else_=literal(SuggestionStatus.EXPIRED.value),
     ).label("suggestion_status"),
 )
 

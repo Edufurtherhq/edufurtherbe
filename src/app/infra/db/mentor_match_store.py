@@ -24,7 +24,7 @@ from sqlalchemy import ARRAY, Text, bindparam, case, false, func, literal, or_, 
 from sqlalchemy.dialects.postgresql import aggregate_order_by
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.domain.availability import BookingWindow
+from app.domain.availability import BookingWindow, NextAvailableState
 from app.domain.matching import Mentee, Mentor, Ref, best_field
 from app.domain.search import fold
 from app.infra.db.mentor_public_store import by_handle
@@ -40,7 +40,6 @@ from app.infra.db.models.mentoring import MenteeGoal, MenteeGoalCountry, MentorP
 from app.infra.db.models.reference import Country
 from app.infra.db.models.sessions import Session
 from app.infra.db.models.user import User, UserProfile
-from app.infra.db.next_available_state import OPEN
 from app.infra.db.offerings import live_goal_offering_ids, offerings_for
 from app.infra.db.predicates import education_of
 from app.infra.db.session_stats import received
@@ -149,7 +148,7 @@ def _mentor(row: dict[str, Any], scores: dict[str, float]) -> Mentor:
         study_country=_ref(row["primary_study_country_id"], row["primary_study_country"]),
         level=_ref(row["degree_level_id"], row["degree_level_label"]),
         level_rank=row["degree_level_rank"],
-        has_open_slot=row["next_available_state"] == OPEN,
+        has_open_slot=row["next_available_state"] == NextAvailableState.OPEN,
     )
 
 

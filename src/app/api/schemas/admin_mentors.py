@@ -15,7 +15,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field
 
 from app.api.schemas.availability import AvailabilityRuleRead
-from app.api.schemas.common import Handle, LinkedInRead
+from app.api.schemas.common import CoverArtField, CoverRead, Handle, LinkedInRead
 from app.api.schemas.profile import EducationRead, LookupRef
 from app.domain.admin_mentors import (
     AdminMentorTab,
@@ -83,6 +83,7 @@ class _AdminMentorBase(BaseModel):
     email: str
     avatar_url: str | None
     cover_color: CoverColor | None
+    cover_art: CoverArtField
     submitted_at: dt.datetime | None = Field(
         description="When they submitted the application; null for a migrated mentor."
     )
@@ -124,7 +125,7 @@ class _AdminMentorBase(BaseModel):
             "last_name": row["last_name"],
             "email": row["email"],
             "avatar_url": row["avatar_url"],
-            "cover_color": row["cover_color"],
+            **CoverRead.cover_of(row["cover_color"], row["cover_art"]),
             "submitted_at": row["submitted_at"],
             "waiting_days": waiting_days(row["submitted_at"], now) if waiting else None,
             "approved_at": row["approved_at"],
