@@ -14,12 +14,12 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 from tests.integration.factories import add_session, make_public_mentor
+from tests.integration.helpers.analytics_events import about, events
 from tests.integration.helpers.api_booking import a_bookable_offering, a_mentee, body, key
 from tests.integration.helpers.api_session_move import a_booking as a_movable_booking
 from tests.integration.helpers.api_session_move import later_slots, move
 from tests.integration.helpers.api_session_transitions import a_booking, url
 from tests.integration.test_analytics_backfill import FakeSink, session_event, session_row
-from tests.integration.test_analytics_events import about, events
 from tests.integration.test_api_admin_credits import a_user
 
 from app.core.config import Settings

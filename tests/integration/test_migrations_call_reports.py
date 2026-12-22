@@ -5,8 +5,8 @@ import runpy
 
 import pytest
 from alembic import command
+from tests.integration.helpers.migrations_meet_fallback import SEED
 from tests.integration.test_migrations import ConfigFactory, MigrateTo, execute, scalar
-from tests.integration.test_migrations_meet_fallback import SEED
 
 from app.domain.attendance import COUNTED_CALL_PROBLEMS
 from conftest import PROJECT_ROOT

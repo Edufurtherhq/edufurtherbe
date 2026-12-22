@@ -15,8 +15,8 @@ import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
+from tests.integration.helpers.mentor_next_available import card, refresh
 from tests.integration.helpers.next_available_session_type import two_offerings
-from tests.integration.test_mentor_next_available import card, refresh
 
 pytestmark = [pytest.mark.db, pytest.mark.anyio]
 
@@ -60,7 +60,7 @@ async def test_the_card_and_the_profile_send_it_while_open(
 
 
 async def test_nothing_free_stores_no_offering(db_engine: AsyncEngine) -> None:
-    from tests.integration.test_mentor_next_available import FakeCalendar
+    from tests.integration.helpers.mentor_next_available import FakeCalendar
 
     from app.domain.availability import UtcInterval
 

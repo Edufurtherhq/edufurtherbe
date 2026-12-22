@@ -6,7 +6,7 @@ import datetime as dt
 from uuid import UUID
 
 import pytest
-from tests.unit.test_push_sessions import opens
+from tests.unit.helpers.push_sessions import opens
 
 from app.domain.notifications import Notification
 from app.domain.push import (

@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from uuid import UUID
 
 import pytest
+from tests.unit.helpers.push_sessions import opens
 
 from app.domain.notifications import AUDIENCE, SESSION_REMINDERS, Notification
 from app.domain.push import (
@@ -23,13 +23,6 @@ from app.domain.push import (
 )
 
 SID = UUID("00000000-0000-7000-8000-0000000000aa")
-
-
-def opens(url: str) -> str:
-    """Where a push leads, without its utm_* tags (decision 336 tests those)."""
-    parts = urlsplit(url)
-    kept = [(k, v) for k, v in parse_qsl(parts.query) if not k.startswith("utm_")]
-    return urlunsplit(parts._replace(query=urlencode(kept)))
 
 
 def push(

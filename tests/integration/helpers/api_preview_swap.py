@@ -7,7 +7,7 @@ from uuid import UUID
 import httpx
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.integration.test_api_preview_sessions import (
+from tests.integration.helpers.api_preview_sessions import (
     Admin,
     a_user,
     an_admin,

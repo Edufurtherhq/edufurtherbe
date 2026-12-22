@@ -19,10 +19,10 @@ from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 from tests.integration.helpers.api_attendance import settle
 from tests.integration.helpers.api_meeting_provisioning import a_mentor_on, move_start, started
 from tests.integration.helpers.api_push_sessions import browser, pushed
+from tests.integration.helpers.entry_trouble import door_url, join_url, trouble
 from tests.integration.helpers.measured_minutes import StayRecords, measure, measured_of
+from tests.integration.helpers.presence_in_room import a_daily_call
 from tests.integration.meeting_fakes import FAKE_MEET, FakeCalendar
-from tests.integration.test_entry_trouble import door_url, join_url, trouble
-from tests.integration.test_presence_in_room import a_daily_call
 
 from app.core.errors import NoEntryTroubleError
 from app.infra.db.session_writer import move_to_meet, plan_move_to_meet

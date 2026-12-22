@@ -22,7 +22,7 @@ from tests.integration.helpers.api_booking import (
     first_slot,
     key,
 )
-from tests.integration.test_api_session_answers import answers, booked_with_answers, files_client
+from tests.integration.helpers.api_session_answers import answers, booked_with_answers, files_client
 from tests.integration.test_intake_files import signed_in, upload
 
 from app.infra.db.session_answer_rows import answer_previews

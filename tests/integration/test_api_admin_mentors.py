@@ -26,7 +26,7 @@ from tests.integration.factories import (
     status_event,
     token_for,
 )
-from tests.integration.test_api_admin import make_user
+from tests.integration.helpers.api_admin import make_user
 
 from app.domain.admin_mentors import AdminMentorTab
 from app.infra.db.admin_mentors import tab_statement

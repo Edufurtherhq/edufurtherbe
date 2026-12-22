@@ -26,7 +26,7 @@ from tests.integration.factories import (
     make_public_mentor,
     mentee_of,
 )
-from tests.integration.test_api_admin import make_user
+from tests.integration.helpers.api_admin import make_user
 
 from conftest import api_token, bearer
 

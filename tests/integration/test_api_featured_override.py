@@ -17,7 +17,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from tests.integration.factories import make_bookable_mentor, make_public_mentor
-from tests.integration.test_api_admin import make_user
+from tests.integration.helpers.api_admin import make_user
 
 from app.domain.featured import week_start
 from app.infra.db.featured_store import current_featured
