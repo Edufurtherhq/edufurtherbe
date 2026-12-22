@@ -19,6 +19,7 @@ import pytest_asyncio
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 from tests.integration.message_helpers import ROOT, Person, book, pair, person, scalar, thread
+from tests.script_fakes import BorrowedEngine, patch_engine
 
 from app.core.config import Settings
 from app.core.errors import FileUnavailableError
@@ -625,22 +626,13 @@ async def test_the_daily_retention_job_sweeps_message_files_too(
     from app.infra.db.engine import create_session_factory
     from app.infra.jobs import runner
 
-    class Borrowed:
-        """The test engine, lent to the job without letting it dispose it."""
-
-        def __getattr__(self, name: str) -> Any:
-            return getattr(db_engine, name)
-
-        async def dispose(self) -> None:
-            return None
-
     _, mentee = await pair(db_engine, "sweep-job")
     file_id = await uploaded(client, mentee)
     async with db_engine.begin() as conn:
         await conn.execute(
             text("UPDATE message_attachments SET created_at = now() - interval '25 hours'")
         )
-    monkeypatch.setattr(runner, "create_database_engine", lambda _s: Borrowed())
+    patch_engine(monkeypatch, BorrowedEngine(db_engine))
     monkeypatch.setattr(
         runner, "create_session_factory", lambda _e: create_session_factory(db_engine)
     )

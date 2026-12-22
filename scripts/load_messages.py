@@ -26,11 +26,9 @@ import asyncio
 import sys
 from pathlib import Path
 
-from sqlalchemy.ext.asyncio import create_async_engine
-
 from app.core.config import get_settings
 from app.domain.transform.messages import MessagePlan, plan_messages
-from app.infra.db.engine import resolve_async_dsn
+from app.infra.db.engine import database_engine
 from app.infra.etl.cli import (
     EXIT_OK,
     EXIT_REFUSED,
@@ -54,23 +52,22 @@ def build_plan(directory: Path) -> MessagePlan:
 
 
 async def load(plan: MessagePlan) -> None:
-    engine = create_async_engine(resolve_async_dsn(get_settings()))
-    try:
-        async with engine.begin() as connection:
-            # `user_id_map` rather than a query written here — SQL in `scripts/`
-            # is unguarded, and a second copy of a statement that already exists
-            # in `satellites.py` is decision #43.
-            await MessageLoader(connection).load(users=await user_id_map(connection), plan=plan)
-            # **Inside the transaction, and it raises.** Reconciling after a
-            # commit reports a problem it is no longer able to undo.
-            result = await reconcile_messages(connection, plan)
-            print()
-            print(result.report())
-            if not result.ok:
-                message = "reconciliation failed; the load has been rolled back"
-                raise ReconciliationError(message)
-    finally:
-        await engine.dispose()
+    async with (
+        database_engine(get_settings(), statement_timeout=None) as engine,
+        engine.begin() as connection,
+    ):
+        # `user_id_map` rather than a query written here — SQL in `scripts/`
+        # is unguarded, and a second copy of a statement that already exists
+        # in `satellites.py` is decision #43.
+        await MessageLoader(connection).load(users=await user_id_map(connection), plan=plan)
+        # **Inside the transaction, and it raises.** Reconciling after a
+        # commit reports a problem it is no longer able to undo.
+        result = await reconcile_messages(connection, plan)
+        print()
+        print(result.report())
+        if not result.ok:
+            message = "reconciliation failed; the load has been rolled back"
+            raise ReconciliationError(message)
 
 
 def main() -> int:

@@ -17,17 +17,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_storage
 from app.core.config import get_settings
 from app.infra.db.avatar_focus_store import backfill_avatar_focus
-from app.infra.db.engine import create_database_engine
+from app.infra.db.engine import database_engine
 from app.infra.etl.cli import EXIT_OK, configure_streams
 
 
 async def run() -> int:
-    engine = create_database_engine(get_settings())
-    try:
-        async with AsyncSession(engine) as session:
-            counts = await backfill_avatar_focus(session, get_storage())
-    finally:
-        await engine.dispose()
+    async with database_engine(get_settings()) as engine, AsyncSession(engine) as session:
+        counts = await backfill_avatar_focus(session, get_storage())
     print(f"avatar focus backfill: {counts}")
     return EXIT_OK
 

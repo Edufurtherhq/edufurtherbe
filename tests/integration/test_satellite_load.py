@@ -13,10 +13,10 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
+from app.core.config import Settings
 from app.domain import bubble
 from app.domain.resolve import COUNTRY_ALIASES, LANGUAGE_ALIASES, resolve_names
 from app.domain.transform import TransformError, plan_identity, to_admin_grant, to_identities
-from app.infra.db.engine import to_async_dsn
 from app.infra.etl.loader import UserLoader
 from app.infra.etl.satellites import SatelliteLoader, reference_maps, user_id_map
 from conftest import PROFILE_ID, user
@@ -411,14 +411,16 @@ async def test_an_unresolved_name_makes_the_run_exit_two(
     nothing written"; a runbook has to tell that apart from "written, now go
     decide something". Asserting merely non-zero would pass if the two collapsed.
 
-    This drives the real ``load()``. Only the DSN is redirected — reimplementing
+    This drives the real ``load()``. Only the settings' DSN is redirected — reimplementing
     its reporting tail here would assert the test's own arithmetic, which is the
     failure mode this file's neighbours exist to catch.
     """
     from scripts import load_identity
 
     monkeypatch.setattr(
-        load_identity, "resolve_async_dsn", lambda _settings: to_async_dsn(migrated_database)
+        load_identity,
+        "get_settings",
+        lambda: Settings(_env_file=None, database_url=migrated_database),  # type: ignore[call-arg]
     )
 
     unresolvable = plan_identity([user()], [profile(**{"list-Language": "Yoruba , Avestan"})])

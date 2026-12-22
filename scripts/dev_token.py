@@ -51,15 +51,14 @@ from datetime import timedelta
 from urllib.parse import urlsplit
 from uuid import UUID
 
-from sqlalchemy.ext.asyncio import create_async_engine
-
 from app.core.config import Settings, get_settings
 from app.core.errors import ConfigurationError
 from app.domain.provisioning import Candidate
 from app.infra.auth.dev_tokens import mint_dev_token
 from app.infra.auth.supabase import issuer_for
-from app.infra.db.engine import resolve_async_dsn
+from app.infra.db.engine import database_engine, resolve_async_dsn
 from app.infra.db.provisioning_store import ProvisioningStore
+from app.infra.etl.cli import configure_streams
 
 #: Longer than the suite's hour: a developer wants a token that lasts the
 #: session they are debugging, and re-running the script mid-request is exactly
@@ -141,14 +140,12 @@ async def run(args: argparse.Namespace) -> int:
         print(exc, file=sys.stderr)
         return 1
 
-    engine = create_async_engine(resolve_async_dsn(settings))
-    try:
-        user = await find(ProvisioningStore(engine, settings=settings), args)
-    except ConfigurationError as exc:
-        print(exc, file=sys.stderr)
-        return 1
-    finally:
-        await engine.dispose()
+    async with database_engine(settings, statement_timeout=None) as engine:
+        try:
+            user = await find(ProvisioningStore(engine, settings=settings), args)
+        except ConfigurationError as exc:
+            print(exc, file=sys.stderr)
+            return 1
 
     token = mint_dev_token(
         user.auth_id,
@@ -183,8 +180,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
 
 
 def main() -> int:
-    for stream in (sys.stdout, sys.stderr):
-        stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+    configure_streams()
     return asyncio.run(run(parse_args()))
 
 

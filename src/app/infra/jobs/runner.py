@@ -54,7 +54,7 @@ from app.infra.db.credit_reminders import (
     expiring_soon,
     remind_about_expiring_credits,
 )
-from app.infra.db.engine import create_database_engine, create_session_factory
+from app.infra.db.engine import create_session_factory, database_engine
 from app.infra.db.idempotency import sweep_expired_keys
 from app.infra.db.intake_file_store import sweep_counts, sweep_intake_files
 from app.infra.db.member_sync import member_audiences, reconcile_members
@@ -274,164 +274,157 @@ class RuntimeJobs:
 
     async def _settle_sessions(self, *, dry_run: bool) -> dict[str, int]:
         deadline = time.monotonic() + SETTLE_SESSIONS_BUDGET.total_seconds()
-        engine = create_database_engine(self.settings)
-        try:
-            async with AsyncSession(engine) as session:
-                now = dt.datetime.now(dt.UTC)
-                # The database's clock at the run's first transaction: every
-                # row this run writes gets an `updated_at` at or after it.
-                run_started = (await session.execute(select(func.now()))).scalar_one()
-                calendar = self._calendar()
-                # **A dry run deletes nothing in Google**: rolling back the
-                # database does not unsend the cancellation Google emails.
-                expired = await expire_requests(
-                    session, now=now, calendar=NullCalendar() if dry_run else calendar
-                )
-                # Presence first (#382): a party no webhook reported is read
-                # from Daily's records, and a session those cannot be read for
-                # waits rather than settling on silence.
-                reads_started = time.monotonic()
-                rooms = self._rooms()
-                check = await confirm_presence(session, now=now, rooms=rooms)
-                settled = await settle_attendance(
-                    session,
-                    now=now,
-                    ladder=credit_ladder(self.settings),
-                    settings=self.settings,
-                    unverified=check.waiting,
-                    unread=check.unread,
-                )
-                # After attendance, so a session that ended this hour no longer
-                # holds its scheduled offering open (#218).
-                finalised = await finalise_scheduled_deletions(session)
-                nudged = await remind_unreviewed(session, now=now)
-                # Before the drain, so the reminder goes out in this same run.
-                returning = await remind_returning_mentors(session, now=now)
-                # **Attendance is committed before the slower checks** (Codex on
-                # #393). The records reads and the calendar health checks are
-                # both serial network calls under one 120s limit; if the
-                # calendar phase runs the job out, the outcomes and refunds
-                # decided above must not roll back with it. Each phase above is
-                # idempotent, so a retry after this point repeats nothing.
-                if not dry_run:
-                    await session.commit()
-                # Measured minutes after attendance is committed, and inside
-                # what is left of the **one** records budget, so the job's limit
-                # still holds with both reads (Integrations PRD, decision 4).
-                # **Its own error boundary**: a stats refinement must never stop
-                # the drain and the releases below from running. A savepoint
-                # undoes only this phase: a dry run has committed nothing yet,
-                # and a session rollback would discard what it settled and queued.
-                left = RECORDS_READ_BUDGET - dt.timedelta(seconds=time.monotonic() - reads_started)
-                try:
-                    async with session.begin_nested():
-                        measured = await measure_minutes(
-                            session, now=now, rooms=rooms, budget=max(left, dt.timedelta())
-                        )
-                    if not dry_run:
-                        await session.commit()
-                except Exception:
-                    logger.exception("measuring minutes failed; the settlement run goes on")
-                    # A real run committed everything before this phase, so
-                    # a rollback loses only the minutes; a dry run keeps its
-                    # pending writes for the drain to count.
-                    if not dry_run:
-                        await session.rollback()
-                    measured = 0
-                oauth = self._calendar_health()
-                health = (
-                    {"checked": 0, "healthy": 0, "disconnected": 0, "unreachable": 0}
-                    if oauth is None
-                    else await check_connections(
-                        session,
-                        now=now,
-                        reader=free_busy,
-                        client_id=oauth["client_id"],
-                        client_secret=oauth["client_secret"],
-                        key=oauth["key"],
+        async with database_engine(self.settings) as engine, AsyncSession(engine) as session:
+            now = dt.datetime.now(dt.UTC)
+            # The database's clock at the run's first transaction: every
+            # row this run writes gets an `updated_at` at or after it.
+            run_started = (await session.execute(select(func.now()))).scalar_one()
+            calendar = self._calendar()
+            # **A dry run deletes nothing in Google**: rolling back the
+            # database does not unsend the cancellation Google emails.
+            expired = await expire_requests(
+                session, now=now, calendar=NullCalendar() if dry_run else calendar
+            )
+            # Presence first (#382): a party no webhook reported is read
+            # from Daily's records, and a session those cannot be read for
+            # waits rather than settling on silence.
+            reads_started = time.monotonic()
+            rooms = self._rooms()
+            check = await confirm_presence(session, now=now, rooms=rooms)
+            settled = await settle_attendance(
+                session,
+                now=now,
+                ladder=credit_ladder(self.settings),
+                settings=self.settings,
+                unverified=check.waiting,
+                unread=check.unread,
+            )
+            # After attendance, so a session that ended this hour no longer
+            # holds its scheduled offering open (#218).
+            finalised = await finalise_scheduled_deletions(session)
+            nudged = await remind_unreviewed(session, now=now)
+            # Before the drain, so the reminder goes out in this same run.
+            returning = await remind_returning_mentors(session, now=now)
+            # **Attendance is committed before the slower checks** (Codex on
+            # #393). The records reads and the calendar health checks are
+            # both serial network calls under one 120s limit; if the
+            # calendar phase runs the job out, the outcomes and refunds
+            # decided above must not roll back with it. Each phase above is
+            # idempotent, so a retry after this point repeats nothing.
+            if not dry_run:
+                await session.commit()
+            # Measured minutes after attendance is committed, and inside
+            # what is left of the **one** records budget, so the job's limit
+            # still holds with both reads (Integrations PRD, decision 4).
+            # **Its own error boundary**: a stats refinement must never stop
+            # the drain and the releases below from running. A savepoint
+            # undoes only this phase: a dry run has committed nothing yet,
+            # and a session rollback would discard what it settled and queued.
+            left = RECORDS_READ_BUDGET - dt.timedelta(seconds=time.monotonic() - reads_started)
+            try:
+                async with session.begin_nested():
+                    measured = await measure_minutes(
+                        session, now=now, rooms=rooms, budget=max(left, dt.timedelta())
                     )
-                )
-                # **Commit what was queued before anything is sent.** If the run
-                # died after the provider accepted a message but before one final
-                # commit, the claims and outbox rows would roll back and the
-                # retried run would queue and send them again under a new
-                # idempotency key. Committed first, a failed drain leaves them
-                # pending for the next run instead.
                 if not dry_run:
                     await session.commit()
-                sent = await drain(
-                    session,
-                    notifier=NullNotifier() if dry_run else self._notifier(),
-                    now=now,
-                )
-                # Pushes a request did not send (decision 312); a dry run
-                # pushes nothing, and with push off they wait.
-                web_push = None if dry_run else live_web_push(self.settings)
-                pushed = (
-                    {}
-                    if web_push is None
-                    else await drain_push(session, web_push=web_push, now=now)
-                )
-                # Email and push marks are committed before the tags and the
-                # analytics, so a failure in either cannot roll them back and
-                # resend them.
+            except Exception:
+                logger.exception("measuring minutes failed; the settlement run goes on")
+                # A real run committed everything before this phase, so
+                # a rollback loses only the minutes; a dry run keeps its
+                # pending writes for the drain to count.
                 if not dry_run:
-                    await session.commit()
-                # Contact tags a request did not add (decision 372); a dry run
-                # adds none, and with Emailit off they wait.
-                audiences = None if dry_run else sending(audiences_for(self.settings))
-                tagged = (
-                    {}
-                    if audiences is None
-                    else await drain_emailit_tags(session, audiences=audiences, now=now)
-                )
-                if not dry_run:
-                    await session.commit()
-                # Analytics events (PRD 30); a dry run sends none, and with
-                # analytics off they wait.
-                sink = None if dry_run else live_analytics_sink(self.settings)
-                tracked = {} if sink is None else await drain_analytics(session, sink=sink, now=now)
-                if not dry_run:
-                    await session.commit()
-                if dry_run:
                     await session.rollback()
-                else:
-                    await session.commit()
-                # Last, after everything above is committed: Google round
-                # trips, bounded, paced and committed per row (#423). A dry run
-                # only counts.
-                released = await retry_releases(
+                measured = 0
+            oauth = self._calendar_health()
+            health = (
+                {"checked": 0, "healthy": 0, "disconnected": 0, "unreachable": 0}
+                if oauth is None
+                else await check_connections(
                     session,
                     now=now,
-                    calendar=calendar,
-                    deadline=deadline,
-                    untouched_since=run_started,
-                    dry_run=dry_run,
+                    reader=free_busy,
+                    client_id=oauth["client_id"],
+                    client_secret=oauth["client_secret"],
+                    key=oauth["key"],
                 )
-                return {
-                    "expired_requests": expired,
-                    "settled_sessions": settled,
-                    "measured_sessions": measured,
-                    "deleted_session_types": finalised,
-                    "review_nudges": nudged,
-                    "return_reminders": returning,
-                    "disconnected_calendars": health["disconnected"],
-                    "messages": sum(sent.values()),
-                    # Pushes taken, and refused by every browser (decision 312).
-                    "pushes_sent": pushed.get("sent", 0),
-                    "pushes_failed": pushed.get("failed", 0),
-                    "tags_sent": tagged.get("sent", 0),
-                    "tags_failed": tagged.get("failed", 0),
-                    "analytics_sent": tracked.get("sent", 0),
-                    "analytics_failed": tracked.get("failed", 0),
-                    "released_calendar_events": released,
-                }
-        finally:
-            await engine.dispose()
+            )
+            # **Commit what was queued before anything is sent.** If the run
+            # died after the provider accepted a message but before one final
+            # commit, the claims and outbox rows would roll back and the
+            # retried run would queue and send them again under a new
+            # idempotency key. Committed first, a failed drain leaves them
+            # pending for the next run instead.
+            if not dry_run:
+                await session.commit()
+            sent = await drain(
+                session,
+                notifier=NullNotifier() if dry_run else self._notifier(),
+                now=now,
+            )
+            # Pushes a request did not send (decision 312); a dry run
+            # pushes nothing, and with push off they wait.
+            web_push = None if dry_run else live_web_push(self.settings)
+            pushed = (
+                {} if web_push is None else await drain_push(session, web_push=web_push, now=now)
+            )
+            # Email and push marks are committed before the tags and the
+            # analytics, so a failure in either cannot roll them back and
+            # resend them.
+            if not dry_run:
+                await session.commit()
+            # Contact tags a request did not add (decision 372); a dry run
+            # adds none, and with Emailit off they wait.
+            audiences = None if dry_run else sending(audiences_for(self.settings))
+            tagged = (
+                {}
+                if audiences is None
+                else await drain_emailit_tags(session, audiences=audiences, now=now)
+            )
+            if not dry_run:
+                await session.commit()
+            # Analytics events (PRD 30); a dry run sends none, and with
+            # analytics off they wait.
+            sink = None if dry_run else live_analytics_sink(self.settings)
+            tracked = {} if sink is None else await drain_analytics(session, sink=sink, now=now)
+            if not dry_run:
+                await session.commit()
+            if dry_run:
+                await session.rollback()
+            else:
+                await session.commit()
+            # Last, after everything above is committed: Google round
+            # trips, bounded, paced and committed per row (#423). A dry run
+            # only counts.
+            released = await retry_releases(
+                session,
+                now=now,
+                calendar=calendar,
+                deadline=deadline,
+                untouched_since=run_started,
+                dry_run=dry_run,
+            )
+            return {
+                "expired_requests": expired,
+                "settled_sessions": settled,
+                "measured_sessions": measured,
+                "deleted_session_types": finalised,
+                "review_nudges": nudged,
+                "return_reminders": returning,
+                "disconnected_calendars": health["disconnected"],
+                "messages": sum(sent.values()),
+                # Pushes taken, and refused by every browser (decision 312).
+                "pushes_sent": pushed.get("sent", 0),
+                "pushes_failed": pushed.get("failed", 0),
+                "tags_sent": tagged.get("sent", 0),
+                "tags_failed": tagged.get("failed", 0),
+                "analytics_sent": tracked.get("sent", 0),
+                "analytics_failed": tracked.get("failed", 0),
+                "released_calendar_events": released,
+            }
 
     async def _refresh_next_available(self, *, dry_run: bool) -> dict[str, int]:
-        engine = create_database_engine(self.settings)
-        try:
+        async with database_engine(self.settings) as engine:
             factory = create_session_factory(engine)
             async with factory() as session:
                 # Commits per mentor itself (see its docstring), so a run that
@@ -447,8 +440,6 @@ class RuntimeJobs:
                     ),
                     dry_run=dry_run,
                 )
-        finally:
-            await engine.dispose()
 
     async def _sweep_intake_files(self, *, dry_run: bool) -> dict[str, int]:
         """The daily retention job: intake files, message files never sent
@@ -463,8 +454,7 @@ class RuntimeJobs:
         """
         settings = self.settings
         now = dt.datetime.now(dt.UTC)
-        engine = create_database_engine(settings)
-        try:
+        async with database_engine(settings) as engine:
             factory = create_session_factory(engine)
             async with factory() as session:
                 keys = await sweep_expired_keys(session, now=now, dry_run=dry_run)
@@ -498,8 +488,6 @@ class RuntimeJobs:
                             dry_run=dry_run,
                         )
             return retention_counts(files, idempotency_keys=keys, visitor_day_keys=day_keys)
-        finally:
-            await engine.dispose()
 
     async def _purge_deleted_users(self, *, dry_run: bool) -> dict[str, int]:
         """Purge self-deleted accounts past their 30 days (`account_purge`).
@@ -516,8 +504,7 @@ class RuntimeJobs:
             if admin is None or storage is None:
                 logger.warning("account purge skipped: Supabase is not configured")
                 return purge_counts()
-            engine = create_database_engine(self.settings)
-            try:
+            async with database_engine(self.settings) as engine:
                 return await purge_due_accounts(
                     create_session_factory(engine),
                     admin=admin,
@@ -529,8 +516,6 @@ class RuntimeJobs:
                     now=dt.datetime.now(dt.UTC),
                     dry_run=dry_run,
                 )
-            finally:
-                await engine.dispose()
 
     async def _sync_posthog_dashboards(self, *, dry_run: bool) -> dict[str, int]:
         """Make the managed PostHog dashboards match the repo, so every insight
@@ -550,11 +535,8 @@ class RuntimeJobs:
         if admin is None:
             logger.warning("PostHog dashboard sync skipped: the analytics API is not configured")
             return Plan().counts()
-        engine = create_database_engine(self.settings)
-        try:
+        async with database_engine(self.settings) as engine:
             plan = await sync_dashboards(create_session_factory(engine), admin, apply=not dry_run)
-        finally:
-            await engine.dispose()
         if plan is None:
             logger.info("another PostHog dashboard sync is running; this run did nothing")
             return Plan().counts()
@@ -568,19 +550,18 @@ class RuntimeJobs:
         if targets is None:
             return {"members_synced": 0, "members_failed": 0}
         deadline = time.monotonic() + MEMBER_SYNC_BUDGET.total_seconds()
-        engine = create_database_engine(self.settings)
-        try:
-            async with create_session_factory(engine)() as session:
-                counts = await drain_member_sync(
-                    session,
-                    audiences=self._audiences(),
-                    targets=targets,
-                    now=dt.datetime.now(dt.UTC),
-                    deadline=deadline,
-                )
-                await session.commit()
-        finally:
-            await engine.dispose()
+        async with (
+            database_engine(self.settings) as engine,
+            create_session_factory(engine)() as session,
+        ):
+            counts = await drain_member_sync(
+                session,
+                audiences=self._audiences(),
+                targets=targets,
+                now=dt.datetime.now(dt.UTC),
+                deadline=deadline,
+            )
+            await session.commit()
         return {
             "members_synced": counts["synced"] + counts["removed"],
             "members_failed": counts["failed"],
@@ -594,23 +575,18 @@ class RuntimeJobs:
         if targets is None:
             logger.info("emailit member reconcile skipped: the sync is off")
             return {"members": 0, "drifted": 0, "unknown": 0}
-        engine = create_database_engine(self.settings)
-        try:
-            async with AsyncSession(engine) as session:
-                counts = await reconcile_members(
-                    session, audiences=self._audiences(), targets=targets, settings=self.settings
-                )
-                if dry_run:
-                    await session.rollback()
-                else:
-                    await session.commit()
-                return counts
-        finally:
-            await engine.dispose()
+        async with database_engine(self.settings) as engine, AsyncSession(engine) as session:
+            counts = await reconcile_members(
+                session, audiences=self._audiences(), targets=targets, settings=self.settings
+            )
+            if dry_run:
+                await session.rollback()
+            else:
+                await session.commit()
+            return counts
 
     async def _credit_reminders(self, *, dry_run: bool) -> dict[str, int]:
-        engine = create_database_engine(self.settings)
-        try:
+        async with database_engine(self.settings) as engine:
             factory = create_session_factory(engine)
             async with factory() as session:
                 now = dt.datetime.now(dt.UTC)
@@ -622,12 +598,9 @@ class RuntimeJobs:
                 queued = await remind_about_expiring_credits(session, now=now)
                 await session.commit()
                 return {"reminders": queued}
-        finally:
-            await engine.dispose()
 
     async def _monthly_credits(self, *, dry_run: bool) -> dict[str, int]:
-        engine = create_database_engine(self.settings)
-        try:
+        async with database_engine(self.settings) as engine:
             factory = create_session_factory(engine)
             async with factory() as session:
                 if dry_run:
@@ -648,12 +621,9 @@ class RuntimeJobs:
                 )
                 await session.commit()
                 return {"grants": granted}
-        finally:
-            await engine.dispose()
 
     async def _expire_credits(self, *, dry_run: bool) -> dict[str, int]:
-        engine = create_database_engine(self.settings)
-        try:
+        async with database_engine(self.settings) as engine:
             factory = create_session_factory(engine)
             async with factory() as session:
                 now = dt.datetime.now(dt.UTC)
@@ -662,8 +632,6 @@ class RuntimeJobs:
                 expired = await expire_credits(session, now=now)
                 await session.commit()
                 return {"expired_lots": expired}
-        finally:
-            await engine.dispose()
 
     def _fetch_catalogue(self) -> Any:
         if self.institution_file:
@@ -695,8 +663,7 @@ class RuntimeJobs:
             self.report("\ndry run — nothing written")
             return {"catalogue_records": len(catalogue.records), "usable_rows": len(rows)}
 
-        engine = create_database_engine(self.settings)
-        try:
+        async with database_engine(self.settings) as engine:
             async with engine.begin() as connection:
                 countries = await country_ids(connection)
                 async with timestamps_from_source_across(connection, INSTITUTION_TABLES):
@@ -713,5 +680,3 @@ class RuntimeJobs:
                 "unmatched": len(links.unmatched),
                 "ambiguous": len(links.ambiguous),
             }
-        finally:
-            await engine.dispose()

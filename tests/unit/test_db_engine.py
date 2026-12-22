@@ -6,9 +6,11 @@ belongs in the fast tier.
 
 import pytest
 from pydantic import SecretStr
+from tests.script_fakes import FakeEngine, patch_engine
 
 from app.core.config import Settings
 from app.core.errors import AppError, ConfigurationError
+from app.infra.db import engine as engine_module
 from app.infra.db.engine import resolve_async_dsn, to_async_dsn
 
 
@@ -130,3 +132,86 @@ def test_the_dsn_is_not_exposed_by_the_settings_repr() -> None:
     rendered = repr(settings_with("postgresql://u:hunter2@host:5432/db"))
 
     assert "hunter2" not in rendered
+
+
+# --------------------------------------------------------------------------
+# The statement timeout, and the engine's lifetime
+# --------------------------------------------------------------------------
+
+DSN = "postgresql://u:p@host:5432/db"
+
+
+def recorded_parameters(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, str]]:
+    """What `apply_on_connect` was asked to SET; no connection is opened."""
+    calls: list[dict[str, str]] = []
+    monkeypatch.setattr(
+        engine_module, "apply_on_connect", lambda _engine, **parameters: calls.append(parameters)
+    )
+    return calls
+
+
+def test_the_engine_sets_the_configured_statement_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = recorded_parameters(monkeypatch)
+    configured = settings_with(DSN).model_copy(update={"database_statement_timeout_seconds": 42})
+
+    engine_module.create_database_engine(configured)
+
+    assert calls == [{"statement_timeout": "42s"}]
+
+
+def test_an_explicit_statement_timeout_overrides_the_setting(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = recorded_parameters(monkeypatch)
+
+    engine_module.create_database_engine(settings_with(DSN), statement_timeout=300)
+
+    assert calls == [{"statement_timeout": "300s"}]
+
+
+def test_batch_work_runs_without_a_statement_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A loader or backfill must not be cut off at the request path's limit."""
+    calls = recorded_parameters(monkeypatch)
+
+    engine_module.create_database_engine(settings_with(DSN), statement_timeout=None)
+
+    assert calls == []
+
+
+@pytest.mark.asyncio
+async def test_the_engine_is_disposed_even_when_the_work_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    made = FakeEngine()
+    asked: list[dict[str, object]] = []
+
+    def create(_settings: Settings, **options: object) -> FakeEngine:
+        asked.append(options)
+        return made
+
+    patch_engine(monkeypatch, factory=create)
+
+    with pytest.raises(RuntimeError):
+        async with engine_module.database_engine(
+            settings_with(DSN), statement_timeout=None
+        ) as engine:
+            assert engine is made
+            raise RuntimeError("the work failed")
+
+    assert made.disposed
+    assert asked == [{"statement_timeout": None, "url": None}]
+
+
+def test_a_negative_statement_timeout_is_refused() -> None:
+    with pytest.raises(ValueError, match="negative"):
+        engine_module.create_database_engine(settings_with(DSN), statement_timeout=-1)
+
+
+def test_a_confirmed_url_replaces_database_url() -> None:
+    """Reset connects where its operator confirmed, not wherever DATABASE_URL points."""
+    built = engine_module.create_database_engine(
+        settings_with(None), url="postgresql://u:p@other:5432/elsewhere", statement_timeout=None
+    )
+
+    assert built.url.drivername == "postgresql+asyncpg"
+    assert built.url.database == "elsewhere"

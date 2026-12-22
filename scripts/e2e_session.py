@@ -52,21 +52,17 @@ from app.infra.db.demo_seed import (
     e2e_email,
     link_e2e_account,
 )
-from app.infra.db.engine import create_database_engine
+from app.infra.db.engine import database_engine
 from app.infra.etl.cli import EXIT_OK, EXIT_REFUSED, configure_streams
 
 TIMEOUT = httpx.Timeout(30.0)
 
 
 async def _in_session[T](work: Callable[[AsyncSession], Awaitable[T]]) -> T:
-    engine = create_database_engine(get_settings())
-    try:
-        async with AsyncSession(engine) as session:
-            result = await work(session)
-            await session.commit()
-            return result
-    finally:
-        await engine.dispose()
+    async with database_engine(get_settings()) as engine, AsyncSession(engine) as session:
+        result = await work(session)
+        await session.commit()
+        return result
 
 
 async def _seeded(email: str) -> bool:

@@ -42,10 +42,9 @@ import sys
 
 import httpx
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.core.config import get_settings
-from app.infra.db.engine import resolve_async_dsn
+from app.infra.db.engine import database_engine
 from app.infra.etl.cli import EXIT_OK, EXIT_REFUSED, configure_streams
 
 CLDR_URL = (
@@ -74,17 +73,14 @@ async def main() -> int:
     modern = modern_base_languages() - EXCLUDED
     print(f"CLDR modern, collapsed and filtered: {len(modern)} base languages")
 
-    engine = create_async_engine(resolve_async_dsn(get_settings()))
-    try:
-        async with engine.connect() as connection:
-            rows = await connection.execute(
-                text(
-                    "SELECT code_639_3, code_639_1, display_name FROM languages ORDER BY code_639_3"
-                )
-            )
-            held = [(row.code_639_3, row.code_639_1, row.display_name) for row in rows]
-    finally:
-        await engine.dispose()
+    async with (
+        database_engine(get_settings(), statement_timeout=None) as engine,
+        engine.connect() as connection,
+    ):
+        rows = await connection.execute(
+            text("SELECT code_639_3, code_639_1, display_name FROM languages ORDER BY code_639_3")
+        )
+        held = [(row.code_639_3, row.code_639_1, row.display_name) for row in rows]
 
     # Matched on either code: nine CLDR entries are three-letter-only and would
     # be missed by a `code_639_1` join alone.
