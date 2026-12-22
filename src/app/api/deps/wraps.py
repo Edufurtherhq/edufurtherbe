@@ -19,7 +19,6 @@ import dataclasses
 import datetime as dt
 import json
 import logging
-import time
 from dataclasses import dataclass
 from typing import Annotated, NoReturn
 
@@ -32,6 +31,7 @@ from app.api.deps.core import (
     SessionDep,
     _configured,
     in_preview,
+    within_window,
 )
 from app.api.schemas.wrap_platform import PlatformWrapRead
 from app.api.schemas.wraps import (
@@ -43,7 +43,6 @@ from app.api.schemas.wraps import (
 )
 from app.core.errors import (
     NotFoundError,
-    RateLimitedError,
     ValidationError,
     WrapLetterSealedError,
 )
@@ -298,15 +297,12 @@ PlatformWrapDep = Annotated[PlatformWrapRead, Depends(platform_wrap)]
 def _within(budget: SlidingWindow, name: str) -> None:
     """Spend one of ``budget``, or refuse `429` with `Retry-After`; the first
     refusal of a spell is logged once."""
-    now = time.monotonic()
-    allowed, first_refusal = budget.take(now)
-    if allowed:
-        return
-    if first_refusal:
-        logger.warning("public platform wrap over its %s budget; refusing until it frees", name)
-    raise RateLimitedError(
+    within_window(
+        budget,
         "too many requests; try again shortly",
-        retry_after_seconds=budget.retry_after(now),
+        on_first_refusal=lambda: logger.warning(
+            "public platform wrap over its %s budget; refusing until it frees", name
+        ),
     )
 
 

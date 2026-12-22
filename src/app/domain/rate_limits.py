@@ -3,10 +3,16 @@
 Pure: the caller passes the time, so the rule is tested without a clock. A
 sliding log rather than a fixed window, so a burst cannot spend two windows'
 worth across a boundary; it holds at most `limit` timestamps.
+
+A window held in memory is a `SlidingWindow`, refused through
+`api.deps.core.within_window`; one counted from rows on the database clock is
+`infra.db.per_user_cap.refuse_over_window`. Both say when to retry with
+`retry_after_seconds`.
 """
 
 from __future__ import annotations
 
+import datetime as dt
 import math
 from collections import OrderedDict, deque
 from collections.abc import Hashable
@@ -18,6 +24,13 @@ def retry_after_seconds(remaining: float) -> int:
     up, never below one, since "retry in 0 seconds" invites a loop. The one
     rounding every rate limit's refusal uses."""
     return max(1, math.ceil(remaining))
+
+
+def window_retry_after(freeing_at: dt.datetime, now: dt.datetime, window: dt.timedelta) -> int:
+    """`Retry-After` until the row made at `freeing_at` leaves a `window`
+    ending `now`. The caller passes the row whose ageing out brings the count
+    back under the limit, so this is when the next event is allowed."""
+    return retry_after_seconds((freeing_at + window - now).total_seconds())
 
 
 @dataclass

@@ -47,8 +47,8 @@ from xml.etree.ElementTree import ParseError
 from defusedxml import DefusedXmlException
 from defusedxml.ElementTree import fromstring
 
+from app.core.config import MIB
 from app.domain.enums import IntakeFileType
-from app.domain.rate_limits import retry_after_seconds
 from app.domain.text import visible_only
 
 PDF_MAGIC = b"%PDF-"
@@ -72,8 +72,9 @@ MACRO_ENABLED = "macroenabled"
 
 #: A real CV is a few dozen entries; a few hundred with embedded images.
 MAX_DOCX_ENTRIES = 1000
-#: Declared bytes once inflated. A 5 MB file of XML inflates roughly tenfold.
-MAX_DOCX_INFLATED = 64 * 1024 * 1024
+#: Declared bytes once inflated. A file of XML at the default size limit
+#: inflates roughly tenfold.
+MAX_DOCX_INFLATED = 64 * MIB
 #: `[Content_Types].xml` is a few KB; read no more than this of it.
 MAX_CONTENT_TYPES_BYTES = 256 * 1024
 
@@ -203,14 +204,3 @@ def retention_cutoff(now: dt.datetime, days: int | None) -> dt.datetime | None:
 def unused_cutoff(now: dt.datetime, hours: int) -> dt.datetime:
     """Uploads still unlinked and older than this are abandoned."""
     return now - dt.timedelta(hours=hours)
-
-
-def upload_retry_after(freeing_upload_at: dt.datetime, now: dt.datetime) -> int:
-    """Whole seconds until the upload made at `freeing_upload_at` leaves the window.
-
-    The caller passes the upload whose ageing out brings the count back under
-    the limit, so this is when the next upload is allowed: what `Retry-After`
-    says. Never below one: "retry in 0 seconds" invites a loop.
-    """
-    remaining = (freeing_upload_at + UPLOAD_RATE_WINDOW - now).total_seconds()
-    return retry_after_seconds(remaining)

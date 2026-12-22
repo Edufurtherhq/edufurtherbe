@@ -50,17 +50,11 @@ from starlette import status
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.api.errors import send_problem
+from app.core.config import MAX_BODY_BYTES, MIB
 
-#: The largest body this API will read, for any route.
-#:
-#: Set from the image limit because uploads are the only thing here that is not
-#: small JSON — a route needing more would be a decision, not a default. Held
-#: separately from ``MAX_UPLOAD_BYTES`` on purpose: that one is a rule about an
-#: image, this one is a rule about a request, and collapsing them would mean a
-#: change to either silently moving the other.
-MAX_BODY_BYTES = 6 * 1024 * 1024
-#: The same limit as the refusal and the published spec quote it.
-MAX_BODY_MB = MAX_BODY_BYTES // (1024 * 1024)
+#: The same limit as the refusal and the published spec quote it. The limit
+#: itself, `MAX_BODY_BYTES`, is set in `core/config.py`.
+MAX_BODY_MB = MAX_BODY_BYTES // MIB
 
 _REFUSAL = json.dumps(
     {

@@ -43,6 +43,7 @@ from app.api.deps import (
     UpsertedProfileDep,
 )
 from app.api.errors import with_declined
+from app.api.limits import MAX_BODY_MB
 from app.api.schemas.acks import CreatedRead, UpdatedRead
 from app.api.schemas.common import AvatarFocusRead, Page
 from app.api.schemas.profile import (
@@ -64,6 +65,7 @@ from app.core.errors import (
     NotFoundError,
 )
 from app.domain.goals import MAX_GOAL_COUNTRIES, MAX_GOAL_NEEDS
+from app.domain.images import MAX_UPLOAD_MB
 
 router = APIRouter(prefix="/api/v1/users/{user_id}", tags=["users"])
 
@@ -470,7 +472,7 @@ async def resume_listing(resumed: ResumedSelfDep) -> ListingResumedRead:
 
 IMAGE_DESCRIPTION = (
     "Send the image as `multipart/form-data` under the field name `file`. JPEG, "
-    "PNG or WebP, up to 5 MB — **decided from the bytes**, so the `Content-Type` "
+    f"PNG or WebP, up to {MAX_UPLOAD_MB} MB — **decided from the bytes**, so the `Content-Type` "
     "the client declares is not consulted.\n\n"
     "The image is **re-encoded**, which is what removes camera metadata: a phone "
     "photo carries the GPS coordinates it was taken at, and a profile is public.\n\n"
@@ -489,14 +491,14 @@ UPLOAD_RESPONSES: dict[int | str, dict[str, str]] = {
     **WRITE_RESPONSES,
     status.HTTP_413_CONTENT_TOO_LARGE: {
         "description": (
-            "The request body exceeds 6 MB. Refused from `Content-Length` before "
+            f"The request body exceeds {MAX_BODY_MB} MB. Refused from `Content-Length` before "
             "anything is read when one is sent, and counted as it arrives when "
             "one is not — a chunked upload is bounded either way."
         )
     },
     status.HTTP_422_UNPROCESSABLE_CONTENT: {
         "description": (
-            "The file is empty, is not a JPEG, PNG or WebP, is larger than 5 MB, "
+            f"The file is empty, is not a JPEG, PNG or WebP, is larger than {MAX_UPLOAD_MB} MB, "
             "or declares more pixels than we will decode."
         )
     },

@@ -14,8 +14,7 @@ from uuid import uuid4
 import pytest
 from pydantic import ValidationError as SettingsError
 
-from app.api.limits import MAX_BODY_BYTES
-from app.core.config import INTAKE_FILE_CEILING, Settings
+from app.core.config import INTAKE_FILE_CEILING, MAX_BODY_BYTES, MIB, Settings
 from app.domain import intake_files
 from app.domain.enums import IntakeFileType, QuestionType
 from app.domain.intake import AskedQuestion, GivenAnswer, answer_problems
@@ -26,7 +25,6 @@ from app.domain.intake_files import (
     retention_cutoff,
     storage_key,
     unused_cutoff,
-    upload_retry_after,
 )
 from conftest import PDF_BYTES, WORD_MAIN, docx_bytes
 
@@ -290,7 +288,7 @@ def test_an_unused_upload_expires_after_its_hours() -> None:
 
 def test_the_file_ceiling_fits_inside_the_request_body_limit() -> None:
     assert INTAKE_FILE_CEILING < MAX_BODY_BYTES
-    assert Settings(_env_file=None).intake_file_max_bytes == 5 * 1024 * 1024
+    assert Settings(_env_file=None).intake_file_max_bytes == 5 * MIB
 
 
 def test_a_file_limit_above_the_ceiling_is_refused() -> None:
@@ -389,26 +387,6 @@ def test_a_required_file_question_must_be_answered() -> None:
 def test_a_required_file_question_waits_while_enforcement_is_off() -> None:
     """The switch (#283) covers file questions through the same final step."""
     assert answer_problems([UPLOAD], [], require_answers=False, usable_files=frozenset()) == []
-
-
-NOW = dt.datetime(2026, 10, 3, 12, 0, tzinfo=dt.UTC)
-
-
-@pytest.mark.parametrize(
-    ("oldest_age", "expected"),
-    [
-        (dt.timedelta(minutes=59), 60),
-        (dt.timedelta(minutes=59, seconds=30, microseconds=1), 30),
-        (dt.timedelta(minutes=0), 3600),
-        (dt.timedelta(hours=1), 1),
-        (dt.timedelta(hours=2), 1),
-    ],
-    ids=["a-minute-left", "part-second-rounds-up", "just-uploaded", "exactly-due", "overdue"],
-)
-def test_retry_after_is_the_wait_until_the_oldest_upload_leaves_the_hour(
-    oldest_age: dt.timedelta, expected: int
-) -> None:
-    assert upload_retry_after(NOW - oldest_age, NOW) == expected
 
 
 def test_the_hourly_upload_limit_is_configurable_and_bounded() -> None:

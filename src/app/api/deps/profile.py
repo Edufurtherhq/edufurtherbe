@@ -54,7 +54,7 @@ from app.core.errors import (
     ValidationError,
 )
 from app.domain.assets import AssetKind
-from app.domain.images import MAX_UPLOAD_BYTES
+from app.domain.images import MAX_UPLOAD_BYTES, MAX_UPLOAD_MB
 from app.domain.member_sync import MEMBER_FIELDS
 from app.domain.referrals import claim_window
 from app.domain.writing_assist import provenance_problem
@@ -617,6 +617,10 @@ async def replaced_languages(
 ReplacedLanguagesDep = Annotated[None, Depends(replaced_languages)]
 
 
+#: The image field both uploads take, described once.
+IMAGE_FIELD = f"JPEG, PNG or WebP, up to {MAX_UPLOAD_MB} MB."
+
+
 async def _store_image(
     kind: AssetKind, upload: UploadFile, user_id: UUID, session: SessionDep, request: Request
 ) -> str:
@@ -630,12 +634,12 @@ async def _store_image(
     """
     payload = await upload.read(MAX_UPLOAD_BYTES + 1)
     if len(payload) > MAX_UPLOAD_BYTES:
-        raise ValidationError("that file is larger than 5 MB")
+        raise ValidationError(f"that file is larger than {MAX_UPLOAD_MB} MB")
 
     # **Both of these block, so both go to a worker thread.** Decoding and
     # resizing is CPU-bound and the storage client is synchronous `httpx` —
     # awaiting either inline stalls *every other request* on this worker for the
-    # duration of a 5 MB round trip. This is what FastAPI does with a `def`
+    # duration of a full-size round trip. This is what FastAPI does with a `def`
     # endpoint; the storage client stays synchronous because the asset migration
     # script uses the same class outside any event loop.
     storage: SupabaseStorage = getattr(request.app.state, "storage", None) or get_storage()
@@ -653,7 +657,7 @@ async def uploaded_avatar(
     request: Request,
     user_id: OwnerDep,
     session: SessionDep,
-    file: Annotated[UploadFile, File(description="JPEG, PNG or WebP, up to 5 MB.")],
+    file: Annotated[UploadFile, File(description=IMAGE_FIELD)],
 ) -> tuple[str, tuple[object, object]]:
     """The stored avatar's URL, and its focus as stored after the upload."""
     url = await _store_image(AssetKind.AVATAR, file, user_id, session, request)
@@ -664,7 +668,7 @@ async def uploaded_banner(
     request: Request,
     user_id: OwnerDep,
     session: SessionDep,
-    file: Annotated[UploadFile, File(description="JPEG, PNG or WebP, up to 5 MB.")],
+    file: Annotated[UploadFile, File(description=IMAGE_FIELD)],
 ) -> str:
     return await _store_image(AssetKind.BANNER, file, user_id, session, request)
 

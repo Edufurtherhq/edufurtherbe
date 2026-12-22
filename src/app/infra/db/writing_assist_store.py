@@ -13,18 +13,18 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import exists, func, insert, literal, select
+from sqlalchemy import exists, func, insert, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.errors import RateLimitedError
 from app.domain.enums import WritingAssistField
-from app.domain.writing_assist import DAILY_WINDOW, window_retry_after
+from app.domain.writing_assist import DAILY_WINDOW
 from app.infra.db.locks import LockNamespace, xact_lock
 from app.infra.db.models.mentoring import MentorProfile
 from app.infra.db.models.reference import Country
 from app.infra.db.models.user import UserProfile
 from app.infra.db.models.writing_assist import WritingAssistRequest
 from app.infra.db.offerings import offerings_for
+from app.infra.db.per_user_cap import refuse_over_window
 from app.infra.db.predicates import has_mentee_goal, own_profile
 from app.infra.db.profile_store import get_goal
 
@@ -110,14 +110,6 @@ async def has_required_profile(
     return bool((await session.execute(select(found))).scalar())
 
 
-def _window(user_id: UUID, field: WritingAssistField) -> Any:
-    return (
-        (WritingAssistRequest.user_id == user_id)
-        & (WritingAssistRequest.field == field)
-        & (WritingAssistRequest.created_at > func.now() - literal(DAILY_WINDOW))
-    )
-
-
 async def record_call(
     session: AsyncSession, user_id: UUID, field: WritingAssistField, *, limit: int
 ) -> tuple[UUID, int]:
@@ -131,36 +123,22 @@ async def record_call(
     a body or an idempotency key.
 
     `Retry-After` waits until enough calls leave the window to bring the count
-    under `limit`, as for intake uploads (decision 235).
+    under `limit`, as for intake uploads (decision 235): both are
+    `per_user_cap.refuse_over_window`.
     """
     await xact_lock(session, LockNamespace.WRITING_ASSIST, f"{user_id}:{field.value}")
-    in_window = _window(user_id, field)
-    count, total, now = (
-        await session.execute(
-            select(
-                func.count().filter(in_window),
-                func.count(),
-                func.now(),
-            ).where(
-                WritingAssistRequest.user_id == user_id,
-                WritingAssistRequest.field == field,
-            )
-        )
-    ).one()
-    if count >= limit:
-        freeing = (
-            await session.execute(
-                select(WritingAssistRequest.created_at)
-                .where(in_window)
-                .order_by(WritingAssistRequest.created_at)
-                .offset(count - limit)
-                .limit(1)
-            )
-        ).scalar()
-        raise RateLimitedError(
-            f"you have asked the writing assistant {limit} times today for this; try again later",
-            retry_after_seconds=1 if freeing is None else window_retry_after(freeing, now),
-        )
+    mine = (WritingAssistRequest.user_id == user_id, WritingAssistRequest.field == field)
+    await refuse_over_window(
+        session,
+        scope=mine,
+        created_at=WritingAssistRequest.created_at,
+        window=DAILY_WINDOW,
+        limit=limit,
+        refusal=(
+            f"you have asked the writing assistant {limit} times today for this; try again later"
+        ),
+    )
+    total = (await session.execute(select(func.count()).where(*mine))).scalar_one()
     row_id = (
         await session.execute(
             insert(WritingAssistRequest)
