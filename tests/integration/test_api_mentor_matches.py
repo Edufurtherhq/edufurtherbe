@@ -16,7 +16,7 @@ from tests.integration.factories import (
     mark_open,
     token_for,
 )
-from tests.integration.test_api_mentors import give_offering, set_study_country
+from tests.integration.helpers.api_mentors import give_offering, set_study_country
 
 from app.infra.db.mentor_match_store import mentee_answers
 from app.infra.db.offerings import goal_overlap_count

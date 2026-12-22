@@ -8,7 +8,7 @@ import httpx
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.factories import make_bookable_mentor
-from tests.integration.test_api_mentors import give_offering
+from tests.integration.helpers.api_mentors import give_offering
 
 from conftest import add_user, api_token, bearer
 

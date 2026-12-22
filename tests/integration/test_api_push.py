@@ -25,7 +25,7 @@ from tests.integration.helpers.api_preview_swap import (
     previewing,
 )
 from tests.integration.helpers.api_writes import make_user
-from tests.unit.test_push_config import SUBJECT, vapid_pair
+from tests.unit.helpers.push_config import SUBJECT, vapid_pair
 
 from app.core.config import Settings
 from app.domain.push import MAX_SUBSCRIPTIONS_PER_USER

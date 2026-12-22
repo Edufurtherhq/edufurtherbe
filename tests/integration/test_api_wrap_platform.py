@@ -26,7 +26,7 @@ from tests.integration.factories import add_session, make_public_mentor, token_f
 from tests.integration.helpers.api_preview_sessions import an_admin, start
 from tests.integration.helpers.api_preview_swap import previewing
 from tests.integration.helpers.api_wraps import move, switch
-from tests.integration.test_wrap_edition_script import APP, call
+from tests.integration.helpers.wrap_edition_script import APP, call
 
 from app.api.deps import wraps as wraps_deps
 from app.core.config import Settings

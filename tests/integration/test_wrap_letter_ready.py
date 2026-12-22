@@ -19,8 +19,7 @@ from pydantic import SecretStr
 from scripts import wrap_edition as script
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
-from tests.integration.helpers.wrap_invites import unsubscribe
-from tests.integration.test_wrap_edition_script import (  # noqa: F401 - letter_fixture is a fixture
+from tests.integration.helpers.wrap_edition_script import (  # noqa: F401 - letter_fixture is a fixture
     APP,
     NOW,
     content_file,
@@ -28,6 +27,7 @@ from tests.integration.test_wrap_edition_script import (  # noqa: F401 - letter_
     letter_fixture,
     load,
 )
+from tests.integration.helpers.wrap_invites import unsubscribe
 
 from app.core.config import Settings
 from app.domain.messages import build_variables

@@ -15,8 +15,8 @@ from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import text
-from tests.integration import test_api_reviews
 from tests.integration.factories import token_for
+from tests.integration.helpers import api_reviews
 from tests.integration.helpers.api_reviews import World
 
 from app.api.deps import PRIVATE_NO_STORE
@@ -26,7 +26,7 @@ pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
 #: The reviews suite's world — one mentor, two offerings, a mentee with a token —
 #: reused rather than rebuilt, so the two suites cannot set up a review differently.
-world = test_api_reviews.world
+world = api_reviews.world
 
 
 def url(mentor: object) -> str:
@@ -225,7 +225,7 @@ async def test_another_mentees_review_is_not_my_last_review(world: World) -> Non
         ).scalar_one()
     theirs = await world.client.post(
         "/api/v1/reviews",
-        json=test_api_reviews.BODY | {"session_id": str(session_id)},
+        json=api_reviews.BODY | {"session_id": str(session_id)},
         headers=bearer(api_token(auth_id)),
     )
     assert theirs.status_code == 201, theirs.text

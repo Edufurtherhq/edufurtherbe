@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 from tests.integration.factories import make_public_mentor
 from tests.integration.helpers.api_admin_credits import a_user
 from tests.integration.helpers.api_notifications import Recorder
-from tests.integration.test_api_push_messages import FakePush
+from tests.integration.helpers.api_push_messages import FakePush
 
 from app.core.config import Settings
 from app.core.errors import UpstreamError

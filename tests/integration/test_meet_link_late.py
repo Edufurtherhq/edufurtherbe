@@ -23,8 +23,8 @@ from tests.integration.helpers.api_meeting_provisioning import (
     joinable,
     venue_of,
 )
+from tests.integration.helpers.api_reminder_callback import PATH, believing_client, signed_headers
 from tests.integration.meeting_fakes import FAKE_MEET, FakeCalendar
-from tests.integration.test_api_reminder_callback import PATH, believing_client, signed_headers
 
 from app.domain.notifications import LAST_REMINDER_KIND, SESSION_REMINDERS
 from conftest import A_REASON

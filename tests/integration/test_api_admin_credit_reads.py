@@ -19,8 +19,8 @@ from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 from tests.integration.helpers.api_admin_credit_reads import an_admin
 from tests.integration.helpers.api_admin_credits import a_user, grant
 from tests.integration.helpers.api_attendance import a_confirmed_session
+from tests.integration.helpers.api_cancellation_refunds import cancel
 from tests.integration.helpers.api_sessions import make_session
-from tests.integration.test_api_cancellation_refunds import cancel
 
 from app.core.config import Settings
 from app.domain.credit_log import ENTRY_KINDS, FILTER_KINDS

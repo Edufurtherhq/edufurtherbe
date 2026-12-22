@@ -54,6 +54,10 @@ from app.infra.db.provisioning_store import ProvisioningStore
 from app.infra.storage.supabase import SupabaseStorage
 from app.main import create_app
 
+# Before any helper is imported: pytest shows a failed assert's values only in
+# the modules it rewrites, which are test modules and conftest unless named here.
+pytest.register_assert_rewrite("tests.integration.helpers", "tests.unit.helpers")
+
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 # Test-harness variables, not application configuration — which is why they are

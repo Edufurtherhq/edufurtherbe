@@ -16,7 +16,7 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.factories import make_bookable_mentor
 from tests.integration.helpers.api_me_mentee_sessions import sign_in
-from tests.integration.test_api_me_pending_bookings import CONFIRMED, a_session, a_user
+from tests.integration.helpers.api_me_pending_bookings import CONFIRMED, a_session, a_user
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
