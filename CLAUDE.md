@@ -73,9 +73,11 @@ make check                     # the full local gate — CI runs it on every pus
    a second place is a **defect**: consolidate it and move every copy onto it
    in the same PR, never a follow-up or a divergence note. Search the whole
    pattern before building and grep your own diff before review; the five
-   steps are in `project-conventions` → *Reuse before you build*. Every
-   duplication this project has shipped was found by a human after a copy was
-   missed; no gate sees them.
+   steps are in `project-conventions` → *Reuse before you build*. Checked, not
+   remembered (owner, 2026-12-22): `scripts/check_duplicates.py` fails CI on
+   the copies a machine can be certain of (enum values typed out in Python or
+   SQL, a function written twice); every code PR gets a dedicated DRY review
+   agent on its own diff before push; the GitHub reviewer treats a copy as P1.
 9. **Conventional Commits.** The release tooling parses them.
 10. **Every table has `id uuid PRIMARY KEY DEFAULT uuid_generate_v7()`** (ADR
     0015) — no natural keys, no composite keys, no caller-supplied ids. An
@@ -86,6 +88,13 @@ make check                     # the full local gate — CI runs it on every pus
 11. **No Python file over 900 code lines** (comments and docstrings excluded;
     `migrations/` exempt), enforced by `scripts/check_file_size.py`. Split by
     area; never raise the limit. Keep comments succinct.
+12. **Decide by the build principles** (owner, 2026-10-21; 2026-12-22): build
+    for now, build to scale, build securely, build to fit or meet industry
+    standard. Never trade quality; the right shape beats the smaller diff.
+    Decide blockers yourself and record why; hold for the owner only money,
+    legal or consent, anything irreversible in production, secrets, or a
+    product direction with no recorded answer. A build brief to an agent
+    carries `REUSE:` (what the DRY search found, by path) and `PRINCIPLES:`.
 
 ## How we work
 
@@ -167,14 +176,11 @@ on 2026-10-08, when code review moved to Codex after the push.
    the tier's natural pause and ask everything at once, in the #50 shape.
 
    **Narrowed again (owner, 2026-11-11): decide it by the build principles.**
-   Even a question that qualifies is decided, not held, by four tests: **build
-   for now, build to scale, build securely, follow the industry pattern or
-   standard**. Record the choice, the options weighed and why in the PR body
-   and the decision row, and report it in the session summary. Only what
-   **critically needs the owner** still waits: money or billing, legal or
-   consent, a product direction with no recorded answer, anything
-   irreversible or customer-facing in production, access or secrets (the same
-   list the frontend repo keeps). The gates are unchanged: rule 9, and no merge without a
+   Even a question that qualifies is decided, not held, by the four build
+   principles of non-negotiable 12. Record the choice, the options weighed and
+   why in the PR body and the decision row, and report it in the session
+   summary. Only what **critically needs the owner** still waits: the list in
+   non-negotiable 12, the same list the frontend repo keeps. The gates are unchanged: rule 9, and no merge without a
    completed review and CI green on the exact head.
 9. **Unchanged by 7 and 8**, because these are what make the speed safe: watch
    every test fail before it passes; no threshold lowered to go green;

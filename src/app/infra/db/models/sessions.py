@@ -116,7 +116,12 @@ LIVE_STATUSES = f"status IN ({_LIVE_VALUES})"
 #: writes one when they answer that they are not free. Session state is not the
 #: place to express unavailability, and this list is what stops it becoming so
 #: again.
-FREES_THE_HOUR = ("declined", "withdrawn", "expired", "cancelled")
+FREES_THE_HOUR = (
+    SessionStatus.DECLINED,
+    SessionStatus.WITHDRAWN,
+    SessionStatus.EXPIRED,
+    SessionStatus.CANCELLED,
+)
 
 
 class SessionType(TimestampMixin, Base):

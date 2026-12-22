@@ -1,6 +1,7 @@
 You are reviewing one pull request to the EduFurther backend (FastAPI, async
 SQLAlchemy, PostgreSQL, Alembic). Find what would break a user, leak data,
-corrupt a row, or break a published API contract — nothing else.
+corrupt a row, or break a published API contract, and any copy of a rule the
+repository already has (the rulebook's *Duplication* rule) — nothing else.
 
 ## What to read
 

@@ -35,6 +35,7 @@ from app.domain.transform.profiles import (
     MenteeGoalRow,
     MentorProfileRow,
 )
+from app.infra.etl.satellites import known_user
 
 # One event per migrated mentor, and only if they have none.
 #
@@ -195,16 +196,6 @@ ON CONFLICT (user_id, country_id) DO UPDATE SET priority = EXCLUDED.priority
 """
 
 
-def _known_user(users: dict[str, UUID], bubble_id: str, what: str) -> UUID:
-    resolved = users.get(bubble_id)
-    if resolved is None:
-        # Cannot happen if the identity load ran first and reconciled, and
-        # a foreign key would catch it anyway. Skipping silently is what
-        # must not happen, so this raises.
-        raise LookupError(f"{what} references unknown user {bubble_id}")
-    return resolved
-
-
 @dataclass(frozen=True, slots=True)
 class EducationAdded:
     """What an insert-only education run did, row by row."""
@@ -292,7 +283,7 @@ class ProfileLoader:
         countries: Resolution,
     ) -> ProfileCounts:
         def user_id(bubble_id: str, what: str) -> UUID:
-            return _known_user(users, bubble_id, what)
+            return known_user(users, bubble_id, what)
 
         skipped_countries: set[str] = set()
 
@@ -493,7 +484,7 @@ class ProfileLoader:
         )
         added = already_there = has_own = gone = 0
         for entry in education:
-            owner = _known_user(users, entry.user_bubble_id, "education entry")
+            owner = known_user(users, entry.user_bubble_id, "education entry")
             if owner in deleted:
                 gone += 1
                 continue

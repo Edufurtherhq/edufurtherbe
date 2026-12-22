@@ -38,8 +38,8 @@ jobs:
 
       # Selected from scripts/check.py rather than restated here, so the command
       # strings exist in one place and CI cannot drift from the local gate.
-      - name: Format, lint, types, layers, size
-        run: uv run python scripts/check.py --only format,lint,types,layers,size
+      - name: Format, lint, types, layers, size, duplicates
+        run: uv run python scripts/check.py --only format,lint,types,layers,size,duplicates
 
       # The shards split files found by pyproject's testpaths and python_files;
       # this fails when that list and pytest's own collection disagree.

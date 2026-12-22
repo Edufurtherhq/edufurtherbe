@@ -32,6 +32,7 @@ from app.domain.transform.messages import ChatRow, MessagePlan, chat_roles
 from app.infra.db.chat_store import connections
 from app.infra.db.predicates import has_mentor_profile
 from app.infra.db.triggers import timestamps_from_source_across
+from app.infra.etl.satellites import known_user
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncConnection
@@ -122,11 +123,7 @@ class MessageLoader:
         """Write every planned chat, its participants, messages and read marks."""
 
         def user_id(bubble_id: str, what: str) -> UUID:
-            resolved = users.get(bubble_id)
-            if resolved is None:
-                message = f"{what} references unknown user {bubble_id}"
-                raise LookupError(message)
-            return resolved
+            return known_user(users, bubble_id, what)
 
         if not plan.chats:
             return

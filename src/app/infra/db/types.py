@@ -85,6 +85,7 @@ from app.domain.enums import (
     QuestionType,
     ReviewReportOutcome,
     ReviewReportReason,
+    SessionParty,
     SessionReasonCode,
     SessionRole,
     SessionStatus,
@@ -311,6 +312,7 @@ UNCONSTRAINED_ENUMS: dict[type[StrEnum], str] = {
     # counted subset of `CallProblem` reaches `call_trouble_type`, and that
     # column's own CHECK names the subset (`COUNTED_CALL_PROBLEMS`).
     CallOutcome: "a request value only; nothing stores it (decision 393)",
+    SessionParty: "a side of a session, read and filtered by; never stored as such (decision 394)",
     CallProblem: (
         "only its counted subset is stored, in call_trouble_type, whose CHECK "
         "names that subset (decision 393)"

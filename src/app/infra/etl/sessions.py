@@ -57,6 +57,7 @@ from app.domain.enums import MeetingProvider
 from app.domain.transform.sessions import GENERAL_MENTORSHIP, SessionPlan
 from app.infra.db.default_form import give_default_form
 from app.infra.db.triggers import timestamps_from_source_across
+from app.infra.etl.satellites import known_user
 
 __all__ = ["SessionLoader"]
 
@@ -223,14 +224,7 @@ class SessionLoader:
 
     async def load(self, *, users: dict[str, UUID], plan: SessionPlan) -> None:
         def user_id(bubble_id: str, what: str) -> UUID:
-            resolved = users.get(bubble_id)
-            if resolved is None:
-                # The transform already refuses a session it cannot attribute,
-                # so reaching this means the transform and the users table
-                # disagree about who exists. Raising is the point: skipping
-                # would drop a session with nothing to show for it.
-                raise LookupError(f"{what} references unknown user {bubble_id}")
-            return resolved
+            return known_user(users, bubble_id, what)
 
         async with timestamps_from_source_across(self._connection, STAMPED_TABLES):
             type_ids = await self._load_session_types(plan, user_id)

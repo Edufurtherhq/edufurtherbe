@@ -44,7 +44,7 @@ from sqlalchemy import Select, and_, case, func, literal, or_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from app.domain.enums import SessionRole, SessionStatus
+from app.domain.enums import SessionParty, SessionStatus
 from app.infra.db import keyset
 from app.infra.db.holds import active_hold
 from app.infra.db.models.missed_reasons import SessionMissedReason
@@ -62,6 +62,7 @@ from app.infra.db.session_stats import (
     attendance_sessions,
     canceller,
     newest_cancellation,
+    party_column,
 )
 
 __all__ = [
@@ -372,20 +373,17 @@ def is_a_party(viewer_id: UUID) -> Any:
 
 
 #: The sides a session list can be narrowed to, and the column that says so.
-#: Exhaustive on purpose: `SessionRole` has `observer` too, which no session
-#: column holds, so it is not a side a list can ask for.
-_SIDES = {SessionRole.MENTOR: Session.mentor_id, SessionRole.MENTEE: Session.mentee_id}
 
 
-def _on_side(viewer_id: UUID, side: SessionRole) -> Any:
+def _on_side(viewer_id: UUID, side: SessionParty) -> Any:
     """Sessions where the viewer is on ``side``: mentoring or being mentored.
 
     A narrower form of :func:`is_a_party`, used **instead of** it when a side is
     asked for, so the read stays scoped to the viewer in the query and the
-    planner sees one column rather than an `OR`. Any role but the two is a
-    `KeyError`, never a silent fall-through.
+    planner sees one column rather than an `OR`. The type has only the two
+    parties, so there is no third side to fall through to.
     """
-    return _SIDES[side] == viewer_id
+    return party_column(side) == viewer_id
 
 
 async def list_sessions(
@@ -399,7 +397,7 @@ async def list_sessions(
     starts_before: dt.datetime | None = None,
     statuses: Sequence[str] = (),
     ascending: bool = False,
-    side: SessionRole | None = None,
+    side: SessionParty | None = None,
 ) -> tuple[list[dict[str, Any]], bool]:
     """Every session one user is a party to, newest first unless ``ascending``.
 

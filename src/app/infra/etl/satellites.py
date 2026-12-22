@@ -126,6 +126,20 @@ class SatelliteCounts:
     links_skipped: tuple[str, ...] = ()
 
 
+def known_user(users: dict[str, UUID], bubble_id: str, what: str) -> UUID:
+    """The user a legacy row references, from `user_id_map`, or `LookupError`.
+
+    Every loader runs after the user load and the transform has already refused
+    a row it cannot attribute, so a miss means the two disagree about who exists.
+    Raising is the point: skipping would drop the row with nothing to show for it.
+    """
+    resolved = users.get(bubble_id)
+    if resolved is None:
+        message = f"{what} references unknown user {bubble_id}"
+        raise LookupError(message)
+    return resolved
+
+
 async def user_id_map(connection: AsyncConnection) -> dict[str, UUID]:
     """``legacy_bubble_id`` to ``users.id``, read back after the user load.
 

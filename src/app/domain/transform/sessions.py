@@ -97,6 +97,7 @@ from app.domain.enums import (
     ActorType,
     AttendanceStatus,
     MeetingProvider,
+    SessionParty,
     SessionReasonCode,
     SessionRole,
     SessionStatus,
@@ -868,7 +869,7 @@ def overlapping_windows(sessions: list[SessionRow]) -> list[Disagreement]:
     than merely cleaning.
     """
     found: list[Disagreement] = []
-    for side in ("mentor", "mentee"):
+    for side in SessionParty:
         found.extend(_overlaps_for(sessions, side))
     return found
 

@@ -23,7 +23,8 @@ The one definition, used by every reviewer of this repository (owner, 2026-10-09
   credits, refunds or attendance, bypasses authentication or authorization, or
   loses committed data.
 - **P1, major: must fix.** Breaks a user flow or a published contract, corrupts
-  a row, or fails under a value the configuration or API permits.
+  a row, or fails under a value the configuration or API permits. Also a copy of
+  an existing rule (*Layers* → *Duplication*).
 - **P2, minor: fix if cheap.** A real defect with a narrow trigger, or a published
   description that contradicts the code. Not required to merge.
 
@@ -124,9 +125,15 @@ directory, so review is the only guard here.
 - `domain/` holds the rules and does no I/O; `api/` is transport only. Flag a
   business rule implemented in a route or a SQL string when the layer check can't
   see it, and a vendor SDK used outside `infra/`.
-- **One rule, one representation.** A predicate, mapping, or constant copied
-  into a second place (a `text()` SQL string counts) is a defect. Treat it as P1
-  when the copy is a visibility or authorization predicate.
+- **Duplication, P1 (owner, 2026-12-22).** A new helper, mapping, predicate,
+  constant, enum value list, SQL fragment (a `text()` string or a
+  `CheckConstraint` counts), schema, error type, limit check or test helper that
+  repeats one the repository already has. Name the existing `path:line` in the
+  finding; the fix is to consolidate and move every copy onto it in the same PR,
+  never a follow-up. CI's `scripts/check_duplicates.py` catches typed-out enum
+  values and functions written twice; flag the copies it cannot see: a rule
+  rephrased, a mapping keyed another way, a value a docstring or an OpenAPI
+  description types out instead of reading from the constant.
 
 ### Tests
 
