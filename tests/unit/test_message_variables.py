@@ -16,7 +16,7 @@ import datetime as dt
 from dataclasses import replace
 
 import pytest
-from tests.unit.test_template_registry import live_variables
+from tests.unit.helpers.template_registry import live_variables
 
 from app.domain.enums import SessionReasonCode
 from app.domain.messages import (

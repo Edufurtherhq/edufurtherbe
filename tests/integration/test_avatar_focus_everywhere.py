@@ -14,7 +14,7 @@ import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.integration.test_api_sessions import make_session, pair
+from tests.integration.helpers.api_sessions import make_session, pair
 
 from conftest import api_token, bearer
 

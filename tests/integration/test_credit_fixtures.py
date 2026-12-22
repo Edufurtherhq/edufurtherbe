@@ -14,7 +14,7 @@ from uuid import UUID, uuid4
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.integration.test_api_sessions import make_session
+from tests.integration.helpers.api_sessions import make_session
 
 from conftest import add_lot, add_user, fund, fund_by_auth
 

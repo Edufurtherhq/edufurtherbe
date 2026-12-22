@@ -17,7 +17,7 @@ import pytest
 from sqlalchemy import text
 from tests.integration import test_api_reviews
 from tests.integration.factories import token_for
-from tests.integration.test_api_reviews import World
+from tests.integration.helpers.api_reviews import World
 
 from app.api.deps import PRIVATE_NO_STORE
 from conftest import add_user, api_token, bearer

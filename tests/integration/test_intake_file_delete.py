@@ -14,7 +14,7 @@ import pytest
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.helpers.api_booking import a_mentee
-from tests.integration.test_intake_files import (
+from tests.integration.helpers.intake_files import (
     a_linked_file,
     file_row,
     intake_client,

@@ -16,7 +16,7 @@ import pytest_asyncio
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.helpers.api_session_answers import answers, booked_with_answers
-from tests.integration.test_intake_files import BUCKET, intake_client, intake_settings, signed_in
+from tests.integration.helpers.intake_files import BUCKET, intake_client, intake_settings, signed_in
 
 from conftest import FakeStorage
 

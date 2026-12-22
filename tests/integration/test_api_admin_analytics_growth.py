@@ -16,7 +16,7 @@ import pytest
 import pytest_asyncio
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.integration.test_api_admin_analytics_tabs import read
+from tests.integration.helpers.api_admin_analytics_tabs import read
 
 from app.infra.storage.supabase import SupabaseStorage
 from conftest import add_user, grant_admin

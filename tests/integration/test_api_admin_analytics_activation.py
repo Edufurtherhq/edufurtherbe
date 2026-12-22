@@ -19,6 +19,7 @@ from tests.integration.factories import (
     make_public_mentor,
     status_event,
 )
+from tests.integration.helpers.api_admin_analytics_tabs import person, session_row
 from tests.integration.test_api_admin_analytics_behaviour import (
     TIME_TO_CONVERT,
     PostHog,
@@ -26,7 +27,6 @@ from tests.integration.test_api_admin_analytics_behaviour import (
     get,
     kind_of,
 )
-from tests.integration.test_api_admin_analytics_tabs import person, session_row
 
 from app.domain import analytics_behaviour
 from app.infra.storage.supabase import SupabaseStorage

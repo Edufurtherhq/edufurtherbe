@@ -25,7 +25,7 @@ from tests.integration.helpers.api_meeting_provisioning import (
     a_mentor_on,
     started,
 )
-from tests.integration.test_api_session_door import attendance_of, status_of
+from tests.integration.helpers.api_session_door import attendance_of, status_of
 from tests.off_the_loop import guarded
 
 from app.core.config import Settings

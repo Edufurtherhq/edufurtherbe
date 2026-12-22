@@ -26,7 +26,7 @@ from tests.integration.helpers.api_session_answers import (
     booked_with_answers,
     files_client,  # noqa: F401 - fixtures
 )
-from tests.integration.test_intake_files import (
+from tests.integration.helpers.intake_files import (
     an_admin,
     signed_in,
 )

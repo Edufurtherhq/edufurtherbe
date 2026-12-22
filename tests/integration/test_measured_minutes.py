@@ -18,8 +18,8 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from tests.integration.helpers.api_attendance import settle
 from tests.integration.helpers.api_meeting_provisioning import a_mentor_on, started
+from tests.integration.helpers.api_session_door import attendance_of, status_of
 from tests.integration.helpers.measured_minutes import StayRecords, measure, measured_of, stays
-from tests.integration.test_api_session_door import attendance_of, status_of
 from tests.integration.test_presence_attendance import room_and_users, seen
 from tests.unit.test_daily_rooms import rooms as daily_rooms
 

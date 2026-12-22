@@ -9,16 +9,25 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
-from collections.abc import AsyncIterator
-from typing import Any
 from uuid import UUID, uuid4
 
 import httpx
 import pytest
-import pytest_asyncio
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
-from tests.integration.message_helpers import ROOT, Person, book, pair, person, scalar, thread
+from tests.integration.helpers.api_message_files import (  # noqa: F401 - fixtures
+    BUCKET,
+    UPLOAD,
+    client,
+    download,
+    fake,
+    file_settings,
+    files_app,
+    send_file,
+    upload,
+    uploaded,
+)
+from tests.integration.message_helpers import ROOT, book, pair, person, scalar, thread
 from tests.script_fakes import BorrowedEngine, patch_engine
 
 from app.core.config import Settings
@@ -26,74 +35,12 @@ from app.core.errors import FileUnavailableError
 from app.domain.intake_files import MAX_PENDING_UPLOADS
 from app.infra.db.chat_writer import send_message
 from app.infra.db.message_file_store import sweep_message_files
-from conftest import PDF_BYTES, PROBLEM_JSON, FakeStorage, build_api_app, client_for, docx_bytes
+from conftest import PDF_BYTES, PROBLEM_JSON, FakeStorage, docx_bytes
 from conftest import storage_for as real_storage_over
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
-BUCKET = "private-files"
-UPLOAD = "/api/v1/me/message-files"
 DOCM = "application/vnd.ms-word.document.macroEnabled.main+xml"
-
-
-@pytest.fixture
-def fake() -> FakeStorage:
-    return FakeStorage(bucket=BUCKET)
-
-
-def file_settings(**overrides: Any) -> Settings:
-    return Settings(_env_file=None, supabase_intake_bucket=BUCKET, **overrides)
-
-
-async def files_app(
-    engine: AsyncEngine, fake: FakeStorage, settings: Settings
-) -> AsyncIterator[httpx.AsyncClient]:
-    app = build_api_app(engine, None, settings)
-    app.state.intake_storage = real_storage_over(fake)
-    async with client_for(app) as client:
-        yield client
-
-
-@pytest_asyncio.fixture
-async def client(db_engine: AsyncEngine, fake: FakeStorage) -> AsyncIterator[httpx.AsyncClient]:
-    async for each in files_app(db_engine, fake, file_settings()):
-        yield each
-
-
-async def upload(
-    client: httpx.AsyncClient,
-    who: Person,
-    payload: bytes = PDF_BYTES,
-    name: str = "Essay draft.pdf",
-) -> httpx.Response:
-    return await client.post(
-        UPLOAD, files={"file": (name, payload, "application/octet-stream")}, headers=who.headers
-    )
-
-
-async def uploaded(client: httpx.AsyncClient, who: Person) -> str:
-    response = await upload(client, who)
-    assert response.status_code == 201, response.text
-    return str(response.json()["file_id"])
-
-
-async def send_file(
-    client: httpx.AsyncClient,
-    sender: Person,
-    to: Person,
-    file_id: str,
-    *,
-    body: str | None = None,
-    client_id: UUID | None = None,
-) -> httpx.Response:
-    payload: dict[str, Any] = {"client_id": str(client_id or uuid4()), "file_id": file_id}
-    if body is not None:
-        payload["body"] = body
-    return await client.post(f"{ROOT}/{to.id}", json=payload, headers=sender.headers)
-
-
-async def download(client: httpx.AsyncClient, who: Person, file_id: str) -> httpx.Response:
-    return await client.get(f"/api/v1/message-files/{file_id}", headers=who.headers)
 
 
 # --------------------------------------------------------------------------
@@ -102,7 +49,9 @@ async def download(client: httpx.AsyncClient, who: Person, file_id: str) -> http
 
 
 async def test_an_upload_is_stored_privately_by_ids_and_described(
-    client: httpx.AsyncClient, db_engine: AsyncEngine, fake: FakeStorage
+    client: httpx.AsyncClient,  # noqa: F811
+    db_engine: AsyncEngine,
+    fake: FakeStorage,  # noqa: F811
 ) -> None:
     me = await person(db_engine, "up")
 
@@ -131,7 +80,8 @@ async def test_an_upload_is_stored_privately_by_ids_and_described(
 
 
 async def test_a_word_document_is_accepted(
-    client: httpx.AsyncClient, db_engine: AsyncEngine
+    client: httpx.AsyncClient,  # noqa: F811
+    db_engine: AsyncEngine,
 ) -> None:
     me = await person(db_engine, "up-docx")
 
@@ -149,7 +99,10 @@ async def test_a_word_document_is_accepted(
     ids=["text", "docm", "renamed-zip", "broken-zip", "empty"],
 )
 async def test_anything_but_pdf_or_word_is_a_typed_refusal(
-    client: httpx.AsyncClient, db_engine: AsyncEngine, fake: FakeStorage, payload: bytes
+    client: httpx.AsyncClient,  # noqa: F811
+    db_engine: AsyncEngine,
+    fake: FakeStorage,  # noqa: F811
+    payload: bytes,
 ) -> None:
     me = await person(db_engine, "up-bad")
 
@@ -164,7 +117,8 @@ async def test_anything_but_pdf_or_word_is_a_typed_refusal(
 
 
 async def test_a_file_over_the_limit_is_a_typed_refusal(
-    db_engine: AsyncEngine, fake: FakeStorage
+    db_engine: AsyncEngine,
+    fake: FakeStorage,  # noqa: F811
 ) -> None:
     me = await person(db_engine, "up-big")
     async for each in files_app(
@@ -181,7 +135,8 @@ async def test_a_file_over_the_limit_is_a_typed_refusal(
 
 
 async def test_the_hourly_limit_is_counted_apart_from_intake(
-    db_engine: AsyncEngine, fake: FakeStorage
+    db_engine: AsyncEngine,
+    fake: FakeStorage,  # noqa: F811
 ) -> None:
     me = await person(db_engine, "up-rate")
     async for each in files_app(db_engine, fake, file_settings(intake_uploads_per_hour=2)):
@@ -202,7 +157,8 @@ async def test_the_hourly_limit_is_counted_apart_from_intake(
 
 
 async def test_unsent_uploads_are_bounded_per_person(
-    db_engine: AsyncEngine, fake: FakeStorage
+    db_engine: AsyncEngine,
+    fake: FakeStorage,  # noqa: F811
 ) -> None:
     mentor, me = await pair(db_engine, "up-pending")
     async for each in files_app(db_engine, fake, file_settings(intake_uploads_per_hour=50)):
@@ -220,7 +176,8 @@ async def test_unsent_uploads_are_bounded_per_person(
 
 
 async def test_an_unconfigured_bucket_refuses_as_misconfigured(
-    db_engine: AsyncEngine, fake: FakeStorage
+    db_engine: AsyncEngine,
+    fake: FakeStorage,  # noqa: F811
 ) -> None:
     me = await person(db_engine, "up-nobucket")
     async for each in files_app(db_engine, fake, Settings(_env_file=None)):
@@ -236,7 +193,8 @@ async def test_an_unconfigured_bucket_refuses_as_misconfigured(
 
 
 async def test_a_file_alone_is_sent_and_read_back_by_both(
-    client: httpx.AsyncClient, db_engine: AsyncEngine
+    client: httpx.AsyncClient,  # noqa: F811
+    db_engine: AsyncEngine,
 ) -> None:
     mentor, mentee = await pair(db_engine, "send-file")
     file_id = await uploaded(client, mentee)
@@ -267,7 +225,8 @@ async def test_a_file_alone_is_sent_and_read_back_by_both(
 
 
 async def test_text_and_a_file_go_in_one_message(
-    client: httpx.AsyncClient, db_engine: AsyncEngine
+    client: httpx.AsyncClient,  # noqa: F811
+    db_engine: AsyncEngine,
 ) -> None:
     mentor, mentee = await pair(db_engine, "send-both")
     file_id = await uploaded(client, mentor)
@@ -286,7 +245,8 @@ async def test_text_and_a_file_go_in_one_message(
 
 
 async def test_a_text_message_carries_no_file(
-    client: httpx.AsyncClient, db_engine: AsyncEngine
+    client: httpx.AsyncClient,  # noqa: F811
+    db_engine: AsyncEngine,
 ) -> None:
     mentor, mentee = await pair(db_engine, "send-text")
 
@@ -303,7 +263,8 @@ async def test_a_text_message_carries_no_file(
 
 
 async def test_a_replayed_client_id_returns_the_message_with_its_file(
-    client: httpx.AsyncClient, db_engine: AsyncEngine
+    client: httpx.AsyncClient,  # noqa: F811
+    db_engine: AsyncEngine,
 ) -> None:
     mentor, mentee = await pair(db_engine, "send-replay")
     file_id = await uploaded(client, mentee)
@@ -318,7 +279,8 @@ async def test_a_replayed_client_id_returns_the_message_with_its_file(
 
 
 async def test_neither_text_nor_a_file_is_refused_at_body(
-    client: httpx.AsyncClient, db_engine: AsyncEngine
+    client: httpx.AsyncClient,  # noqa: F811
+    db_engine: AsyncEngine,
 ) -> None:
     mentor, mentee = await pair(db_engine, "send-empty")
     for payload in ({"client_id": str(uuid4())}, {"client_id": str(uuid4()), "body": "  "}):
@@ -337,7 +299,8 @@ async def _unavailable(response: httpx.Response, engine: AsyncEngine, messages: 
 
 
 async def test_somebody_elses_file_is_unavailable(
-    client: httpx.AsyncClient, db_engine: AsyncEngine
+    client: httpx.AsyncClient,  # noqa: F811
+    db_engine: AsyncEngine,
 ) -> None:
     mentor, mentee = await pair(db_engine, "send-theirs")
     theirs = await uploaded(client, mentor)
@@ -354,7 +317,8 @@ async def test_somebody_elses_file_is_unavailable(
 
 
 async def test_a_file_already_sent_is_unavailable(
-    client: httpx.AsyncClient, db_engine: AsyncEngine
+    client: httpx.AsyncClient,  # noqa: F811
+    db_engine: AsyncEngine,
 ) -> None:
     mentor, mentee = await pair(db_engine, "send-twice")
     file_id = await uploaded(client, mentee)
@@ -366,7 +330,8 @@ async def test_a_file_already_sent_is_unavailable(
 
 
 async def test_a_swept_or_unknown_file_is_unavailable(
-    client: httpx.AsyncClient, db_engine: AsyncEngine
+    client: httpx.AsyncClient,  # noqa: F811
+    db_engine: AsyncEngine,
 ) -> None:
     mentor, mentee = await pair(db_engine, "send-swept")
     file_id = await uploaded(client, mentee)
@@ -381,7 +346,8 @@ async def test_a_swept_or_unknown_file_is_unavailable(
 
 
 async def test_a_file_cannot_be_sent_to_somebody_you_are_not_connected_with(
-    client: httpx.AsyncClient, db_engine: AsyncEngine
+    client: httpx.AsyncClient,  # noqa: F811
+    db_engine: AsyncEngine,
 ) -> None:
     _, mentee = await pair(db_engine, "send-stranger")
     stranger = await person(db_engine, "send-stranger-x")
@@ -400,7 +366,8 @@ async def test_a_file_cannot_be_sent_to_somebody_you_are_not_connected_with(
 
 @pytest.mark.isolated_db
 async def test_two_sends_racing_for_one_file_attach_it_once(
-    client: httpx.AsyncClient, db_engine: AsyncEngine
+    client: httpx.AsyncClient,  # noqa: F811
+    db_engine: AsyncEngine,
 ) -> None:
     """The race held open: the first send has attached the file and not
     committed when the second tries. The second waits on the row, then finds
@@ -456,7 +423,8 @@ async def test_two_sends_racing_for_one_file_attach_it_once(
 
 
 async def test_the_uploader_alone_reads_an_unsent_file(
-    client: httpx.AsyncClient, db_engine: AsyncEngine
+    client: httpx.AsyncClient,  # noqa: F811
+    db_engine: AsyncEngine,
 ) -> None:
     mentor, mentee = await pair(db_engine, "dl-unsent")
     file_id = await uploaded(client, mentee)
@@ -475,7 +443,8 @@ async def test_the_uploader_alone_reads_an_unsent_file(
 
 
 async def test_a_sent_file_is_read_by_both_and_never_by_a_third(
-    client: httpx.AsyncClient, db_engine: AsyncEngine
+    client: httpx.AsyncClient,  # noqa: F811
+    db_engine: AsyncEngine,
 ) -> None:
     mentor, mentee = await pair(db_engine, "dl-sent")
     file_id = await uploaded(client, mentee)
@@ -500,7 +469,8 @@ async def test_a_sent_file_is_read_by_both_and_never_by_a_third(
 
 
 async def test_a_file_whose_message_was_deleted_or_missing_is_404(
-    client: httpx.AsyncClient, db_engine: AsyncEngine
+    client: httpx.AsyncClient,  # noqa: F811
+    db_engine: AsyncEngine,
 ) -> None:
     mentor, mentee = await pair(db_engine, "dl-deleted")
     file_id = await uploaded(client, mentee)
@@ -520,7 +490,8 @@ async def test_a_file_whose_message_was_deleted_or_missing_is_404(
 
 
 async def test_a_participant_no_longer_connected_cannot_read_it(
-    client: httpx.AsyncClient, db_engine: AsyncEngine
+    client: httpx.AsyncClient,  # noqa: F811
+    db_engine: AsyncEngine,
 ) -> None:
     """M0 decides a download as it decides the thread: a chat whose only
     booking stops connecting (an imported chat, or a status corrected later)
@@ -538,7 +509,7 @@ async def test_a_participant_no_longer_connected_cannot_read_it(
     assert (await download(client, mentor, file_id)).status_code == 404
 
 
-async def test_a_download_needs_a_token(client: httpx.AsyncClient) -> None:
+async def test_a_download_needs_a_token(client: httpx.AsyncClient) -> None:  # noqa: F811
     assert (await client.get(f"/api/v1/message-files/{uuid4()}")).status_code == 401
     assert (await client.post(UPLOAD, files={"file": ("a.pdf", PDF_BYTES)})).status_code == 401
 
@@ -549,7 +520,9 @@ async def test_a_download_needs_a_token(client: httpx.AsyncClient) -> None:
 
 
 async def test_the_sweep_removes_old_unsent_uploads_and_keeps_the_rest(
-    client: httpx.AsyncClient, db_engine: AsyncEngine, fake: FakeStorage
+    client: httpx.AsyncClient,  # noqa: F811
+    db_engine: AsyncEngine,
+    fake: FakeStorage,  # noqa: F811
 ) -> None:
     mentor, mentee = await pair(db_engine, "sweep")
     old_unsent = await uploaded(client, mentee)
@@ -592,7 +565,8 @@ async def test_the_sweep_removes_old_unsent_uploads_and_keeps_the_rest(
 
 
 async def test_a_failed_object_delete_keeps_the_row_for_the_next_run(
-    client: httpx.AsyncClient, db_engine: AsyncEngine
+    client: httpx.AsyncClient,  # noqa: F811
+    db_engine: AsyncEngine,
 ) -> None:
     _, mentee = await pair(db_engine, "sweep-fail")
     file_id = await uploaded(client, mentee)
@@ -620,9 +594,9 @@ async def test_a_failed_object_delete_keeps_the_row_for_the_next_run(
 
 
 async def test_the_daily_retention_job_sweeps_message_files_too(
-    client: httpx.AsyncClient,
+    client: httpx.AsyncClient,  # noqa: F811
     db_engine: AsyncEngine,
-    fake: FakeStorage,
+    fake: FakeStorage,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The sweep rides `sweep-intake-files`: the same job, bucket and hours."""
@@ -652,7 +626,8 @@ async def test_the_daily_retention_job_sweeps_message_files_too(
 
 
 async def test_an_upload_past_its_hours_neither_sends_nor_counts_before_the_sweep(
-    db_engine: AsyncEngine, fake: FakeStorage
+    db_engine: AsyncEngine,
+    fake: FakeStorage,  # noqa: F811
 ) -> None:
     """The cap, the attach and the sweep read one rule: an upload past
     `INTAKE_FILE_UNUSED_HOURS` is done with, whether or not the sweep ran."""
