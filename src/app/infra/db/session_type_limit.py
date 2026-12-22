@@ -20,7 +20,7 @@ from sqlalchemy import func, literal, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
-from app.core.errors import NotFoundError, SessionTypeLimitReachedError
+from app.core.errors import NO_MENTOR_PROFILE, NotFoundError, SessionTypeLimitReachedError
 from app.domain.session_type_limit import DEFAULT_SESSION_TYPE_LIMIT
 from app.infra.db.locks import LockNamespace, xact_lock
 from app.infra.db.models.mentoring import MentorProfile
@@ -68,7 +68,7 @@ async def refuse_if_full(session: AsyncSession, mentor_user_id: UUID) -> None:
         )
     ).first()
     if row is None:  # pragma: no cover - the caller found it in this transaction
-        raise NotFoundError("this user has no mentor profile")
+        raise NotFoundError(NO_MENTOR_PROFILE)
     limit, held = row
     if held >= limit:
         raise SessionTypeLimitReachedError(

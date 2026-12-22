@@ -31,7 +31,7 @@ from app.api.routes.sessions import REPLAYED_HEADER
 from app.api.schemas.acks import CreatedRead, UpdatedRead
 from app.api.schemas.common import Page
 from app.api.schemas.intake import QuestionRead
-from app.core.errors import NotFoundError
+from app.core.errors import NO_SUCH_QUESTION, NO_SUCH_SESSION_TYPE, NotFoundError
 from app.domain.intake import MAX_QUESTIONS
 
 router = APIRouter(prefix="/api/v1/me", tags=["session-types"])
@@ -144,7 +144,7 @@ async def create_own_question(
 )
 async def edit_own_question(changed: UpdatedOwnQuestionDep) -> UpdatedRead:
     if not changed:
-        raise NotFoundError("no such question")
+        raise NotFoundError(NO_SUCH_QUESTION)
     return UpdatedRead(updated=True)
 
 
@@ -164,7 +164,7 @@ async def edit_own_question(changed: UpdatedOwnQuestionDep) -> UpdatedRead:
 )
 async def remove_own_question(removed: DeletedOwnQuestionDep) -> None:
     if not removed:
-        raise NotFoundError("no such question")
+        raise NotFoundError(NO_SUCH_QUESTION)
 
 
 @router.put(
@@ -184,5 +184,5 @@ async def remove_own_question(removed: DeletedOwnQuestionDep) -> None:
 )
 async def reorder_own_questions(reordered: ReorderedOwnQuestionsDep) -> Response:
     if not reordered:
-        raise NotFoundError("no such session type")
+        raise NotFoundError(NO_SUCH_SESSION_TYPE)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

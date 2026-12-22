@@ -40,6 +40,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import (
+    NO_SUCH_BOOKABLE_SESSION_TYPE,
     BookingOverlapError,
     ConflictError,
     NotFoundError,
@@ -281,7 +282,7 @@ async def book_session(
         await _offering(session, payload["session_type_id"], mentor_id) if mentor_id else None
     )
     if offering is None or mentor_id is None:
-        raise NotFoundError("no such bookable session type")
+        raise NotFoundError(NO_SUCH_BOOKABLE_SESSION_TYPE)
     # After the 404, so an offering nobody may book is not told apart by this.
     if moved_from is not None and mentor_id != moved_from["mentor_id"]:
         raise ValidationError(
@@ -370,7 +371,7 @@ async def book_session(
         .with_for_update(read=True, key_share=True)
     )
     if len(parties.all()) != 2:
-        raise NotFoundError("no such bookable session type")
+        raise NotFoundError(NO_SUCH_BOOKABLE_SESSION_TYPE)
     # **The time offered to this mentee, if this is it** (#339) — booked at the
     # length it was offered at, as decision #10 snapshots what was agreed, so a
     # mentor editing the offering inside the hold cannot change what it becomes.

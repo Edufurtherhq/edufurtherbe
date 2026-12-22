@@ -20,7 +20,7 @@ from app.api.schemas.admin_mentors import (
     AdminMentorsSummaryRead,
 )
 from app.api.schemas.common import MAX_QUERY_LENGTH, StorableText
-from app.core.errors import NotFoundError
+from app.core.errors import NO_SUCH_MENTOR, NotFoundError
 from app.domain.admin_mentors import AdminMentorTab
 from app.infra.db.admin_mentors import mentor_detail, mentor_rows, mentors_summary
 
@@ -50,7 +50,7 @@ async def admin_mentor(
     now = dt.datetime.now(dt.UTC)
     row = await mentor_detail(session, user_id, now=now, notice=refunds.mentee_cancel_notice)
     if row is None:
-        raise NotFoundError("no such mentor")
+        raise NotFoundError(NO_SUCH_MENTOR)
     return AdminMentorRead.from_row(row, now)
 
 

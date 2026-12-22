@@ -32,7 +32,7 @@ from app.api.schemas.messages import (
     ReadWrite,
     ThreadRead,
 )
-from app.core.errors import NotFoundError, ValidationError
+from app.core.errors import NO_SUCH_FILE, NotFoundError, ValidationError
 from app.domain.chats import DEFAULT_PAGE, MAX_PAGE, UnreadTotals
 from app.domain.message_emails import UNREAD_EMAIL_DELAY
 from app.domain.push import MESSAGE_PUSH_DELAY
@@ -188,10 +188,10 @@ async def message_file_download(
     """The file as an attachment, for its readers only (`readable_message_file`);
     none while a preview hides messages: a `404` as plain as anybody else's."""
     if hidden:
-        raise NotFoundError("no such file")
+        raise NotFoundError(NO_SUCH_FILE)
     row = await readable_message_file(session, file_id=file_id, caller_id=user["id"])
     if row is None:
-        raise NotFoundError("no such file")
+        raise NotFoundError(NO_SUCH_FILE)
     return await streamed_file(
         request,
         storage_key=row["storage_key"],

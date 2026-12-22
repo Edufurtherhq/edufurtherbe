@@ -46,7 +46,7 @@ from app.api.schemas.thank_you_videos import (
     AdminThankYouVideoRead,
     ThankYouReviewWrite,
 )
-from app.core.errors import NotFoundError, VideoNotReviewableError
+from app.core.errors import NO_SUCH_INVITE, NotFoundError, VideoNotReviewableError
 from app.domain.admin_permissions import THANK_YOU_REVIEW
 from app.domain.enums import ThankYouInviteStatus
 from app.domain.thank_you_videos import ADMIN_PLAYBACK_LIFETIME, DEFAULT_CAMPAIGN
@@ -65,8 +65,6 @@ logger = logging.getLogger(__name__)
 
 #: Reviewing thank-you clips, by the one permission set.
 ThankYouReviewerDep = Annotated[UUID, Depends(require_admin(*THANK_YOU_REVIEW))]
-
-NO_SUCH_INVITE = "no such invite"
 
 
 async def _read(

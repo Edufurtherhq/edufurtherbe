@@ -44,7 +44,7 @@ from app.api.schemas.session_types import (
     OwnSessionTypeRead,
     SessionTypeCreated,
 )
-from app.core.errors import NotFoundError
+from app.core.errors import NO_SUCH_SESSION_TYPE, NO_SUCH_WINDOW, NotFoundError
 from app.domain.session_type_limit import DEFAULT_SESSION_TYPE_LIMIT
 
 router = APIRouter(prefix="/api/v1/me", tags=["session-types"])
@@ -222,7 +222,7 @@ async def create_own_session_type(
 )
 async def edit_own_session_type(changed: UpdatedOwnSessionTypeDep) -> UpdatedRead:
     if not changed:
-        raise NotFoundError("no such session type")
+        raise NotFoundError(NO_SUCH_SESSION_TYPE)
     return UpdatedRead(updated=True)
 
 
@@ -262,7 +262,7 @@ async def edit_own_session_type(changed: UpdatedOwnSessionTypeDep) -> UpdatedRea
 )
 async def remove_own_session_type(removed: DeletedOwnSessionTypeDep) -> Response:
     if removed is False:
-        raise NotFoundError("no such session type")
+        raise NotFoundError(NO_SUCH_SESSION_TYPE)
     if removed is True:
         return Response(status_code=status.HTTP_204_NO_CONTENT)
     body = DeletionScheduledRead(
@@ -341,7 +341,7 @@ async def add_session_type_window(
 )
 async def edit_session_type_window(changed: UpdatedSessionTypeWindowDep) -> UpdatedRead:
     if not changed:
-        raise NotFoundError("no such window")
+        raise NotFoundError(NO_SUCH_WINDOW)
     return UpdatedRead(updated=True)
 
 
@@ -357,5 +357,5 @@ async def edit_session_type_window(changed: UpdatedSessionTypeWindowDep) -> Upda
 )
 async def remove_session_type_window(removed: DeletedSessionTypeWindowDep) -> DeletedRead:
     if not removed:
-        raise NotFoundError("no such window")
+        raise NotFoundError(NO_SUCH_WINDOW)
     return DeletedRead(deleted=True)

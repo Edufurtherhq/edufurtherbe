@@ -32,6 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps.core import SessionDep, _configured, within_keyed_window
 from app.api.schemas.thank_you_videos import ThankYouUploadWrite
 from app.core.errors import (
+    NO_SUCH_INVITE,
     AuthenticationError,
     NotFoundError,
     UpstreamError,
@@ -74,9 +75,6 @@ from app.infra.db.thank_you_video_store import (
 )
 
 logger = logging.getLogger(__name__)
-
-#: The one refusal for every link that opens nothing.
-NO_SUCH_INVITE = "no such invite"
 
 
 def video_host(request: Request) -> VideoHostPort:

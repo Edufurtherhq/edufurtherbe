@@ -21,6 +21,7 @@ from sqlalchemy import and_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import (
+    NO_SUCH_SESSION,
     NotFoundError,
     ReminderAlreadySentError,
     ReminderMenteeOnlyError,
@@ -68,7 +69,7 @@ async def send_request_reminder(
             )
         ).one_or_none()
         if target is None:
-            raise NotFoundError("no such session")
+            raise NotFoundError(NO_SUCH_SESSION)
         if target.mentee_id != caller:
             raise ReminderMenteeOnlyError("only the mentee may remind the mentor")
         if not target.awaiting:

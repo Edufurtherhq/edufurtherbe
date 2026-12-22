@@ -20,7 +20,7 @@ from sqlalchemy import bindparam, insert, select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
-from app.core.errors import NotFoundError
+from app.core.errors import NO_SUCH_USER, NotFoundError
 from app.domain.assets import (
     AssetKind,
     is_legacy_default_banner,
@@ -198,7 +198,7 @@ async def clear_image(session: AsyncSession, user_id: UUID, kind: AssetKind) -> 
         await session.execute(select(User.id).where(User.id == user_id, LIVE).with_for_update())
     ).scalar_one_or_none()
     if owner is None:
-        raise NotFoundError("no such user")
+        raise NotFoundError(NO_SUCH_USER)
     found = await session.execute(select(column).where(Profile.user_id == owner).with_for_update())
     previous = found.scalar_one_or_none()
     if previous is None:

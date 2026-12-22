@@ -20,6 +20,7 @@ from sqlalchemy import exists, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import (
+    NO_MENTOR_PROFILE,
     ConflictError,
     MentorApplicationDecidedError,
     MentorApplicationIncompleteError,
@@ -117,10 +118,10 @@ async def submit_application(session: AsyncSession, user_id: UUID) -> SubmittedA
     after the other and exactly one submit sends the alert.
     """
     if not await lock_mentor(session, user_id):
-        raise NotFoundError("you have no mentor profile")
+        raise NotFoundError(NO_MENTOR_PROFILE)
     state = await application_evidence(session, user_id)
     if state is None:  # pragma: no cover - the lock found the same row
-        raise NotFoundError("you have no mentor profile")
+        raise NotFoundError(NO_MENTOR_PROFILE)
     evidence, approval, submitted_at = state
 
     if approval != ApprovalStatus.PENDING.value:
@@ -174,7 +175,7 @@ async def mark_approved_seen(session: AsyncSession, user_id: UUID) -> datetime:
     `lock_mentor`, so it cannot interleave with a decision.
     """
     if not await lock_mentor(session, user_id):
-        raise NotFoundError("you have no mentor profile")
+        raise NotFoundError(NO_MENTOR_PROFILE)
     seen = (
         await session.execute(
             update(MentorProfile)

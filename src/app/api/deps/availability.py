@@ -22,10 +22,7 @@ from app.api.schemas.availability import (
     AvailabilityRulePatch,
     AvailabilityRuleWrite,
 )
-from app.core.errors import (
-    NotFoundError,
-    UpstreamError,
-)
+from app.core.errors import NO_SUCH_BOOKABLE_SESSION_TYPE, NotFoundError, UpstreamError
 from app.domain.availability import DEFAULT_PROJECTION_DAYS, UtcInterval
 from app.infra.db.application_guards import refuse_while_declined
 from app.infra.db.availability_store import list_exceptions, list_rules
@@ -199,7 +196,7 @@ async def mentor_slots(
         holds_for=viewer,
     )
     if slots is None:
-        raise NotFoundError("no such bookable session type")
+        raise NotFoundError(NO_SUCH_BOOKABLE_SESSION_TYPE)
     return SlotsAnswer(
         slots=slots,
         next_after=None

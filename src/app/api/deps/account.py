@@ -13,7 +13,7 @@ from fastapi.security import HTTPAuthorizationCredentials
 from app.api.deps.core import CurrentUserDep, SessionDep, _configured, bearer
 from app.api.deps.sessions import RefundPolicyDep, _calendar
 from app.api.schemas.user import AccountDeletionWrite
-from app.core.errors import NotFoundError
+from app.core.errors import NO_LINKED_ACCOUNT, NotFoundError
 from app.infra.auth.admin import AdminApiError, SupabaseAdminClient, auth_admin_for
 from app.infra.db.account_deletion import delete_account
 from app.infra.db.member_sync import enqueue_member_sync
@@ -51,7 +51,7 @@ async def deleted_account(
     if ended is None:
         # A second request (a double click) waited on the first's lock and
         # found the account gone: the same answer as any later call.
-        raise NotFoundError("no account is linked to this identity")
+        raise NotFoundError(NO_LINKED_ACCOUNT)
     # Out of both Emailit audiences, the contact kept for the purge (decision 377).
     await enqueue_member_sync(session, (user["id"],), settings=_configured(request))
     await session.commit()
