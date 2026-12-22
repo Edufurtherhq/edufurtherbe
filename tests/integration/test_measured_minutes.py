@@ -20,8 +20,8 @@ from tests.integration.helpers.api_attendance import settle
 from tests.integration.helpers.api_meeting_provisioning import a_mentor_on, started
 from tests.integration.helpers.api_session_door import attendance_of, status_of
 from tests.integration.helpers.measured_minutes import StayRecords, measure, measured_of, stays
-from tests.integration.test_presence_attendance import room_and_users, seen
-from tests.unit.test_daily_rooms import rooms as daily_rooms
+from tests.integration.helpers.presence_attendance import room_and_users, seen
+from tests.unit.helpers.daily_rooms import rooms as daily_rooms
 
 from app.core.config import Settings
 from app.domain.session_minutes import co_present_minutes

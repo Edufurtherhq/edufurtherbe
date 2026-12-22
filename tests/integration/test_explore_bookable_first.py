@@ -16,8 +16,8 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.factories import make_bookable_mentor, make_public_mentor
 from tests.integration.helpers.api_mentor_search import set_headline
+from tests.integration.helpers.api_mentors_personalised import INTERVIEW, a_mentee, a_mentor
 from tests.integration.test_api_mentors import give_offering
-from tests.integration.test_api_mentors_personalised import INTERVIEW, a_mentee, a_mentor
 
 from app.api.schemas import common
 

@@ -17,7 +17,7 @@ import httpx
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.factories import add_question
-from tests.integration.test_api_notifications import Recorder, a_booking, sweep
+from tests.integration.helpers.api_notifications import Recorder, a_booking, sweep
 from tests.unit.helpers.template_registry import live_variables
 
 from app.domain.enums import SessionReasonCode

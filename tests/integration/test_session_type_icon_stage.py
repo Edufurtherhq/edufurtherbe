@@ -12,7 +12,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.factories import add_availability
-from tests.integration.test_api_me_session_type_writes import URL, as_mentor, body
+from tests.integration.helpers.api_me_session_type_writes import URL, as_mentor, body
 
 from app.domain.enums import SessionTypeIcon
 from conftest import api_token, bearer

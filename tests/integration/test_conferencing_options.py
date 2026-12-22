@@ -18,37 +18,15 @@ is blind to partial indexes and `CHECK` constraints.
 
 from __future__ import annotations
 
-from uuid import UUID
-
 import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.factories import add_session_type, make_public_mentor
+from tests.integration.helpers.conferencing_options import add_option
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
-
-
-async def add_option(
-    engine: AsyncEngine,
-    mentor: UUID,
-    *,
-    provider: str = "daily",
-    is_default: bool = False,
-    custom_url: str | None = None,
-) -> UUID:
-    async with engine.begin() as conn:
-        return (
-            await conn.execute(
-                text(
-                    "INSERT INTO mentor_conferencing_options "
-                    "(user_id, provider, is_default, custom_url) "
-                    "VALUES (:u, :p, :d, :url) RETURNING id"
-                ),
-                {"u": mentor, "p": provider, "d": is_default, "url": custom_url},
-            )
-        ).scalar_one()
 
 
 def resolved(body: dict[str, object]) -> str:

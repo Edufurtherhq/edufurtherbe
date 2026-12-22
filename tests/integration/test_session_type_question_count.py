@@ -12,8 +12,8 @@ from uuid import UUID
 import httpx
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
+from tests.integration.helpers.api_me_session_type_writes import URL, as_mentor, body
 from tests.integration.helpers.session_type_windows_approval import own
-from tests.integration.test_api_me_session_type_writes import URL, as_mentor, body
 
 from conftest import api_token, bearer
 

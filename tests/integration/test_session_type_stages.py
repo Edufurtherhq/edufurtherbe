@@ -20,7 +20,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from tests.integration.factories import add_session_type
-from tests.integration.test_api_me_session_type_writes import URL, as_mentor, body
+from tests.integration.helpers.api_me_session_type_writes import URL, as_mentor, body
 
 from app.infra.db.session_type_store import update_session_type
 from conftest import api_token, bearer

@@ -11,20 +11,23 @@ seams the code reads.
 from __future__ import annotations
 
 import asyncio
-import base64
 import datetime as dt
-import hashlib
 import json
-from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID, uuid4
 
 import httpx
-import jwt
 import pytest
-from pydantic import SecretStr
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
+from tests.integration.helpers.api_message_emails import (
+    BASE,
+    PATH,
+    World,
+    read_up_to,
+    signed,
+    world,  # noqa: F401 - fixtures
+)
 from tests.integration.message_helpers import (
     ROOT,
     Person,
@@ -36,92 +39,27 @@ from tests.integration.message_helpers import (
     send,
     thread,
 )
-from tests.integration.scheduler_fakes import FakeScheduler
 
 from app.domain.message_emails import UNREAD_EMAIL_DELAY, held_until
-from app.domain.messages import MessageContext, build_variables
-from app.domain.notifications import Channel, Notification
+from app.domain.messages import build_variables
+from app.domain.notifications import Notification
 from app.infra.db.message_emails import queue_unread_email
 from app.infra.db.outbox import drain, enqueue
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
-PATH = "/api/v1/callbacks/message-emails"
-BASE = "https://api.example.test"
-APP = "https://app.example.test"
-SIGNING_KEY = "not-a-real-signing-key-for-local-tests"
 SETTINGS = f"{ROOT}/settings"
 LONG = "word " * 60
 
 
-@dataclass
-class Recorder:
-    """The provider: what would have been sent, and to whom."""
-
-    sent: list[tuple[Notification, str, MessageContext]] = field(default_factory=list)
-
-    def send(
-        self,
-        *,
-        notification: Notification,
-        channel: Channel,
-        to: str,
-        context: MessageContext,
-        idempotency_key: str,
-    ) -> None:
-        del channel, idempotency_key
-        self.sent.append((notification, to, context))
-
-
-@dataclass
-class World:
-    client: httpx.AsyncClient
-    engine: AsyncEngine
-    scheduler: FakeScheduler
-    notifier: Recorder
-
-
-@pytest.fixture
-def world(db_engine: AsyncEngine, api_client: httpx.AsyncClient) -> World:
-    app = api_client._transport.app  # type: ignore[attr-defined]
-    scheduler, notifier = FakeScheduler(), Recorder()
-    app.state.scheduler = scheduler
-    app.state.notifier = notifier
-    app.state.settings = app.state.settings.model_copy(
-        update={
-            "public_base_url": BASE,
-            "app_base_url": APP,
-            "qstash_current_signing_key": SecretStr(SIGNING_KEY),
-        }
-    )
-    return World(api_client, db_engine, scheduler, notifier)
-
-
-def signed(body: bytes, *, key: str = SIGNING_KEY, path: str = PATH) -> dict[str, str]:
-    """QStash's signature over ``body`` for a delivery to ``path``."""
-    now = dt.datetime.now(dt.UTC)
-    token = jwt.encode(
-        {
-            "iss": "Upstash",
-            "sub": f"{BASE}{path}",
-            "exp": int((now + dt.timedelta(minutes=5)).timestamp()),
-            "nbf": int(now.timestamp()),
-            "body": base64.urlsafe_b64encode(hashlib.sha256(body).digest()).decode(),
-        },
-        key,
-        algorithm="HS256",
-    )
-    return {"Upstash-Signature": token, "Content-Type": "application/json"}
-
-
-async def fire(world: World, recipient: Person | UUID) -> httpx.Response:
+async def fire(world: World, recipient: Person | UUID) -> httpx.Response:  # noqa: F811
     """Deliver the unread email job, as QStash would 15 minutes after a send."""
     target = recipient.id if isinstance(recipient, Person) else recipient
     body = json.dumps({"recipient_id": str(target)}).encode()
     return await world.client.post(PATH, content=body, headers=signed(body))
 
 
-async def said(world: World, sender: Person, to: Person, body: str = "Hello") -> dict[str, Any]:
+async def said(world: World, sender: Person, to: Person, body: str = "Hello") -> dict[str, Any]:  # noqa: F811
     response = await send(world.client, sender, to, body)
     assert response.status_code == 201, response.text
     return dict(response.json())
@@ -142,19 +80,12 @@ async def emailed(engine: AsyncEngine, message_id: str) -> Any:
     return await scalar(engine, "SELECT emailed_at FROM messages WHERE id = :m", m=message_id)
 
 
-async def read_up_to(world: World, reader: Person, other: Person, message_id: str) -> None:
-    response = await world.client.post(
-        f"{ROOT}/{other.id}/read", json={"up_to": message_id}, headers=reader.headers
-    )
-    assert response.status_code == 204, response.text
-
-
 # --------------------------------------------------------------------------
 # The send queues the job
 # --------------------------------------------------------------------------
 
 
-async def test_a_send_queues_the_unread_job_15_minutes_later(world: World) -> None:
+async def test_a_send_queues_the_unread_job_15_minutes_later(world: World) -> None:  # noqa: F811
     mentor, mentee = await pair(world.engine, "queue")
     client_id = uuid4()
     first = await send(world.client, mentee, mentor, "Hi", client_id=client_id)
@@ -173,7 +104,7 @@ async def test_a_send_queues_the_unread_job_15_minutes_later(world: World) -> No
     assert await rows(world.engine) == []
 
 
-async def test_a_job_that_cannot_be_queued_never_fails_the_send(world: World) -> None:
+async def test_a_job_that_cannot_be_queued_never_fails_the_send(world: World) -> None:  # noqa: F811
     mentor, mentee = await pair(world.engine, "queue-fails")
     world.scheduler.fails = True
 
@@ -185,7 +116,7 @@ async def test_a_job_that_cannot_be_queued_never_fails_the_send(world: World) ->
 # --------------------------------------------------------------------------
 
 
-async def test_one_unread_message_sends_the_few_email(world: World) -> None:
+async def test_one_unread_message_sends_the_few_email(world: World) -> None:  # noqa: F811
     mentor, mentee = await pair(world.engine, "few")
     message = await said(world, mentee, mentor, LONG)
 
@@ -202,7 +133,7 @@ async def test_one_unread_message_sends_the_few_email(world: World) -> None:
     assert len(context.extras["message1_text"]) <= 140
 
 
-async def test_a_message_read_before_the_15_minutes_sends_nothing(world: World) -> None:
+async def test_a_message_read_before_the_15_minutes_sends_nothing(world: World) -> None:  # noqa: F811
     mentor, mentee = await pair(world.engine, "read-first")
     message = await said(world, mentee, mentor)
     await read_up_to(world, mentor, mentee, message["id"])
@@ -213,7 +144,7 @@ async def test_a_message_read_before_the_15_minutes_sends_nothing(world: World) 
     assert world.notifier.sent == []
 
 
-async def test_a_second_batch_inside_the_hour_waits_for_it_to_end(world: World) -> None:
+async def test_a_second_batch_inside_the_hour_waits_for_it_to_end(world: World) -> None:  # noqa: F811
     mentor, mentee = await pair(world.engine, "hour")
     await said(world, mentee, mentor, "First")
     assert (await fire(world, mentor)).json() == {"queued": True}
@@ -249,7 +180,7 @@ async def test_a_second_batch_inside_the_hour_waits_for_it_to_end(world: World) 
     assert await emailed(world.engine, later["id"]) is not None
 
 
-async def test_a_held_job_that_cannot_requeue_asks_qstash_to_retry(world: World) -> None:
+async def test_a_held_job_that_cannot_requeue_asks_qstash_to_retry(world: World) -> None:  # noqa: F811
     mentor, mentee = await pair(world.engine, "hour-retry")
     await said(world, mentee, mentor, "First")
     await fire(world, mentor)
@@ -261,7 +192,7 @@ async def test_a_held_job_that_cannot_requeue_asks_qstash_to_retry(world: World)
     assert response.status_code >= 500
 
 
-async def test_three_unread_send_the_many_email_with_no_text(world: World) -> None:
+async def test_three_unread_send_the_many_email_with_no_text(world: World) -> None:  # noqa: F811
     mentor, mentee = await pair(world.engine, "many")
     other = await person(world.engine, "many-other", first_name="Ben")
     await book(world.engine, mentor, other, starts_in=dt.timedelta(days=5))
@@ -279,7 +210,7 @@ async def test_three_unread_send_the_many_email_with_no_text(world: World) -> No
     assert not any("secret" in value for value in context.extras.values())
 
 
-async def test_switched_off_sends_no_unread_email(world: World) -> None:
+async def test_switched_off_sends_no_unread_email(world: World) -> None:  # noqa: F811
     mentor, mentee = await pair(world.engine, "off")
     patched = await world.client.patch(
         SETTINGS, json={"unread_emails": False}, headers=mentor.headers
@@ -291,7 +222,7 @@ async def test_switched_off_sends_no_unread_email(world: World) -> None:
     assert await emailed(world.engine, message["id"]) is None
 
 
-async def test_a_closed_account_gets_no_unread_email(world: World) -> None:
+async def test_a_closed_account_gets_no_unread_email(world: World) -> None:  # noqa: F811
     mentor, mentee = await pair(world.engine, "closed")
     await said(world, mentee, mentor)
     await close_account(world.engine, mentor)
@@ -300,7 +231,7 @@ async def test_a_closed_account_gets_no_unread_email(world: World) -> None:
 
 
 @pytest.mark.isolated_db
-async def test_a_duplicate_delivery_sends_one_email(world: World) -> None:
+async def test_a_duplicate_delivery_sends_one_email(world: World) -> None:  # noqa: F811
     mentor, mentee = await pair(world.engine, "twice")
     await said(world, mentee, mentor)
 
@@ -371,7 +302,8 @@ async def test_two_jobs_at_once_queue_one_email(
 
 
 async def test_a_message_read_after_the_email_was_queued_is_not_sent(
-    world: World, db_engine: AsyncEngine
+    world: World,  # noqa: F811
+    db_engine: AsyncEngine,
 ) -> None:
     """Checked again when the email is sent: the provider was down when it was
     queued, and the recipient read it before the retry."""
@@ -396,7 +328,7 @@ async def test_a_message_read_after_the_email_was_queued_is_not_sent(
     assert world.notifier.sent == []
 
 
-async def test_a_deleted_message_is_never_emailed(world: World, db_engine: AsyncEngine) -> None:
+async def test_a_deleted_message_is_never_emailed(world: World, db_engine: AsyncEngine) -> None:  # noqa: F811
     mentor, mentee = await pair(db_engine, "deleted")
     message = await said(world, mentee, mentor)
     factory = async_sessionmaker(db_engine, expire_on_commit=False)
@@ -428,7 +360,7 @@ async def test_a_deleted_message_is_never_emailed(world: World, db_engine: Async
 # --------------------------------------------------------------------------
 
 
-async def test_a_message_in_the_session_window_is_emailed_at_once_in_full(world: World) -> None:
+async def test_a_message_in_the_session_window_is_emailed_at_once_in_full(world: World) -> None:  # noqa: F811
     mentor, mentee = await pair(
         world.engine, "window", starts_in=dt.timedelta(minutes=10), type_name="CV review"
     )
@@ -446,7 +378,7 @@ async def test_a_message_in_the_session_window_is_emailed_at_once_in_full(world:
     assert len(world.notifier.sent) == 1
 
 
-async def test_the_window_email_goes_with_unread_emails_off(world: World) -> None:
+async def test_the_window_email_goes_with_unread_emails_off(world: World) -> None:  # noqa: F811
     mentor, mentee = await pair(world.engine, "window-off", starts_in=-dt.timedelta(minutes=14))
     await world.client.patch(SETTINGS, json={"unread_emails": False}, headers=mentor.headers)
 
@@ -455,7 +387,7 @@ async def test_the_window_email_goes_with_unread_emails_off(world: World) -> Non
     assert [n for n, _, _ in world.notifier.sent] == [Notification.MESSAGE_IN_SESSION_WINDOW]
 
 
-async def test_outside_the_window_waits_for_the_unread_email(world: World) -> None:
+async def test_outside_the_window_waits_for_the_unread_email(world: World) -> None:  # noqa: F811
     mentor, mentee = await pair(world.engine, "window-out", starts_in=dt.timedelta(minutes=16))
     message = await said(world, mentee, mentor)
 
@@ -471,7 +403,7 @@ async def test_outside_the_window_waits_for_the_unread_email(world: World) -> No
 # --------------------------------------------------------------------------
 
 
-async def test_an_unsigned_or_forged_delivery_is_refused(world: World) -> None:
+async def test_an_unsigned_or_forged_delivery_is_refused(world: World) -> None:  # noqa: F811
     mentor, mentee = await pair(world.engine, "unsigned")
     await said(world, mentee, mentor)
     body = json.dumps({"recipient_id": str(mentor.id)}).encode()
@@ -488,7 +420,7 @@ async def test_an_unsigned_or_forged_delivery_is_refused(world: World) -> None:
     assert await rows(world.engine) == []
 
 
-async def test_a_signed_body_that_is_not_a_job_is_a_422(world: World) -> None:
+async def test_a_signed_body_that_is_not_a_job_is_a_422(world: World) -> None:  # noqa: F811
     body = json.dumps({"user_id": str(uuid4())}).encode()
     assert (await world.client.post(PATH, content=body, headers=signed(body))).status_code == 422
 
@@ -498,7 +430,7 @@ async def test_a_signed_body_that_is_not_a_job_is_a_422(world: World) -> None:
 # --------------------------------------------------------------------------
 
 
-async def test_the_switch_is_on_until_turned_off(world: World) -> None:
+async def test_the_switch_is_on_until_turned_off(world: World) -> None:  # noqa: F811
     me = await person(world.engine, "switch")
 
     assert (await world.client.get(SETTINGS, headers=me.headers)).json() == {"unread_emails": True}
@@ -525,18 +457,18 @@ async def test_the_switch_is_on_until_turned_off(world: World) -> None:
     "body",
     [{}, {"unread_emails": "false"}, {"unread_emails": None}, {"unread_emails": True, "x": 1}],
 )
-async def test_the_switch_takes_one_boolean(world: World, body: dict[str, Any]) -> None:
+async def test_the_switch_takes_one_boolean(world: World, body: dict[str, Any]) -> None:  # noqa: F811
     me = await person(world.engine, "switch-bad")
     response = await world.client.patch(SETTINGS, json=body, headers=me.headers)
     assert response.status_code == 422
 
 
-async def test_the_switch_needs_a_signed_in_person(world: World) -> None:
+async def test_the_switch_needs_a_signed_in_person(world: World) -> None:  # noqa: F811
     assert (await world.client.get(SETTINGS)).status_code == 401
     assert (await world.client.patch(SETTINGS, json={"unread_emails": False})).status_code == 401
 
 
-async def test_one_persons_switch_is_theirs_alone(world: World) -> None:
+async def test_one_persons_switch_is_theirs_alone(world: World) -> None:  # noqa: F811
     mentor, mentee = await pair(world.engine, "switch-own")
     await world.client.patch(SETTINGS, json={"unread_emails": False}, headers=mentee.headers)
 
@@ -546,7 +478,8 @@ async def test_one_persons_switch_is_theirs_alone(world: World) -> None:
 
 
 async def test_switching_off_stops_an_unread_email_already_queued(
-    world: World, db_engine: AsyncEngine
+    world: World,  # noqa: F811
+    db_engine: AsyncEngine,
 ) -> None:
     mentor, mentee = await pair(db_engine, "off-later")
     await said(world, mentee, mentor)
@@ -569,7 +502,7 @@ async def test_switching_off_stops_an_unread_email_already_queued(
     assert world.notifier.sent == []
 
 
-async def test_an_email_about_your_own_messages_does_not_hold_yours(world: World) -> None:
+async def test_an_email_about_your_own_messages_does_not_hold_yours(world: World) -> None:  # noqa: F811
     """The hour is per recipient: the mentee being emailed about the mentor's
     message does not hold the mentor's email about the mentee's."""
     mentor, mentee = await pair(world.engine, "hour-own")
@@ -580,7 +513,7 @@ async def test_an_email_about_your_own_messages_does_not_hold_yours(world: World
     assert (await fire(world, mentor)).json() == {"queued": True}
 
 
-async def test_a_message_older_than_a_day_is_never_gathered(world: World) -> None:
+async def test_a_message_older_than_a_day_is_never_gathered(world: World) -> None:  # noqa: F811
     """An imported history, or messages that waited while the switch was off,
     never flood a first email."""
     mentor, mentee = await pair(world.engine, "lookback")
@@ -599,7 +532,8 @@ async def test_a_message_older_than_a_day_is_never_gathered(world: World) -> Non
 
 
 async def test_an_email_never_carries_a_message_from_someone_elses_chat(
-    world: World, db_engine: AsyncEngine
+    world: World,  # noqa: F811
+    db_engine: AsyncEngine,
 ) -> None:
     """The ids on the row are read only inside the recipient's own chats."""
     mentor, mentee = await pair(db_engine, "scope")
@@ -632,7 +566,8 @@ async def test_an_email_never_carries_a_message_from_someone_elses_chat(
 
 
 async def test_a_message_read_since_leaves_the_email_and_the_rest_still_go(
-    world: World, db_engine: AsyncEngine
+    world: World,  # noqa: F811
+    db_engine: AsyncEngine,
 ) -> None:
     mentor, mentee = await pair(db_engine, "read-one")
     first = await said(world, mentee, mentor, "First")
@@ -660,7 +595,7 @@ async def test_a_message_read_since_leaves_the_email_and_the_rest_still_go(
 
 
 async def test_a_sender_who_closed_their_account_is_still_emailed_about_named_nobody(
-    world: World,
+    world: World,  # noqa: F811
 ) -> None:
     mentor, mentee = await pair(world.engine, "closed-sender")
     await said(world, mentee, mentor, "Before I go")

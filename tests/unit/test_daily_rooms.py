@@ -15,8 +15,9 @@ from typing import Any
 
 import httpx
 import pytest
+from tests.unit.helpers.daily_rooms import rooms
 
-from app.infra.clients.meetings import DailyRooms, VenueUnavailableError
+from app.infra.clients.meetings import VenueUnavailableError
 
 #: Stands in for a minted credential. Named rather than inline because the
 #: secret scanner flags a literal here — correctly, since that is exactly what
@@ -25,22 +26,6 @@ FAKE_TOKEN = "not-a-real-jwt"  # noqa: S105
 
 OPENS = dt.datetime(2026, 8, 20, 14, 55, tzinfo=dt.UTC)
 CLOSES = dt.datetime(2026, 8, 20, 16, 0, tzinfo=dt.UTC)
-
-
-def rooms(handler: Any) -> tuple[DailyRooms, list[httpx.Request]]:
-    """An adapter whose calls are captured rather than sent."""
-    seen: list[httpx.Request] = []
-
-    def record(request: httpx.Request) -> httpx.Response:
-        seen.append(request)
-        return handler(request)
-
-    client = httpx.Client(
-        base_url="https://api.daily.co/v1",
-        transport=httpx.MockTransport(record),
-        headers={"Authorization": "Bearer test-key"},
-    )
-    return DailyRooms("test-key", client=client), seen
 
 
 def ok(body: dict[str, Any]) -> Any:

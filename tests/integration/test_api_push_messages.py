@@ -18,6 +18,13 @@ import httpx
 import pytest
 from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncEngine
+from tests.integration.helpers.api_message_emails import (
+    APP,
+    BASE,
+    SIGNING_KEY,
+    read_up_to,
+    signed,
+)
 from tests.integration.message_helpers import (
     Person,
     book,
@@ -28,13 +35,6 @@ from tests.integration.message_helpers import (
     send,
 )
 from tests.integration.scheduler_fakes import FakeScheduler
-from tests.integration.test_api_message_emails import (
-    APP,
-    BASE,
-    SIGNING_KEY,
-    read_up_to,
-    signed,
-)
 from tests.unit.test_push_config import SUBJECT, vapid_pair
 
 from app.domain.push import MESSAGE_PUSH_DELAY, PUSH_TTL
