@@ -13,20 +13,14 @@ from fastapi import APIRouter, Response, status
 from fastapi.responses import StreamingResponse
 
 from app.api.deps import MAX_FILE_MB, MessageFileDownloadDep, UploadedMessageFileDep
-from app.api.deps.files import FILE_REFUSED
+from app.api.deps.files import FILE_REFUSED, UNUSED_HOURS, UPLOADS_PER_HOUR
 from app.api.errors import UNAUTHORISED, retry_after_header
 from app.api.limits import MAX_BODY_MB
 from app.api.schemas.intake import IntakeFileRead
-from app.core.config import Settings
 from app.domain.enums import IntakeFileType
 from app.domain.intake_files import MAX_PENDING_UPLOADS
 
 router = APIRouter(prefix="/api/v1", tags=["messages"])
-
-#: The defaults the published description quotes (the spec is generated from
-#: defaults, which "unless this deployment configures otherwise" qualifies).
-UNUSED_HOURS = Settings.model_fields["intake_file_unused_hours"].default
-UPLOADS_PER_HOUR = Settings.model_fields["intake_uploads_per_hour"].default
 
 
 @router.post(

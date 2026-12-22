@@ -19,7 +19,8 @@ from typing import Any
 import pytest
 
 from app.api.errors import CONTENT_TYPE
-from app.api.limits import MAX_BODY_BYTES, BodyLimitMiddleware
+from app.api.limits import BodyLimitMiddleware
+from app.core.config import MAX_BODY_BYTES
 
 
 class Recorder:

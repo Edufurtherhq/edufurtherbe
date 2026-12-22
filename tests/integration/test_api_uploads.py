@@ -26,7 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.factories import make_bookable_mentor, token_for
 from tests.integration.test_api_admin import make_user as make_user_with_role
 
-from app.api.limits import MAX_BODY_BYTES
+from app.core.config import MAX_BODY_BYTES
 from app.domain.images import MAX_UPLOAD_BYTES
 from app.infra.storage.supabase import SupabaseStorage
 from conftest import (

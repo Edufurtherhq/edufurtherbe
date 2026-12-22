@@ -45,6 +45,7 @@ from dataclasses import dataclass
 
 from PIL import Image, UnidentifiedImageError
 
+from app.core.config import MIB
 from app.core.errors import ValidationError
 from app.domain.assets import AssetKind, sniff_content_type
 
@@ -74,7 +75,9 @@ MIGRATION_ACCEPTED = ACCEPTED | frozenset({"image/gif", "image/bmp", "image/avif
 #: only limit an ordinary user can meet.** It bounds the *file*; the ceiling on
 #: the whole request body lives in `api/limits.py`, because by the time this
 #: module sees anything the body has already been read.
-MAX_UPLOAD_BYTES = 5 * 1024 * 1024
+MAX_UPLOAD_BYTES = 5 * MIB
+#: The same limit as refusals and the published spec quote it.
+MAX_UPLOAD_MB = MAX_UPLOAD_BYTES // MIB
 
 #: The largest bitmap we will allocate, in pixels.
 #:

@@ -38,6 +38,7 @@ from app.domain.intake_files import (
 from app.infra.db.models.intake import IntakeFile
 from app.infra.db.models.sessions import Session
 from app.infra.db.models.user import User
+from app.infra.db.per_user_cap import window_opened
 from app.infra.db.predicates import LIVE
 from app.infra.db.uploads import commit_with_object, refuse_pending, within_upload_rate
 from app.infra.storage.supabase import StorageError, SupabaseStorage
@@ -329,7 +330,7 @@ async def sweep_intake_files(
                 # uploader's files go at once (#280).
                 or_(
                     IntakeFile.session_id.is_not(None),
-                    IntakeFile.created_at <= func.now() - literal(UPLOAD_RATE_WINDOW),
+                    IntakeFile.created_at <= window_opened(UPLOAD_RATE_WINDOW),
                     uploader_gone,
                 ),
             )

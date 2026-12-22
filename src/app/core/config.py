@@ -131,13 +131,27 @@ def split_template(value: str) -> tuple[str | None, str]:
 #: 32767 is safe from the database's point of view.
 CREDIT_CEILING = 100
 
+#: Bytes in a megabyte as every size limit here counts one (binary), so a
+#: figure quoted in MB is always `its bytes // MIB`.
+MIB = 1024 * 1024
+
+#: The largest body this API will read, for any route; `api/limits.py` refuses
+#: past it. Here rather than there so `INTAKE_FILE_CEILING` is derived from it.
+#:
+#: Set from the image limit because uploads are the only thing here that is not
+#: small JSON — a route needing more would be a decision, not a default. Held
+#: separately from `domain.images.MAX_UPLOAD_BYTES` on purpose: that one is a
+#: rule about an image, this one is a rule about a request, and collapsing them
+#: would mean a change to either silently moving the other.
+MAX_BODY_BYTES = 6 * MIB
+
 #: The largest intake file this service can be configured to accept.
 #:
 #: **Below the request-body limit, with room for the multipart envelope.**
-#: `api/limits.py` refuses any body over 6 MB before the route runs, so a file
-#: limit at or above it would promise a size the transport never delivers;
-#: `tests/unit/test_intake_file_rules.py` pins the two together.
-INTAKE_FILE_CEILING = 6 * 1024 * 1024 - 64 * 1024
+#: `api/limits.py` refuses any body over `MAX_BODY_BYTES` before the route
+#: runs, so a file limit at or above it would promise a size the transport
+#: never delivers.
+INTAKE_FILE_CEILING = MAX_BODY_BYTES - 64 * 1024
 
 #: The widest booking window this service can be configured to allow, in days —
 #: the `booking_window_days_sane` CHECK's bound, so a configured maximum can
@@ -947,7 +961,7 @@ class Settings(BaseSettings):
     )
     #: The largest file accepted, in bytes. 5 MB unless configured otherwise.
     intake_file_max_bytes: int = Field(
-        default=5 * 1024 * 1024,
+        default=5 * MIB,
         ge=1,
         le=INTAKE_FILE_CEILING,
         validation_alias=env_key("intake_file_max_bytes"),

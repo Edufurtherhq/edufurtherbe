@@ -17,22 +17,14 @@ from app.api.deps import (
     IntakeFileDownloadDep,
     UploadedIntakeFileDep,
 )
-from app.api.deps.files import FILE_REFUSED
+from app.api.deps.files import FILE_REFUSED, UNUSED_HOURS, UPLOADS_PER_HOUR
 from app.api.errors import UNAUTHORISED, retry_after_header
 from app.api.limits import MAX_BODY_MB
 from app.api.schemas.intake import IntakeFileRead
-from app.core.config import Settings
 from app.domain.enums import IntakeFileType
 from app.domain.intake_files import MAX_PENDING_UPLOADS
 
 router = APIRouter(prefix="/api/v1", tags=["intake-files"])
-
-#: The figures the published description quotes, read from where they are set.
-#: The spec is generated from defaults, so these are the defaults — which is
-#: what "unless this deployment configures otherwise" qualifies. The file limit
-#: is `deps.MAX_FILE_MB`, which the upload's own field description also quotes.
-UNUSED_HOURS = Settings.model_fields["intake_file_unused_hours"].default
-UPLOADS_PER_HOUR = Settings.model_fields["intake_uploads_per_hour"].default
 
 
 @router.post(

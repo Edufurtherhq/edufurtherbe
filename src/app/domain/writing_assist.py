@@ -21,7 +21,7 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import Any, Protocol
 from uuid import UUID, uuid5
 
@@ -32,7 +32,6 @@ from app.domain.profile_text import (
     PROMPT_VERSION_MAX_LENGTH,
     PROMPT_VERSION_PATTERN,
 )
-from app.domain.rate_limits import retry_after_seconds
 from app.domain.text import JOINERS, visible_only
 
 __all__ = [
@@ -57,7 +56,6 @@ __all__ = [
     "source_for",
     "source_size",
     "usable_text",
-    "window_retry_after",
 ]
 
 #: Who is calling, as the router's `SERVICE_CALLERS` authorizes it. One each.
@@ -264,13 +262,6 @@ def answer_from(result: AssistResult | None, field: WritingAssistField) -> Assis
     if text is None or not is_known_prompt_version(result.prompt_version):
         return None
     return AssistResult(text=text, prompt_version=result.prompt_version)
-
-
-def window_retry_after(freeing_call_at: datetime, now: datetime) -> int:
-    """Whole seconds until the call made at `freeing_call_at` leaves the window;
-    never below one, since "retry in 0 seconds" invites a loop."""
-    remaining = (freeing_call_at + DAILY_WINDOW - now).total_seconds()
-    return retry_after_seconds(remaining)
 
 
 def provenance_problem(sent: dict[str, Any]) -> tuple[str, str] | None:

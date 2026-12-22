@@ -22,10 +22,10 @@ import pytest
 # conftest: `tests/e2e/conftest.py` shadows it for this package, and asserting
 # against the source of truth is the better answer anyway.
 from app.api.errors import CONTENT_TYPE as PROBLEM_JSON
-from app.api.limits import MAX_BODY_BYTES
+from app.core.config import MAX_BODY_BYTES, MIB
 
 BLOCK = b"\x00" * (64 * 1024)
-OVER = MAX_BODY_BYTES + (1024 * 1024)
+OVER = MAX_BODY_BYTES + MIB
 #: Any route will do. The ceiling answers before routing, before authentication
 #: and before the database — which is what makes this tier cheap.
 PATH = "/api/v1/users/00000000-0000-0000-0000-000000000000/avatar"

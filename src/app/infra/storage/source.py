@@ -15,13 +15,14 @@ from dataclasses import dataclass
 
 import httpx
 
+from app.core.config import MIB
 from app.infra.http.retry import send_with_backoff
 
 #: The largest body this migration will hold in memory for one image. The biggest
 #: asset in the dev export is a small fraction of this; the number exists so that
 #: an allowlisted host serving something unexpected costs a skipped image rather
 #: than the process.
-MAX_ASSET_BYTES = 16 * 1024 * 1024
+MAX_ASSET_BYTES = 16 * MIB
 
 
 @dataclass(frozen=True, slots=True)
