@@ -28,7 +28,7 @@ from app.domain.credits import credit_ladder
 from app.infra.db.credit_expiry import expirable_credit_count, expire_credits
 from app.infra.db.credit_store import get_credit_summary
 from app.infra.db.engine import create_session_factory
-from conftest import add_user
+from conftest import add_lot, add_user
 
 #: Built from explicit settings, so this suite is about the code rather than
 #: about the environment the machine happens to hold.
@@ -73,70 +73,28 @@ async def a_lot(
     expires: dt.datetime | None = MIDNIGHT,
     source: str = "monthly_free",
 ) -> UUID:
-    """A lot **and the grant row that explains it**, the way `conftest.fund` does.
+    """A lot through `conftest.add_lot`, with its grant and any spent part's
+    debit at this file's fixed times.
 
-    The second insert is not decoration. `fund` states the rule at the point it
-    makes it: *"A lot without one is a balance that rose with nothing saying
-    why — the state D8 chose a ledger over a counter to prevent — and every test
-    that reconciles the two would be reconciling against a fixture that had
-    already broken the rule."*
-
-    That reconciliation is this file's subject. Without the grant row,
-    `granted + sum(delta) == remaining` is false before the sweep runs, so
-    :func:`reconciles` could never be written and the ETL's Definition of Done
-    would go unexercised on the expiry path entirely.
-
-    A partially-spent lot gets its debit too, for the same reason — `remaining`
-    below `granted` means credits left, and a fixture that skips the row saying
-    where they went is the counter behaviour again.
+    The ledger rows are this file's subject: without them `sum(delta) ==
+    remaining` is false before the sweep runs, so :func:`reconciles` could
+    never be written and the expiry path's Definition of Done would go
+    unexercised.
     """
-    left = granted if remaining is None else remaining
     async with engine.begin() as conn:
-        lot_id = (
-            await conn.execute(
-                text(
-                    "INSERT INTO credit_lots "
-                    "(user_id, source, quantity_granted, quantity_remaining, expires_at) "
-                    "VALUES (:u, :s, :g, :r, :e) RETURNING id"
-                ),
-                {"u": user_id, "s": source, "g": granted, "r": left, "e": expires},
-            )
-        ).scalar_one()
-
-        await conn.execute(
-            text(
-                "INSERT INTO credit_transactions "
-                "(user_id, credit_lot_id, delta, reason, session_id, created_at) "
-                "VALUES (:u, :lot, :q, 'grant', NULL, :at)"
-            ),
-            # **Explicit, and a flake without it.** PostgreSQL's `now()` is
-            # transaction-start time, so both rows this fixture writes would
-            # share a `created_at` to the microsecond — and `ledger_of` would
-            # fall through to `id`, which is `uuid_generate_v7()`: time-ordered
-            # across milliseconds, random within one. The two rows then sort
-            # either way, and `test_a_fully_spent_lot_writes_nothing` fails on
-            # roughly the runs where the dice land badly. It went green locally
-            # many times and red the first time CI ran it.
-            {"u": user_id, "lot": lot_id, "q": granted, "at": GRANTED_AT},
+        lot_id = await add_lot(
+            conn,
+            user_id,
+            source=source,
+            granted=granted,
+            remaining=remaining,
+            expires_at=expires,
+            # **Explicit, and a flake without it**: two rows sharing a
+            # `created_at` sort by `id`, random within a millisecond, and
+            # `test_a_fully_spent_lot_writes_nothing` went red on CI.
+            granted_at=GRANTED_AT,
+            spent_at=SPENT_AT,
         )
-
-        if left < granted:
-            # Where the spent ones went. `session_booked` needs a session and
-            # this fixture has none, so the debit is a `lot_expired` from an
-            # earlier period — the only reason in the vocabulary that moves a
-            # balance without naming one.
-            await conn.execute(
-                text(
-                    "INSERT INTO credit_transactions "
-                    "(user_id, credit_lot_id, delta, reason, session_id, created_at) "
-                    "VALUES (:u, :lot, :d, 'lot_expired', NULL, :at)"
-                ),
-                # After the grant, because that is when it happened — which is
-                # what makes the order in `ledger_of` a fact rather than a
-                # coin toss.
-                {"u": user_id, "lot": lot_id, "d": left - granted, "at": SPENT_AT},
-            )
-
         return UUID(str(lot_id))
 
 

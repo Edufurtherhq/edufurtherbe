@@ -25,7 +25,7 @@ from app.domain.credits import credit_ladder
 from app.domain.transform.credits import plan_opening_balances
 from app.infra.etl.credits import CreditLoader, finished_onboarding
 from app.infra.etl.reconcile import reconcile_credits
-from conftest import add_qualified_invite, add_user
+from conftest import add_lot, add_qualified_invite, add_user
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
@@ -430,14 +430,7 @@ async def test_a_starter_granted_outside_this_phase_is_not_a_surplus(
         newcomer = await add_user(
             conn, "new@example.com", primary_role="mentee", timezone="Africa/Lagos"
         )
-        await conn.execute(
-            text(
-                "INSERT INTO credit_lots "
-                "(user_id, source, quantity_granted, quantity_remaining, expires_at) "
-                "VALUES (:u, 'profile_completed', 1, 1, NULL)"
-            ),
-            {"u": newcomer},
-        )
+        await add_lot(conn, newcomer, source="profile_completed", granted=1)
 
     result = await run_load(db_engine, [record("migrated", "")])
 
@@ -462,22 +455,10 @@ async def test_an_unexplained_lot_is_not_hidden_by_a_starter_for_the_same_user(
     await run_load(db_engine, [record("holder", "3")])
     async with db_engine.begin() as conn:
         # The starter the API would grant, with its ledger row — explained.
-        await conn.execute(
-            text(
-                "INSERT INTO credit_lots "
-                "(user_id, source, quantity_granted, quantity_remaining, expires_at) "
-                "SELECT id, 'profile_completed', 1, 1, NULL FROM users "
-                "WHERE legacy_bubble_id = 'holder'"
-            )
-        )
-        await conn.execute(
-            text(
-                "INSERT INTO credit_transactions (user_id, credit_lot_id, delta, reason) "
-                "SELECT l.user_id, l.id, 1, 'grant' FROM credit_lots l JOIN users u "
-                "ON u.id = l.user_id WHERE u.legacy_bubble_id = 'holder' "
-                "AND l.source = 'profile_completed'"
-            )
-        )
+        holder = (
+            await conn.execute(text("SELECT id FROM users WHERE legacy_bubble_id = 'holder'"))
+        ).scalar_one()
+        await add_lot(conn, holder, source="profile_completed", granted=1)
         # Now break the opening balance's explanation only.
         await conn.execute(
             text(

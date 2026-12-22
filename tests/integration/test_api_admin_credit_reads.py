@@ -25,7 +25,7 @@ from app.core.config import Settings
 from app.domain.credit_log import ENTRY_KINDS, FILTER_KINDS
 from app.domain.credits import credit_ladder
 from app.infra.db.credit_log import credit_entries
-from conftest import TEST_CREDITS, add_user, api_token, bearer, fund
+from conftest import TEST_CREDITS, add_lot, add_user, api_token, bearer, fund, move_credits
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
@@ -72,38 +72,6 @@ async def a_mentee(
         if funded is not None:
             await fund(conn, user_id, funded, onboard=False)
     return user_id
-
-
-async def ledger_row(
-    engine: AsyncEngine,
-    user_id: UUID,
-    *,
-    reason: str,
-    delta: int,
-    source: str = "admin_grant",
-    session_id: UUID | None = None,
-    lot_id: UUID | None = None,
-) -> UUID:
-    """One lot (unless given) and one ledger row, as the writers leave them."""
-    async with engine.begin() as conn:
-        if lot_id is None:
-            lot_id = (
-                await conn.execute(
-                    text(
-                        "INSERT INTO credit_lots (user_id, source, quantity_granted, "
-                        "quantity_remaining) VALUES (:u, :s, 1, 1) RETURNING id"
-                    ),
-                    {"u": user_id, "s": source},
-                )
-            ).scalar_one()
-        await conn.execute(
-            text(
-                "INSERT INTO credit_transactions (user_id, credit_lot_id, delta, reason, "
-                "session_id) VALUES (:u, :l, :d, :r, :s)"
-            ),
-            {"u": user_id, "l": lot_id, "d": delta, "r": reason, "s": session_id},
-        )
-    return lot_id
 
 
 # --------------------------------------------------------------------------
@@ -228,7 +196,8 @@ async def test_no_query_lists_the_latest_credit_activity_first(
     await a_mentee(db_engine, "never@example.test")
     newer = await a_mentee(db_engine, "newer@example.test", funded=1)
     mentor = await a_mentee(db_engine, "busy-mentor@example.test", mentor=True)
-    await ledger_row(db_engine, mentor, reason="grant", delta=1)
+    async with db_engine.begin() as conn:
+        await add_lot(conn, mentor, source="admin_grant", granted=1)
 
     rows = await search(api_client, headers, None)
 
@@ -338,9 +307,10 @@ async def test_every_refund_names_its_cause(
                 ),
                 {"s": session_id, "a": mentor, "t": actor},
             )
-    await ledger_row(
-        db_engine, mentee, reason=reason, delta=1, source="refund", session_id=session_id
-    )
+    async with db_engine.begin() as conn:
+        await add_lot(
+            conn, mentee, source="refund", granted=1, reason=reason, session_id=session_id
+        )
 
     (entry,) = await history_of(api_client, await an_admin(db_engine), mentee)
 
@@ -369,7 +339,8 @@ async def test_an_admin_grant_names_its_admin_and_note_and_its_expiry_does_not(
         lot = (
             await conn.execute(text("SELECT id FROM credit_lots WHERE user_id = :u"), {"u": mentee})
         ).scalar_one()
-    await ledger_row(db_engine, mentee, reason="lot_expired", delta=-2, lot_id=lot)
+    async with db_engine.begin() as conn:
+        await move_credits(conn, mentee, lot, delta=-2, reason="lot_expired")
 
     expired, added = await history_of(api_client, bearer(api_token(admin_auth)), mentee)
 
@@ -393,7 +364,8 @@ async def test_a_grant_is_named_by_where_its_lot_came_from(
     api_client: httpx.AsyncClient, db_engine: AsyncEngine, source: str, kind: str
 ) -> None:
     mentee = await a_mentee(db_engine, f"src-{source}@example.test")
-    await ledger_row(db_engine, mentee, reason="grant", delta=1, source=source)
+    async with db_engine.begin() as conn:
+        await add_lot(conn, mentee, source=source, granted=1)
 
     (entry,) = await history_of(api_client, await an_admin(db_engine), mentee)
 
@@ -407,13 +379,18 @@ async def test_a_deleted_mentor_is_unnamed_and_the_entry_stays(
     mentor = await a_mentee(db_engine, "gone-mentor@example.test", mentor=True)
     mentee = await a_mentee(db_engine, "kept-mentee@example.test")
     session_id = await make_session(db_engine, mentor, mentee, status="confirmed")
-    await ledger_row(db_engine, mentee, reason="session_booked", delta=-1, session_id=session_id)
     async with db_engine.begin() as conn:
+        await add_lot(
+            conn, mentee, source="admin_grant", granted=1, remaining=0, spent_on=session_id
+        )
         await conn.execute(text("UPDATE users SET deleted_at = now() WHERE id = :u"), {"u": mentor})
 
-    (entry,) = await history_of(api_client, await an_admin(db_engine), mentee)
+    # Two entries now: the booking and the grant it spent, which the lot's
+    # creation row adds. Newest first.
+    booking, paid_by = await history_of(api_client, await an_admin(db_engine), mentee)
 
-    assert entry["mentor"] == {"first_name": None, "last_name": None}
+    assert (booking["kind"], paid_by["kind"]) == ("booking", "admin_grant")
+    assert booking["mentor"] == {"first_name": None, "last_name": None}
 
 
 # --------------------------------------------------------------------------
@@ -434,25 +411,23 @@ async def test_each_chip_shows_only_its_kinds(
     mentor = await a_mentee(db_engine, "chips-mentor@example.test", mentor=True)
     mentee = await a_mentee(db_engine, "chips@example.test")
     session_id = await make_session(db_engine, mentor, mentee, status="cancelled")
-    for source in (
-        "monthly_free",
-        "level_top_up",
-        "profile_completed",
-        "referral_unlock",
-        "opening_balance",
-    ):
-        await ledger_row(db_engine, mentee, reason="grant", delta=1, source=source)
-    lot = await ledger_row(db_engine, mentee, reason="grant", delta=1, source="admin_grant")
-    await ledger_row(db_engine, mentee, reason="lot_expired", delta=-1, lot_id=lot)
-    await ledger_row(db_engine, mentee, reason="session_booked", delta=-1, session_id=session_id)
-    await ledger_row(
-        db_engine,
-        mentee,
-        reason="session_cancelled_refund",
-        delta=1,
-        source="refund",
-        session_id=session_id,
-    )
+    async with db_engine.begin() as conn:
+        # The monthly credit paid for the session the refund then returned.
+        await add_lot(
+            conn, mentee, source="monthly_free", granted=1, remaining=0, spent_on=session_id
+        )
+        for source in ("level_top_up", "profile_completed", "referral_unlock", "opening_balance"):
+            await add_lot(conn, mentee, source=source, granted=1)
+        # Expired whole, as the sweep leaves it.
+        await add_lot(conn, mentee, source="admin_grant", granted=1, remaining=0)
+        await add_lot(
+            conn,
+            mentee,
+            source="refund",
+            granted=1,
+            reason="session_cancelled_refund",
+            session_id=session_id,
+        )
     headers = await an_admin(db_engine)
 
     # Spelled out rather than read from `FILTER_KINDS`: the chips are the PRD's,
@@ -492,7 +467,8 @@ async def test_the_log_pages_newest_first_and_the_history_agrees(
     history is the log's first page for that mentee, entry for entry."""
     mentee = await a_mentee(db_engine, "pages@example.test")
     for _ in range(51):
-        await ledger_row(db_engine, mentee, reason="grant", delta=1)
+        async with db_engine.begin() as conn:
+            await add_lot(conn, mentee, source="admin_grant", granted=1)
     headers = await an_admin(db_engine)
 
     first = await log(api_client, headers, mentee_id=str(mentee))
