@@ -17,9 +17,9 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.factories import admin_token, approved, status_event
+from tests.integration.helpers.pause_return_date import a_mentor, local_today, pause_url, profile
 from tests.integration.test_account_purge import FakeAdmin, FakeStorage, deleted, purge
 from tests.integration.test_api_admin import make_user
-from tests.integration.test_pause_return_date import a_mentor, local_today, pause_url, profile
 
 from app.domain.enums import PauseReason
 from app.domain.listing import PAUSE_NOTE_MAX_LENGTH

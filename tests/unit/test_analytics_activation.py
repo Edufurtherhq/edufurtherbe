@@ -13,13 +13,12 @@ import httpx
 import pytest
 from sqlalchemy.dialects import postgresql
 from tests.posthog_fakes import body_of, posthog_reader, rows
+from tests.unit.helpers.analytics_activation import APPROVED, DAY, mentor, stood
 
 from app.core.config import Settings
 from app.core.errors import AnalyticsUpstreamError
 from app.domain.analytics_activation import (
     Activation,
-    ApprovedMentor,
-    Stood,
     activation_figures,
     activation_steps,
     days_to_bookable,
@@ -38,44 +37,7 @@ from app.infra.db import analytics_features as features
 from app.infra.db.analytics_activation import breakdown_filter, person_filter
 from app.main import create_app
 
-APPROVED = dt.datetime(2026, 11, 1, 9, tzinfo=dt.UTC)
-DAY = dt.timedelta(days=1)
 ADMIN = UUID("0190aaaa-0000-7000-8000-00000000000a")
-
-
-def stood(since: dt.timedelta, until: dt.timedelta | None = None) -> Stood:
-    """A row standing from ``since`` until ``until`` (``None``: still),
-    relative to `APPROVED` (negative: before approval)."""
-    return Stood(since=APPROVED + since, until=None if until is None else APPROVED + until)
-
-
-def mentor(
-    *,
-    hours: dt.timedelta | None = None,
-    own_type: dt.timedelta | None = None,
-    booked: bool = False,
-    delivered: bool = False,
-    calendar: bool = False,
-    consented: bool = True,
-    spans: tuple[list[Stood], list[Stood]] | None = None,
-) -> ApprovedMentor:
-    """A mentor approved at `APPROVED`; ``hours`` and ``own_type`` are when
-    each was set and still stands, or ``spans`` gives both lists."""
-    if spans is None:
-        spans = (
-            [] if hours is None else [stood(hours)],
-            [] if own_type is None else [stood(own_type)],
-        )
-    return ApprovedMentor(
-        user_id=uuid4(),
-        approved_at=APPROVED,
-        hours=spans[0],
-        own_types=spans[1],
-        booked=booked,
-        delivered=delivered,
-        calendar=calendar,
-        consented=consented,
-    )
 
 
 def test_the_steps_are_the_funnels_keys_each_needing_the_one_before_in_its_layer() -> None:

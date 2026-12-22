@@ -16,9 +16,8 @@ import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.integration.meeting_fakes import FakeCalendar, FakeDoor
-from tests.integration.test_api_attendance import settle
-from tests.integration.test_api_meeting_provisioning import (
+from tests.integration.helpers.api_attendance import settle
+from tests.integration.helpers.api_meeting_provisioning import (
     CUSTOM_URL,
     a_mentor_on,
     move_start,
@@ -27,6 +26,7 @@ from tests.integration.test_api_meeting_provisioning import (
     started,
     venue_of,
 )
+from tests.integration.meeting_fakes import FakeCalendar, FakeDoor
 
 from app.core.config import Settings
 from app.infra.clients.meetings import MeetingRoom, VenueUnavailableError

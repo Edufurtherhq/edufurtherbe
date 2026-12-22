@@ -10,7 +10,7 @@ from typing import Any
 import httpx
 import pytest
 from tests.posthog_fakes import body_of, funnel_answer, posthog_reader, time_answer
-from tests.unit.test_analytics_activation import APPROVED, DAY, mentor
+from tests.unit.helpers.analytics_activation import APPROVED, DAY, mentor
 from tests.unit.test_analytics_behaviour import INTERNAL, LEFT_OUT, WINDOW, person
 
 from app.core.errors import AnalyticsUpstreamError

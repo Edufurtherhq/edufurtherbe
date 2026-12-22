@@ -16,7 +16,7 @@ import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.integration.test_api_meeting_provisioning import a_mentor_on, started
+from tests.integration.helpers.api_meeting_provisioning import a_mentor_on, started
 from tests.integration.test_presence_in_room import a_daily_call, joined, left, send
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]

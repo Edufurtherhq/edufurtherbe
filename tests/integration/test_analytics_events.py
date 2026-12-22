@@ -18,19 +18,19 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 from tests.integration.factories import add_session, make_public_mentor, token_for
+from tests.integration.helpers.api_session_move import a_booking as a_movable_booking
+from tests.integration.helpers.api_session_move import move
 from tests.integration.helpers.api_session_transitions import a_booking, url
-from tests.integration.test_api_admin_credits import a_user
-from tests.integration.test_api_admin_credits import grant as admin_grant
-from tests.integration.test_api_reviews import World, world  # noqa: F401 - world is a fixture
-from tests.integration.test_api_session_move import a_booking as a_movable_booking
-from tests.integration.test_api_session_move import move
-from tests.integration.test_monthly_grant import LADDER, run_grant
-from tests.integration.test_monthly_grant import a_user as a_level_mentee
-from tests.integration.test_referral_unlock_attended import (
+from tests.integration.helpers.referral_unlock_attended import (
     a_session_attended_by,
     an_onboarded_referrer,
     qualify_an_invitee,
 )
+from tests.integration.test_api_admin_credits import a_user
+from tests.integration.test_api_admin_credits import grant as admin_grant
+from tests.integration.test_api_reviews import World, world  # noqa: F401 - world is a fixture
+from tests.integration.test_monthly_grant import LADDER, run_grant
+from tests.integration.test_monthly_grant import a_user as a_level_mentee
 
 from app.core.config import Settings
 from app.domain.analytics_events import GEOIP_DISABLE, AnalyticsEvent
