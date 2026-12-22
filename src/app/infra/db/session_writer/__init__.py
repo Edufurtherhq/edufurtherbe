@@ -10,6 +10,7 @@ from __future__ import annotations
 from app.infra.db.session_writer.attendance import (
     confirm_presence,
     door_row,
+    entry_row,
     observe_departure,
     observe_presence,
     presence_to_confirm,
@@ -20,6 +21,7 @@ from app.infra.db.session_writer.booking import (
     DOUBLE_BOOKED,
     book_session,
 )
+from app.infra.db.session_writer.call_reports import clear_camera_report, report_call
 from app.infra.db.session_writer.follow_ups import (
     FollowUps,
     clear_legacy_venue,
@@ -61,11 +63,13 @@ __all__ = [
     "MovePlan",
     "add_meet_link",
     "book_session",
+    "clear_camera_report",
     "clear_legacy_venue",
     "confirm_presence",
     "confirmation_gaps",
     "door_row",
     "end_for_move",
+    "entry_row",
     "expire_requests",
     "measure_minutes",
     "migrated_to_confirm",
@@ -82,6 +86,7 @@ __all__ = [
     "remind_if_still_waiting",
     "remind_suggestion",
     "remind_unreviewed",
+    "report_call",
     "retry_releases",
     "schedule_session_reminders",
     "settle_attendance",

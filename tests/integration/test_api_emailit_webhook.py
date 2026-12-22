@@ -212,7 +212,9 @@ async def test_the_table_holds_only_a_hash_of_the_address(
     async with db_engine.connect() as conn:
         row = (await conn.execute(text("SELECT to_jsonb(m)::text FROM marketing_choices m"))).one()
         stored = (await conn.execute(text("SELECT address_hash FROM marketing_choices"))).one()
-    assert "ada" not in row[0].lower()
+    # The address, or any piece of it a column could carry; "ada" alone also
+    # turns up in the row's random hex ids, so it is not a test of the address.
+    assert not any(part in row[0].lower() for part in ("ada@", "example.test"))
     assert bytes(stored[0]) == hashlib.sha256(b"ada@example.test").digest()
 
 

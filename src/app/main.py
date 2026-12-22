@@ -59,6 +59,7 @@ from app.api.routes import (
     message_files,
     push,
     reviews,
+    session_call,
     session_types,
     sessions,
     slots,
@@ -77,6 +78,11 @@ from app.core.config import (
 )
 from app.core.errors import ConfigurationError
 from app.domain.analytics import TabCache
+from app.domain.attendance import (
+    CALL_PAGE_KEYS,
+    CALL_PAGE_REQUESTS_PER_WINDOW,
+    CALL_PAGE_WINDOW_SECONDS,
+)
 from app.domain.rate_limits import KeyedSlidingWindows, SlidingWindow
 from app.domain.thank_you_videos import (
     UPLOAD_WINDOW_KEYS,
@@ -633,6 +639,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     # Its pages, each kept five minutes, so the page budget only meters misses.
     application.state.platform_wrap_public_cache = TabCache()
+    # The call page's tokens and reports, per person and endpoint (decision 393).
+    application.state.call_page_windows = KeyedSlidingWindows(
+        CALL_PAGE_REQUESTS_PER_WINDOW, CALL_PAGE_WINDOW_SECONDS, max_keys=CALL_PAGE_KEYS
+    )
     # Thank-you video upload URLs, per invite (decision 372).
     application.state.thank_you_upload_windows = KeyedSlidingWindows(
         UPLOADS_PER_INVITE, UPLOAD_WINDOW_SECONDS, max_keys=UPLOAD_WINDOW_KEYS
@@ -706,6 +716,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(callbacks.router)
     application.include_router(internal_jobs.router)
     application.include_router(sessions.router)
+    application.include_router(session_call.router)
     application.include_router(reviews.router)
     application.include_router(admin.router)
     application.include_router(admin_analytics.router)

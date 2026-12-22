@@ -514,7 +514,8 @@ DOOR_RESPONSES: dict[int | str, dict[str, str]] = {
         "description": (
             "Your session, but there is no room to enter: it was never agreed "
             "to or was called off, or it is outside the span from `join_opens_at` "
-            "to its end. The message names which.\n\n"
+            "to its end (`type: /problems/room-not-open`). The message names "
+            "which.\n\n"
             "**`type: /problems/join-window-closed`** when arrivals have "
             "stopped and you never pressed Join in time: once `join_closes_at` "
             "passes, the door is for coming back, not for arriving late."

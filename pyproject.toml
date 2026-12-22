@@ -278,6 +278,7 @@ exempt = [
     "api/deps/push.py",
     "api/deps/push_messages.py",
     "api/deps/reviews.py",
+    "api/deps/session_call.py",
     "api/deps/session_types.py",
     "api/deps/sessions.py",
     "api/deps/thank_you_reveal.py",

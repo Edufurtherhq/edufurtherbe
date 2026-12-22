@@ -27,6 +27,7 @@ The pattern in both: the wrong thing works well enough that nothing reports it.
 That is why the registries are iterated by tests rather than merely read.
 """
 
+from collections.abc import Iterable
 from enum import StrEnum
 
 from sqlalchemy import Dialect, Text, TypeDecorator
@@ -42,6 +43,8 @@ from app.domain.enums import (
     AuthProvider,
     AvailabilityExceptionType,
     AwardFunding,
+    CallOutcome,
+    CallProblem,
     ConferencingProvider,
     ConsentMethod,
     ConversationStatus,
@@ -304,6 +307,14 @@ TEXT_CHECK_ENUMS: dict[type[StrEnum], frozenset[str]] = {
 # `APPEND_ONLY` and `RETAINED_ON_USER_DELETE` are written down rather than
 # inferred.
 UNCONSTRAINED_ENUMS: dict[type[StrEnum], str] = {
+    # The call page's report (decision 393): never stored as such. Only a
+    # counted subset of `CallProblem` reaches `call_trouble_type`, and that
+    # column's own CHECK names the subset (`COUNTED_CALL_PROBLEMS`).
+    CallOutcome: "a request value only; nothing stores it (decision 393)",
+    CallProblem: (
+        "only its counted subset is stored, in call_trouble_type, whose CHECK "
+        "names that subset (decision 393)"
+    ),
     # `mentor_status_events.reason` is not a closed set. It carries free text on
     # a decline, an `UnlistedReason` value on a self-pause, and free admin text
     # on an unlisting — `ListingRequest.reason` reaches it through
@@ -393,6 +404,13 @@ def str_enum[E: StrEnum](enum_cls: type[E]) -> StrEnumText[E]:
     return StrEnumText(enum_cls)
 
 
+def sql_values(members: Iterable[StrEnum]) -> str:
+    """``'a', 'b'`` for an ``IN (...)`` inside a model's ``text()``, from domain
+    members, never typed: the one rendering every CHECK and partial predicate
+    uses (rule 8). Values only ever come from a ``StrEnum``, never from input."""
+    return ", ".join(f"'{member.value}'" for member in members)
+
+
 def check_is_known(column: str, enum_cls: type[StrEnum]) -> str:
     """The ``CHECK`` body for a converted column, rendered from the class.
 
@@ -409,5 +427,4 @@ def check_is_known(column: str, enum_cls: type[StrEnum]) -> str:
     migration that drifts from the model is caught by the database rather than
     by review.
     """
-    rendered = ", ".join(f"'{member.value}'" for member in enum_cls)
-    return f"{column} IN ({rendered})"
+    return f"{column} IN ({sql_values(enum_cls)})"

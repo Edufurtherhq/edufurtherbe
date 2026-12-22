@@ -12,12 +12,17 @@ from dataclasses import dataclass
 from typing import Any, cast
 from uuid import UUID
 
-from sqlalchemy import and_, case, func, insert, or_, select, text, true, update
+from sqlalchemy import ColumnElement, and_, case, func, insert, or_, select, text, true, update
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
-from app.core.errors import ConflictError, JoinWindowClosedError, NotFoundError
+from app.core.errors import (
+    ConflictError,
+    JoinWindowClosedError,
+    NotFoundError,
+    RoomNotOpenError,
+)
 from app.domain.analytics_events import SETTLED_EVENTS, session_properties
 from app.domain.attendance import (
     DOOR_STATUSES,
@@ -58,7 +63,12 @@ from app.infra.db.outbox import enqueue, enqueue_session_analytics
 from app.infra.db.predicates import presence_decides_sql
 from app.infra.db.referral_writer import unlock_referrers
 from app.infra.db.review_eligibility import within_interval
-from app.infra.db.room_stays import close_stay, open_stay, participant_in_room
+from app.infra.db.room_stays import (
+    close_stay,
+    open_stay,
+    participant_in_room,
+    report_answered_by_a_join,
+)
 from app.infra.db.session_store import is_a_party
 
 logger = logging.getLogger(__name__)
@@ -84,7 +94,13 @@ class PresenceCheck:
 RECORDS_READ_BUDGET = dt.timedelta(seconds=45)
 
 
-async def _venue_row(session: AsyncSession, session_id: UUID, actor_id: UUID) -> dict[str, Any]:
+def own_participant(session_id: UUID, actor_id: UUID) -> ColumnElement[bool]:
+    """The caller's own participant row on a session, and nobody else's: every
+    write a party makes about themselves is scoped by this, in the query."""
+    return and_(SessionParticipant.session_id == session_id, SessionParticipant.user_id == actor_id)
+
+
+async def venue_row(session: AsyncSession, session_id: UUID, actor_id: UUID) -> dict[str, Any]:
     """As much of the caller's own session as a way into it needs.
 
     **One read for the arrival and the door**, which is the point of it being
@@ -163,10 +179,7 @@ async def _count_press(
         return
     await session.execute(
         update(SessionParticipant)
-        .where(
-            SessionParticipant.session_id == session_id,
-            SessionParticipant.user_id == actor_id,
-        )
+        .where(own_participant(session_id, actor_id))
         .values(**_a_press(now))
     )
 
@@ -231,7 +244,7 @@ async def entry_row(
     """The caller's venue row if the door would let them in now: their own
     session, a door status, inside the door window, and no late first-timer.
     Writes nothing. The door's checks, and a move to Meet's (decision 392)."""
-    row = await _venue_row(session, session_id, actor_id)
+    row = await venue_row(session, session_id, actor_id)
     _require_status(row, DOOR_STATUSES, to="entered")
     if not within_door_window(
         row["starts_at"],
@@ -246,7 +259,7 @@ async def entry_row(
             opens_before=opens_before,
             closes_after=closes_after,
         )
-        raise ConflictError(
+        raise RoomNotOpenError(
             f"this session's room is open between {opens.isoformat()} and {closes.isoformat()}"
         )
     # **No late first-timers** (owner, 2026-10-08). Once arrivals stop, the door
@@ -288,7 +301,7 @@ async def record_arrival(
     :class:`ConflictError` when it is not confirmed or the window is shut. Does
     not commit.
     """
-    row = await _venue_row(session, session_id, actor_id)
+    row = await venue_row(session, session_id, actor_id)
     _require_status(row, frozenset({SessionStatus.CONFIRMED}), to="joined")
     length = int(row["duration_minutes"])
     if not within_join_window(row["starts_at"], length, now, opens_before=opens_before):
@@ -299,10 +312,7 @@ async def record_arrival(
 
     recorded = await session.execute(
         update(SessionParticipant)
-        .where(
-            SessionParticipant.session_id == session_id,
-            SessionParticipant.user_id == actor_id,
-        )
+        .where(own_participant(session_id, actor_id))
         .values(
             joined_at=func.coalesce(SessionParticipant.joined_at, now),
             # **The press is the evidence only where nothing saw the room**
@@ -762,6 +772,11 @@ async def _seen(session: AsyncSession, sighting: Sighting) -> UUID | None:
         # Not one of ours: every token we mint carries a user's uuid.
         return None
     answered = SessionParticipant.entry_pending_since <= sighting.at
+    # A reported failure to get in, answered the same way (decision 393); a
+    # blocked camera is not, since Daily lets them in without one.
+    call_answered = and_(
+        SessionParticipant.call_trouble_at <= sighting.at, report_answered_by_a_join()
+    )
     in_time = and_(
         sighting.at < join_closes_sql(),
         SessionParticipant.attendance_status == AttendanceStatus.PENDING,
@@ -790,6 +805,10 @@ async def _seen(session: AsyncSession, sighting: Sighting) -> UUID | None:
             entry_pending_since=case(
                 (answered, None), else_=SessionParticipant.entry_pending_since
             ),
+            call_trouble_type=case(
+                (call_answered, None), else_=SessionParticipant.call_trouble_type
+            ),
+            call_trouble_at=case((call_answered, None), else_=SessionParticipant.call_trouble_at),
         )
     )
     return user_id if cast("CursorResult[Any]", matched).rowcount else None
