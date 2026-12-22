@@ -31,8 +31,6 @@ from app.domain.analytics import (
     Period,
     SeriesUnit,
     SessionsTab,
-    SignupChannel,
-    SignupSource,
     StageKey,
     WeeklyActive,
 )
@@ -51,6 +49,8 @@ from app.domain.enums import (
     MissedReason,
     PrimaryRole,
     ProfileViewSource,
+    SignupChannel,
+    SignupSource,
 )
 
 

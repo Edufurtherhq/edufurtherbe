@@ -684,10 +684,6 @@ class SessionsTab:
 
 # --- Growth ------------------------------------------------------------------
 
-#: Where a sign-up came from, and through which channel: empty lists until
-#: PRD 30 records `signup_source`.
-SignupSource = Literal["invite", "direct", "campaign", "referral_site"]
-SignupChannel = Literal["linkedin", "whatsapp", "instagram", "google", "newsletter", "other"]
 #: The Growth tab's month series: this many UTC months, ending with this one.
 GROWTH_MONTHS = 6
 #: A session whose type names no stage, or that has no type.

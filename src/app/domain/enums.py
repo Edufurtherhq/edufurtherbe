@@ -473,6 +473,19 @@ class SessionStatus(StrEnum):
     WITHDRAWN = "withdrawn"
 
 
+class SessionParty(StrEnum):
+    """One of a session's two parties: the side of it a person is on.
+
+    Not ``SessionRole``, which also has ``OBSERVER`` for a participant row: a
+    party is who booked or who mentors, so a filter, a canceller or a side of a
+    figure is one of exactly these two. Never stored; read and written by
+    equality with ``SessionRole``'s two matching values.
+    """
+
+    MENTOR = "mentor"
+    MENTEE = "mentee"
+
+
 class SessionRole(StrEnum):
     """What a person is to a session, on their ``session_participants`` row.
 

@@ -34,7 +34,7 @@ from app.domain.email_lines import (
     variant_of,
 )
 from app.domain.email_values import FALLBACKS, VALUE_NAMES, VALUES, Value
-from app.domain.enums import EmailLine
+from app.domain.enums import EmailLine, SessionParty
 from app.domain.message_emails import (
     ONE_MESSAGE,
     TWO_FROM_ONE,
@@ -389,7 +389,7 @@ _ANSWER_WITHIN = dt.timedelta(hours=18, minutes=30)
 def _reader_side(email: Notification, variant: str) -> str:
     """Whose copy a variant is: its own side, the email's one audience, or the
     mentee's for an email that goes to either."""
-    if variant in {"mentor", "mentee"}:
+    if variant in frozenset(SessionParty):
         return variant
     if email in READ_BY_ADMINS:
         return "admins"

@@ -126,6 +126,20 @@ class SatelliteCounts:
     links_skipped: tuple[str, ...] = ()
 
 
+def known_user(users: dict[str, UUID], bubble_id: str, what: str) -> UUID:
+    """The user a legacy row references, from `user_id_map`, or `LookupError`.
+
+    Every loader runs after the user load and the transform has already refused
+    a row it cannot attribute, so a miss means the two disagree about who exists.
+    Raising is the point: skipping would drop the row with nothing to show for it.
+    """
+    resolved = users.get(bubble_id)
+    if resolved is None:
+        message = f"{what} references unknown user {bubble_id}"
+        raise LookupError(message)
+    return resolved
+
+
 async def user_id_map(connection: AsyncConnection) -> dict[str, UUID]:
     """``legacy_bubble_id`` to ``users.id``, read back after the user load.
 
@@ -165,15 +179,9 @@ class SatelliteLoader:
         link_count = 0
 
         for profile in profiles:
-            user_id = users.get(profile.user_bubble_id)
-            if user_id is None:
-                # Cannot happen if the user load ran first and reconciled; a
-                # foreign key would catch it anyway. Skipping silently is what
-                # must not happen, so this raises.
-                raise LookupError(
-                    f"profile {profile.legacy_bubble_id} references unknown user "
-                    f"{profile.user_bubble_id}"
-                )
+            user_id = known_user(
+                users, profile.user_bubble_id, f"profile {profile.legacy_bubble_id}"
+            )
 
             country_id = None
             if profile.origin_country_name:
@@ -238,7 +246,7 @@ class SatelliteLoader:
             await self._connection.execute(
                 text(UPSERT_ONBOARDING),
                 {
-                    "user_id": users[row.user_bubble_id],
+                    "user_id": known_user(users, row.user_bubble_id, "onboarding"),
                     "last_step": row.last_step,
                     "completed_at": row.completed_at,
                 },
@@ -250,7 +258,7 @@ class SatelliteLoader:
             await self._connection.execute(
                 text(UPSERT_IDENTITY),
                 {
-                    "user_id": users[identity.user_bubble_id],
+                    "user_id": known_user(users, identity.user_bubble_id, "identity"),
                     "provider": identity.provider.value,
                     "provider_user_id": identity.provider_user_id,
                 },
@@ -264,7 +272,10 @@ class SatelliteLoader:
             for grant in admin_grants:
                 await self._connection.execute(
                     text(UPSERT_ADMIN),
-                    {"user_id": users[grant.user_bubble_id], "admin_role": grant.admin_role.value},
+                    {
+                        "user_id": known_user(users, grant.user_bubble_id, "admin grant"),
+                        "admin_role": grant.admin_role.value,
+                    },
                 )
                 admin_count += 1
 

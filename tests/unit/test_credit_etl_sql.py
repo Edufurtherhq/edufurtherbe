@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from app.domain.enums import CreditReason, CreditSource
 from app.infra.etl.credits import (
+    GRANTED_AT_LOAD,
     INSERT_MISSING_GRANTS,
     INSERT_OPENING_LOT,
     INSERT_STARTER_LOT,
@@ -59,10 +60,10 @@ def test_the_loader_writes_only_sources_it_is_responsible_for() -> None:
 
 
 def test_the_ledger_pass_covers_exactly_the_sources_the_loader_creates() -> None:
-    """The `IN (...)` list in `INSERT_MISSING_GRANTS` and the two `INSERT`
-    statements must name the same set — a lot created without being in the
+    """The sources `INSERT_MISSING_GRANTS` repairs and the two `INSERT`
+    statements must be the same set — a lot created without being in the
     ledger pass is a balance nothing explains."""
     created = {CreditSource.OPENING_BALANCE.value, CreditSource.PROFILE_COMPLETED.value}
 
-    for source in created:
-        assert f"'{source}'" in INSERT_MISSING_GRANTS
+    assert set(GRANTED_AT_LOAD) == created
+    assert "= ANY(:sources)" in INSERT_MISSING_GRANTS

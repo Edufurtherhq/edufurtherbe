@@ -79,7 +79,7 @@ not happened; either in the denominator reports absence that never occurred.
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import (
@@ -98,7 +98,7 @@ from sqlalchemy import (
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from app.domain.enums import ActorType, AttendanceStatus, SessionStatus
+from app.domain.enums import ActorType, AttendanceStatus, SessionParty, SessionStatus
 from app.domain.mentor_stats import Window
 from app.infra.db.models.sessions import Session, SessionEvent, SessionParticipant
 from app.infra.db.predicates import Bounds, during
@@ -158,8 +158,8 @@ BOOKED = (SessionStatus.CONFIRMED, *TERMINAL)
 
 #: Who made a cancellation, as `cancellations()` reads it off the event: the
 #: mentor, the mentee, or anybody else (the system, an admin, nobody recorded).
-BY_MENTOR = "mentor"
-BY_MENTEE = "mentee"
+BY_MENTOR = SessionParty.MENTOR
+BY_MENTEE = SessionParty.MENTEE
 BY_OTHER = "other"
 #: Who else can cancel, as the admin Sessions page names them (decision 388).
 BY_ADMIN = "admin"
@@ -477,20 +477,22 @@ def _recorded(party: Any, statuses: tuple[AttendanceStatus, ...]) -> Any:
     )
 
 
-#: Which side of a session a figure is about: the mentor's (delivered) or the
-#: mentee's (received). A dual-role user's two sides never pool.
-Side = Literal["mentor", "mentee"]
+#: The ``sessions`` column holding each party: exhaustive, so a value that is
+#: not a party (``SessionRole.OBSERVER``) is a `KeyError`, never the mentee.
+_PARTY_COLUMNS = {SessionParty.MENTOR: Session.mentor_id, SessionParty.MENTEE: Session.mentee_id}
 
 
-def _side(side: Side) -> Any:
-    return Session.mentor_id if side == "mentor" else Session.mentee_id
+def party_column(side: SessionParty) -> Any:
+    """The ``sessions`` column holding the party on ``side``: the one map from a
+    side to its column, which every side filter and figure reads."""
+    return _PARTY_COLUMNS[side]
 
 
-def held(user: Any, window: Bounds | None, side: Side = "mentor") -> Any:
+def held(user: Any, window: Bounds | None, side: SessionParty = SessionParty.MENTOR) -> Any:
     """The predicate for a session ``user`` delivered (or, on the mentee side,
     received) that starts inside ``window``: the dashboards' *held*, and the
     rows the profile's four figures are over."""
-    scope = delivered(user) if side == "mentor" else received(user)
+    scope = {SessionParty.MENTOR: delivered, SessionParty.MENTEE: received}[side](user)
     return and_(scope, during(Session.starts_at, window))
 
 
@@ -500,7 +502,10 @@ def held_count(mentor: Any, window: Bounds) -> Any:
 
 
 def missed(
-    user: Any, window: Bounds | None, side: Side = "mentor", absent: Side | None = None
+    user: Any,
+    window: Bounds | None,
+    side: SessionParty = SessionParty.MENTOR,
+    absent: SessionParty | None = None,
 ) -> Any:
     """The predicate for a settled session ``user`` is on as ``side``, starting
     inside ``window``, that the ``absent`` party missed (`missed_by()` on that
@@ -508,8 +513,8 @@ def missed(
     party, as the mentor dashboard's `missed_by_mentee` reads it (decision 252).
     Each party is judged on their own row, so a session both missed matches
     whichever party is ``absent``."""
-    party = _side(absent or side)
-    return and_(_side(side) == user, during(Session.starts_at, window), missed_by(party))
+    party = party_column(absent or side)
+    return and_(party_column(side) == user, during(Session.starts_at, window), missed_by(party))
 
 
 def missed_count(mentor: Any, window: Bounds) -> Any:
@@ -531,7 +536,9 @@ def _misses(mentor: Any, window: Bounds) -> Any:
     mine = missed(mentor, window)
     return select(
         func.count().filter(mine).label("missed_by_mentor"),
-        func.count().filter(missed(mentor, window, absent="mentee")).label("missed_by_mentee"),
+        func.count()
+        .filter(missed(mentor, window, absent=SessionParty.MENTEE))
+        .label("missed_by_mentee"),
         func.count()
         .filter(mine, _recorded(Session.mentee_id, ATTENDED))
         .label("mentees_left_waiting"),
@@ -634,13 +641,13 @@ def mentee_window_figures(mentee: Any, window: Window | None) -> tuple[Any, Any,
     mentee received, their minutes and distinct mentors, starting inside
     ``window`` (all time for ``None``), as aggregates over a scan of
     ``Session`` rows; each is filtered, so one scan serves every window."""
-    return _held_figures(Session.mentor_id, held(mentee, window, "mentee"))
+    return _held_figures(Session.mentor_id, held(mentee, window, SessionParty.MENTEE))
 
 
 def mentee_missed(mentee: Any, window: Window) -> Any:
     """How many sessions the mentee missed starting inside ``window``, as an
     aggregate over the same scan: `missed_by_mentor` from the other side."""
-    return func.count().filter(missed(mentee, window, "mentee"))
+    return func.count().filter(missed(mentee, window, SessionParty.MENTEE))
 
 
 def mentor_window_figures(mentor: Any, window: Window) -> Any:

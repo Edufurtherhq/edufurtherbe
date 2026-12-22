@@ -43,6 +43,7 @@ from app.domain.enums import (
     EntryPoint,
     MeetingProvider,
     MissedReason,
+    SessionParty,
     SessionReasonCode,
     SessionStatus,
 )
@@ -390,7 +391,7 @@ class SessionRead(BaseModel):
         ),
     )
     created_at: dt.datetime = Field(description="When the session was booked.")
-    cancelled_by: Literal["mentor", "mentee"] | None = Field(
+    cancelled_by: SessionParty | None = Field(
         default=None,
         description=(
             "Which party called the session off: `mentor` or `mentee`, when "
@@ -963,7 +964,7 @@ class AdminMissedReasonRead(MissedReasonRead):
     """One party's reason, for an admin: who sent it and on which side."""
 
     user_id: UUID
-    role: Literal["mentor", "mentee"]
+    role: SessionParty
 
 
 class RequestReminderWrite(Normalised):

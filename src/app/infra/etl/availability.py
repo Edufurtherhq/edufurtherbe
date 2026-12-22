@@ -26,6 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.domain.transform.availability import AvailabilityExceptionRow, AvailabilityRuleRow
 from app.infra.db.triggers import timestamps_from_source_across
+from app.infra.etl.satellites import known_user
 
 __all__ = ["AvailabilityLoader"]
 
@@ -107,14 +108,7 @@ class AvailabilityLoader:
         exceptions: Sequence[AvailabilityExceptionRow],
     ) -> None:
         def mentor_id(bubble_id: str, what: str) -> UUID:
-            resolved = users.get(bubble_id)
-            if resolved is None:
-                # The transform already refuses an owner with no mentor profile,
-                # so reaching this means the two disagree about who exists.
-                # Raising is the point: skipping silently would drop a mentor's
-                # availability with nothing to show for it.
-                raise LookupError(f"{what} references unknown user {bubble_id}")
-            return resolved
+            return known_user(users, bubble_id, what)
 
         async with timestamps_from_source_across(self._connection, TABLES):
             await self._connection.execute(

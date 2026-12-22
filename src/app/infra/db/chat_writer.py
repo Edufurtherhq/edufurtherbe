@@ -28,8 +28,8 @@ from app.core.errors import (
     RecipientPausedError,
     ValidationError,
 )
-from app.domain.chats import ChatLock, ChatRole, chat_lock
-from app.domain.enums import ConversationStatus, MessageType
+from app.domain.chats import ChatLock, chat_lock
+from app.domain.enums import ConversationStatus, MessageType, SessionParty
 from app.infra.db.chat_store import (
     FILE_COLUMNS,
     MESSAGE_COLUMNS,
@@ -100,14 +100,18 @@ def can_message(chat: dict[str, Any] | None) -> bool:
     """**The send's own rule, asked ahead** (the profile's `can_message`): the
     caller is connected (``chat`` is their `chat_of` row), the other person is
     their mentor in it, and nothing locks it."""
-    return chat is not None and chat["role"] == ChatRole.MENTOR.value and lock_refusal(chat) is None
+    return (
+        chat is not None
+        and chat["role"] == SessionParty.MENTOR.value
+        and lock_refusal(chat) is None
+    )
 
 
 async def _open_chat(session: AsyncSession, me: UUID, other: UUID, their_role: str) -> UUID:
     """The pair's chat, created on the first send. Two first sends racing meet
     `uq_conversations_pair`: the second waits for the first, does nothing, and
     reads the chat the first made."""
-    mentor, mentee = (other, me) if their_role == ChatRole.MENTOR.value else (me, other)
+    mentor, mentee = (other, me) if their_role == SessionParty.MENTOR.value else (me, other)
     created = (
         await session.execute(
             insert(Conversation)
