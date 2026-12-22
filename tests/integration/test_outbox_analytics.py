@@ -35,7 +35,7 @@ from app.infra.db.outbox import (
 )
 from app.infra.jobs import runner
 from app.infra.jobs.runner import RuntimeJobs
-from conftest import add_user
+from conftest import add_user, grant_admin
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
@@ -432,10 +432,7 @@ async def test_an_internal_person_is_sent_bare(db_engine: AsyncEngine) -> None:
     person = await a_user(db_engine)
     await queue(db_engine, user=person)
     async with db_engine.begin() as conn:
-        await conn.execute(
-            text("INSERT INTO admin_users (user_id, admin_role) VALUES (:u, 'limited_access')"),
-            {"u": person},
-        )
+        await grant_admin(conn, person, "limited_access")
     sink = FakeSink()
 
     await run(db_engine, sink)

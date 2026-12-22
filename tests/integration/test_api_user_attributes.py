@@ -20,7 +20,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from conftest import add_user, api_token, bearer
+from conftest import add_user, api_token, bearer, grant_admin
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
@@ -41,18 +41,7 @@ async def make_user(
             timezone="Africa/Lagos",
         )
         if admin:
-            # Two whole statements rather than one interpolated: `now()` is SQL
-            # and cannot be a bind value, and building it by f-string is what
-            # ruff's S608 exists to stop.
-            await conn.execute(
-                text(
-                    "INSERT INTO admin_users (user_id, admin_role, revoked_at) "
-                    "VALUES (:u, 'super_admin', now())"
-                    if revoked
-                    else "INSERT INTO admin_users (user_id, admin_role) VALUES (:u, 'super_admin')"
-                ),
-                {"u": user_id},
-            )
+            await grant_admin(conn, user_id, revoked=revoked)
     return user_id
 
 

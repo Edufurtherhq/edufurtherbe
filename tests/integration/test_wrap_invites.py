@@ -23,6 +23,7 @@ from app.infra.db import wrap_email_state
 from app.infra.db.outbox import drain
 from app.infra.db.wrap_email_state import INVITE_KIND, REMINDER_KIND
 from app.infra.etl.cli import EXIT_OK, EXIT_REFUSED
+from conftest import grant_admin
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
@@ -127,11 +128,8 @@ async def people(engine: AsyncEngine, edition: Edition) -> dict[str, uuid.UUID]:
     }
     await add_session(engine, found["lettered"], starts_at=edition.start + dt.timedelta(hours=10))
     async with engine.begin() as conn:
-        await conn.execute(
-            # An admin grant is what makes an account internal (decision 329).
-            text("INSERT INTO admin_users (user_id, admin_role) VALUES (:u, 'super_admin')"),
-            {"u": found["internal"]},
-        )
+        # An admin grant is what makes an account internal (decision 329).
+        await grant_admin(conn, found["internal"])
     return found
 
 

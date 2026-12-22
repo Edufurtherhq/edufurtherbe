@@ -16,7 +16,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from conftest import PROBLEM_JSON, add_user, api_token, bearer
+from conftest import PROBLEM_JSON, add_user, api_token, bearer, grant_admin
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
@@ -47,10 +47,7 @@ async def seed_user(
             {"u": user_id},
         )
         if admin:
-            await conn.execute(
-                text("INSERT INTO admin_users (user_id, admin_role) VALUES (:u, 'super_admin')"),
-                {"u": user_id},
-            )
+            await grant_admin(conn, user_id)
 
 
 # --------------------------------------------------------------------------

@@ -680,6 +680,22 @@ WRAP_ROWS: Final = {
 }
 
 
+async def grant_admin(
+    conn: AsyncConnection, user_id: uuid.UUID, role: str = "super_admin", *, revoked: bool = False
+) -> None:
+    """Give ``user_id`` an admin grant of ``role``, live or already ``revoked``.
+
+    Two whole statements rather than one interpolated: `now()` is SQL, not a
+    bind value, and an f-string here is what ruff's S608 exists to stop.
+    """
+    statement = (
+        "INSERT INTO admin_users (user_id, admin_role, revoked_at) VALUES (:u, :r, now())"
+        if revoked
+        else "INSERT INTO admin_users (user_id, admin_role) VALUES (:u, :r)"
+    )
+    await conn.execute(text(statement), {"u": user_id, "r": role})
+
+
 async def add_wrap_edition(conn: AsyncConnection) -> uuid.UUID:
     """The shared test mentor-letter edition, made once, and its id."""
     await conn.execute(

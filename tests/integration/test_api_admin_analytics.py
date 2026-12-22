@@ -21,7 +21,7 @@ from tests.integration.factories import admin_token, token_for
 from app.core.config import Settings
 from app.infra.db.demo_seed import DEMO_DOMAIN
 from app.infra.storage.supabase import SupabaseStorage
-from conftest import add_lot, add_user, build_api_app, client_for, move_credits
+from conftest import add_lot, add_user, build_api_app, client_for, grant_admin, move_credits
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
@@ -39,10 +39,7 @@ async def a_user(engine: AsyncEngine, *, email: str | None = None, admin: bool =
             conn, email or f"{uuid4()}@example.test", primary_role="mentee", timezone="UTC"
         )
         if admin:
-            await conn.execute(
-                text("INSERT INTO admin_users (user_id, admin_role) VALUES (:u, 'super_admin')"),
-                {"u": user},
-            )
+            await grant_admin(conn, user)
     return user
 
 

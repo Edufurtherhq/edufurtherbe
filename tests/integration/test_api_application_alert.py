@@ -23,7 +23,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.application_factories import complete_application
 
-from conftest import add_user, api_token, bearer
+from conftest import add_user, api_token, bearer, grant_admin
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
@@ -47,10 +47,7 @@ async def a_user(engine: AsyncEngine, tag: str, *, role: str = "mentee") -> tupl
 
 async def grant(engine: AsyncEngine, user_id: UUID, role: str, *, revoked: bool = False) -> None:
     async with engine.begin() as conn:
-        await conn.execute(
-            text("INSERT INTO admin_users (user_id, admin_role) VALUES (:u, :r)"),
-            {"u": user_id, "r": role},
-        )
+        await grant_admin(conn, user_id, role)
         if revoked:
             await conn.execute(
                 text(

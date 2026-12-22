@@ -20,7 +20,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from conftest import add_user, api_token, bearer
+from conftest import add_user, api_token, bearer, grant_admin
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
@@ -37,10 +37,7 @@ async def make_user(
             conn, email, auth_id=auth_id, primary_role="mentee", timezone="UTC"
         )
         if role:
-            await conn.execute(
-                text("INSERT INTO admin_users (user_id, admin_role) VALUES (:u, :r)"),
-                {"u": user_id, "r": role},
-            )
+            await grant_admin(conn, user_id, role)
     return user_id
 
 

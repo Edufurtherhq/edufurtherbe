@@ -38,6 +38,7 @@ from conftest import (
     build_api_app,
     client_for,
     docx_bytes,
+    grant_admin,
     storage_for,
 )
 
@@ -99,10 +100,7 @@ async def signed_in(engine: AsyncEngine, user: UUID) -> dict[str, str]:
 async def an_admin(engine: AsyncEngine, tag: str) -> dict[str, str]:
     user, headers = await a_mentee(engine, f"admin-{tag}")
     async with engine.begin() as conn:
-        await conn.execute(
-            text("INSERT INTO admin_users (user_id, admin_role) VALUES (:u, 'limited_access')"),
-            {"u": user},
-        )
+        await grant_admin(conn, user, "limited_access")
     return headers
 
 

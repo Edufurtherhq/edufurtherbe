@@ -30,7 +30,7 @@ from tests.integration.test_api_admin_analytics_tabs import person, session_row
 
 from app.domain import analytics_behaviour
 from app.infra.storage.supabase import SupabaseStorage
-from conftest import client_for
+from conftest import client_for, grant_admin
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
@@ -136,10 +136,7 @@ async def cohort(engine: AsyncEngine) -> dict[str, UUID]:
             "UPDATE session_types SET is_active = false WHERE mentor_user_id = :m",
         ):
             await conn.execute(text(switch_off), {"m": ada})
-        await conn.execute(
-            text("INSERT INTO admin_users (user_id, admin_role) VALUES (:u, 'super_admin')"),
-            {"u": ida},
-        )
+        await grant_admin(conn, ida)
     return mentors
 
 

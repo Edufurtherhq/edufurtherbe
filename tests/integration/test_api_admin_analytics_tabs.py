@@ -27,7 +27,7 @@ from tests.integration.factories import (
 
 from app.core.config import Settings
 from app.infra.storage.supabase import SupabaseStorage
-from conftest import add_user, build_api_app, client_for
+from conftest import add_user, build_api_app, client_for, grant_admin
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
@@ -42,10 +42,7 @@ def ago(days: float = 0, hours: float = 0) -> dt.datetime:
 async def person(conn: Any, *, admin: bool = False) -> UUID:
     user = await add_user(conn, f"{uuid4()}@example.test", primary_role="mentee", timezone="UTC")
     if admin:
-        await conn.execute(
-            text("INSERT INTO admin_users (user_id, admin_role) VALUES (:u, 'super_admin')"),
-            {"u": user},
-        )
+        await grant_admin(conn, user)
     return user
 
 

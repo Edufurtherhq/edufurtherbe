@@ -33,7 +33,7 @@ from app.infra.clients.loops_contacts import ContactsError
 from app.infra.db import account_purge
 from app.infra.db.account_purge import purge_due_accounts
 from app.infra.db.outbox import enqueue_analytics
-from conftest import WRAP_ROWS, add_user, add_wrap_edition, api_token, bearer
+from conftest import WRAP_ROWS, add_user, add_wrap_edition, api_token, bearer, grant_admin
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
@@ -663,10 +663,7 @@ async def an_admin(engine: AsyncEngine, tag: str, role: str) -> dict[str, str]:
     auth = uuid4()
     async with engine.begin() as conn:
         admin = await add_user(conn, f"admin-{tag}@example.test", auth_id=auth, first_name="Al")
-        await conn.execute(
-            text("INSERT INTO admin_users (user_id, admin_role) VALUES (:u, :r)"),
-            {"u": admin, "r": role},
-        )
+        await grant_admin(conn, admin, role)
     return bearer(api_token(auth))
 
 

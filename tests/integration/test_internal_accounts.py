@@ -20,7 +20,7 @@ from app.infra.db.demo_seed import DEMO_DOMAIN, DEMO_EMAIL_LIKE
 from app.infra.db.models.sessions import Session
 from app.infra.db.models.user import User
 from app.infra.db.provisioning_store import ProvisioningStore
-from conftest import add_user
+from conftest import add_user, grant_admin
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
@@ -117,18 +117,11 @@ async def test_the_analytics_exclusions_read_the_flag(db_engine: AsyncEngine) ->
     counted = await a_user(db_engine)
     admin = await a_user(db_engine)
     demo = await a_user(db_engine, f"d-{uuid4()}@{DEMO_DOMAIN}")
-    await sql(
-        db_engine,
-        "INSERT INTO admin_users (user_id, admin_role) VALUES (:u, 'limited_access')",
-        u=admin,
-    )
+    async with db_engine.begin() as conn:
+        await grant_admin(conn, admin, "limited_access")
     revoked = await a_user(db_engine)
-    await sql(
-        db_engine,
-        "INSERT INTO admin_users (user_id, admin_role, revoked_at) "
-        "VALUES (:u, 'super_admin', now())",
-        u=revoked,
-    )
+    async with db_engine.begin() as conn:
+        await grant_admin(conn, revoked, revoked=True)
     people = (counted, admin, demo, revoked)
 
     async with AsyncSession(db_engine) as session:

@@ -26,7 +26,7 @@ from app.domain.analytics import EARLIEST_DAY, Period, history_from
 from app.infra.db.demo_seed import DEMO_DOMAIN
 from app.infra.db.user_activity import activity
 from app.infra.storage.supabase import SupabaseStorage
-from conftest import add_user, api_token, bearer
+from conftest import add_user, api_token, bearer, grant_admin
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
@@ -38,10 +38,7 @@ async def signed_in(engine: AsyncEngine, *, admin: bool = False) -> tuple[UUID, 
     async with engine.begin() as conn:
         user = await add_user(conn, f"{auth}@example.test", auth_id=auth, timezone="UTC")
         if admin:
-            await conn.execute(
-                text("INSERT INTO admin_users (user_id, admin_role) VALUES (:u, 'super_admin')"),
-                {"u": user},
-            )
+            await grant_admin(conn, user)
     return user, api_token(auth)
 
 

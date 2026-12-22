@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.application_factories import an_admin, make_applicant, run_sql
 from tests.integration.factories import make_public_mentor, token_for
 
-from conftest import bearer
+from conftest import bearer, grant_admin
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
@@ -175,10 +175,7 @@ async def test_an_applicant_who_is_an_admin_is_not_told_about_themselves(
 ) -> None:
     mentor = await make_applicant(db_engine, "submit-self-admin")
     async with db_engine.begin() as conn:
-        await conn.execute(
-            text("INSERT INTO admin_users (user_id, admin_role) VALUES (:u, 'super_admin')"),
-            {"u": mentor},
-        )
+        await grant_admin(conn, mentor)
 
     response = await submit(api_client, db_engine, mentor)
 

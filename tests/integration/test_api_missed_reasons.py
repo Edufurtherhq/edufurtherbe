@@ -20,7 +20,7 @@ from tests.integration.test_account_purge import FakeAdmin, FakeStorage, deleted
 from tests.integration.test_api_mentee_attendance_rate import a_pair
 
 from app.domain.missed_reasons import NOTE_MAX_LENGTH
-from conftest import add_user, api_token, bearer
+from conftest import add_user, api_token, bearer, grant_admin
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
@@ -88,14 +88,7 @@ async def a_stranger(engine: AsyncEngine, tag: str, *, admin: str | None = None)
     async with engine.begin() as conn:
         user = await add_user(conn, f"{tag}@example.test", auth_id=auth)
         if admin is not None:
-            await conn.execute(
-                text(
-                    "INSERT INTO admin_users (user_id, admin_role, revoked_at) "
-                    "VALUES (:u, 'limited_access', "
-                    "CASE WHEN :revoked THEN now() ELSE NULL END)"
-                ),
-                {"u": user, "revoked": admin == "revoked"},
-            )
+            await grant_admin(conn, user, "limited_access", revoked=admin == "revoked")
     return user, bearer(api_token(auth))
 
 

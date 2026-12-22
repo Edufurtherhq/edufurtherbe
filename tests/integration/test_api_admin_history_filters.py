@@ -17,7 +17,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.factories import make_public_mentor
 
-from conftest import add_user, api_token, bearer
+from conftest import add_user, api_token, bearer, grant_admin
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
@@ -40,10 +40,7 @@ async def a_reviewed_mentor(engine: AsyncEngine, tag: str) -> dict[str, Any]:
             primary_role="mentor",
             timezone="Africa/Lagos",
         )
-        await conn.execute(
-            text("INSERT INTO admin_users (user_id, admin_role) VALUES (:u, 'super_admin')"),
-            {"u": admin},
-        )
+        await grant_admin(conn, admin)
         # Written directly: `apply_mentor_status` stamps `now()`, and these need
         # to sit at named instants for a range to mean anything.
         for kind, when in (("approved", MARCH), ("listed", APRIL), ("unlisted", MAY)):
