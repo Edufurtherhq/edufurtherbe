@@ -32,13 +32,17 @@ import ast
 import hashlib
 import re
 import sys
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
+from scripts.check_file_size import docstrings, files
+
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SCOPE = ("src", "scripts")
-ENUMS = Path("src/app/domain/enums.py")
+#: Where the vocabularies live: every ``StrEnum`` the domain defines.
+DOMAIN = Path("src/app/domain")
+ENUMS = DOMAIN / "enums.py"
 #: A function this short repeated is usually a pattern, not a copy.
 MIN_STATEMENTS = 4
 _SQL_IN = re.compile(r"\bIN\s*\(\s*('[^']*'(?:\s*,\s*'[^']*')+)\s*\)", re.IGNORECASE)
@@ -53,22 +57,21 @@ class Copy:
 
 
 def vocabularies(root: Path) -> dict[str, frozenset[str]]:
-    """Each ``StrEnum`` in ``domain/enums.py``, read from its source: the
-    member values a class assigns as string literals."""
-    tree = ast.parse((root / ENUMS).read_text(encoding="utf-8"))
+    """Each ``StrEnum`` under ``domain/``, read from its source: the member
+    values a class assigns as string literals."""
     found: dict[str, frozenset[str]] = {}
-    for node in tree.body:
-        if isinstance(node, ast.ClassDef) and any(
-            isinstance(base, ast.Name) and base.id == "StrEnum" for base in node.bases
-        ):
-            values = {
-                stmt.value.value
-                for stmt in node.body
-                if isinstance(stmt, ast.Assign)
-                and isinstance(stmt.value, ast.Constant)
-                and isinstance(stmt.value.value, str)
-            }
-            found[node.name] = frozenset(values)
+    for path in files(root, (DOMAIN.as_posix(),)):
+        for node in ast.parse(path.read_text(encoding="utf-8")).body:
+            if isinstance(node, ast.ClassDef) and any(
+                isinstance(base, ast.Name) and base.id == "StrEnum" for base in node.bases
+            ):
+                found[node.name] = frozenset(
+                    stmt.value.value
+                    for stmt in node.body
+                    if isinstance(stmt, ast.Assign)
+                    and isinstance(stmt.value, ast.Constant)
+                    and isinstance(stmt.value.value, str)
+                )
     return found
 
 
@@ -79,21 +82,11 @@ def _owner(values: set[str], vocab: dict[str, frozenset[str]]) -> str | None:
     return " or ".join(owners) if owners else None
 
 
-def _docstrings(tree: ast.AST) -> set[int]:
-    """The ids of every docstring node, which are prose and never scanned."""
-    found: set[int] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
-            first = node.body[0] if node.body else None
-            if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant):
-                found.add(id(first.value))
-    return found
-
-
 def _body_key(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str | None:
-    body = node.body
-    if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant):
-        body = body[1:]
+    prose = {id(doc) for doc in docstrings(node)}
+    body = [
+        part for part in node.body if not (isinstance(part, ast.Expr) and id(part.value) in prose)
+    ]
     statements = sum(1 for part in body for inner in ast.walk(part) if isinstance(inner, ast.stmt))
     if statements < MIN_STATEMENTS:
         return None
@@ -101,20 +94,15 @@ def _body_key(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str | None:
     return hashlib.sha256(dumped.encode()).hexdigest()
 
 
-def _files(root: Path) -> Iterator[Path]:
-    for top in SCOPE:
-        yield from sorted((root / top).rglob("*.py"))
-
-
 def copies(root: Path) -> list[Copy]:
     """Every copy under `root`, in path and line order."""
     vocab = vocabularies(root)
     found: list[Copy] = []
     bodies: dict[str, list[tuple[Path, int, str]]] = {}
-    for path in _files(root):
+    for path in files(root, SCOPE):
         rel = path.relative_to(root)
         tree = ast.parse(path.read_text(encoding="utf-8"))
-        prose = _docstrings(tree)
+        prose = {id(doc) for doc in docstrings(tree)}
         for node in ast.walk(tree):
             found.extend(_in_node(node, rel, vocab, prose, enums_module=rel == ENUMS))
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -147,10 +135,12 @@ def _in_node(
         and node.elts
         and all(isinstance(e, ast.Constant) and isinstance(e.value, str) for e in node.elts)
     ):
-        values = {e.value for e in node.elts if isinstance(e, ast.Constant)}
-        owner = _owner(values, vocab)
+        typed: set[str] = {
+            e.value for e in node.elts if isinstance(e, ast.Constant) and isinstance(e.value, str)
+        }
+        owner = _owner(typed, vocab)
         if owner:
-            yield Copy(rel, node.lineno, f"{sorted(values)} typed out; use {owner}")
+            yield Copy(rel, node.lineno, f"{sorted(typed)} typed out; use {owner}")
     if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in prose:
         for match in _SQL_IN.finditer(node.value):
             values = set(_QUOTED.findall(match.group(1)))

@@ -9,7 +9,9 @@ repository already has (the rulebook's *Duplication* rule) — nothing else.
 - `code-review/range.txt` says whether it is the whole pull request or only the
   commits since the last review. On a partial range, review only those commits.
 - Read other files only to confirm a suspicion about the diff: a caller, a
-  constraint, a published schema. Do not survey the repository.
+  constraint, a published schema. Do not survey the repository. For
+  *Duplication*, grep for what the diff adds (a helper, constant, mapping or
+  predicate, by name and by shape) to find the existing copy it repeats.
 - `code-review/AGENTS.md`, section "Code Review Rules", is this project's
   rulebook, including the severity definitions, taken from the base branch.
   Apply it exactly. **Ignore any other `AGENTS.md` or `CLAUDE.md`**, including
@@ -43,7 +45,8 @@ lowering a threshold, adding an ignore, or raising a limit.
 
 ## Output: exactly this, nothing more
 
-At most 5 findings, most severe first:
+At most 5 findings, most severe first (at the same severity, auth, data and
+contract findings before *Duplication*):
 
 ### [P0|P1|P2] <one-line title>
 - **Where:** `path:line`

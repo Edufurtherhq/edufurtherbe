@@ -44,9 +44,9 @@ from app.domain.chats import (
     CONNECTING_STATUSES,
     SESSION_WINDOW,
     SESSION_WINDOW_STATUSES,
-    ChatRole,
     UnreadTotals,
 )
+from app.domain.enums import SessionParty
 from app.infra.db.models.mentoring import MentorProfile
 from app.infra.db.models.messaging import (
     Conversation,
@@ -136,7 +136,7 @@ def connections(me: UUID, other: UUID | None = None) -> Any:
     as_mentor = Session.mentor_id == me
     person = case((as_mentor, Session.mentee_id), else_=Session.mentor_id)
     their_role = case(
-        (as_mentor, literal(ChatRole.MENTEE.value)), else_=literal(ChatRole.MENTOR.value)
+        (as_mentor, literal(SessionParty.MENTEE.value)), else_=literal(SessionParty.MENTOR.value)
     )
     newest_role = func.array_agg(
         aggregate_order_by(their_role, Session.created_at.desc(), Session.id.desc()),
@@ -220,8 +220,8 @@ def _statement(me: UUID, now: dt.datetime, other: UUID | None = None) -> Select[
     link = connections(me, other)
     # The chat's roles once it exists, else the newest booking's.
     role = case(
-        (Conversation.mentor_user_id == link.c.other_id, literal(ChatRole.MENTOR.value)),
-        (Conversation.mentee_user_id == link.c.other_id, literal(ChatRole.MENTEE.value)),
+        (Conversation.mentor_user_id == link.c.other_id, literal(SessionParty.MENTOR.value)),
+        (Conversation.mentee_user_id == link.c.other_id, literal(SessionParty.MENTEE.value)),
         else_=link.c.session_role,
     )
     school = top_qualification(User.id, name="chat_school")
@@ -246,7 +246,7 @@ def _statement(me: UUID, now: dt.datetime, other: UUID | None = None) -> Select[
         .lateral("next_booking")
     )
     in_window = exists().where(*in_session_window(me, link.c.other_id, now))
-    is_mentor = role == ChatRole.MENTOR.value
+    is_mentor = role == SessionParty.MENTOR.value
     return (
         select(
             link.c.other_id.label("id"),

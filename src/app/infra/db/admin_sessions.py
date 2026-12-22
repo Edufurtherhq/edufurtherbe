@@ -29,7 +29,7 @@ from app.domain.admin_sessions import (
     AdminSessionSort,
     event_kind,
 )
-from app.domain.enums import SessionRole, SessionStatus
+from app.domain.enums import SessionParty, SessionRole, SessionStatus
 from app.domain.session_minutes import stay_minutes
 from app.infra.db import keyset
 from app.infra.db.credit_store import paying_sessions
@@ -44,7 +44,7 @@ from app.infra.db.models.sessions import (
 )
 from app.infra.db.pending_requests import request_deadline
 from app.infra.db.predicates import moved_on, person_like, session_ends
-from app.infra.db.session_stats import actor_side
+from app.infra.db.session_stats import actor_side, party_column
 from app.infra.db.session_store import (
     EVENT_COLUMNS,
     MENTEE_USER,
@@ -209,11 +209,11 @@ async def session_detail(session: AsyncSession, session_id: UUID) -> dict[str, A
                         Session.topic,
                         Session.booking_message,
                         Session.measured_minutes,
-                        party_attendance(
-                            Session.mentor_id, SessionParticipant.left_at, "mentor_left_at"
-                        ),
-                        party_attendance(
-                            Session.mentee_id, SessionParticipant.left_at, "mentee_left_at"
+                        *(
+                            party_attendance(
+                                party_column(party), SessionParticipant.left_at, f"{party}_left_at"
+                            )
+                            for party in SessionParty
                         ),
                     )
                 ).where(*_matching(AdminSessionSearch.of(str(session_id), None, None)))
@@ -245,7 +245,7 @@ async def session_detail(session: AsyncSession, session_id: UUID) -> dict[str, A
             )
         )
     ).all()
-    for side in SessionRole:
+    for side in SessionParty:
         mine = [(joined, left) for role, joined, left in stays if role == side]
         detail[f"{side.value}_time_in_room_minutes"] = stay_minutes(mine) if mine else None
         detail[f"{side.value}_missed_reason"] = next(

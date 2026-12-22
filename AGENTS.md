@@ -24,13 +24,14 @@ The one definition, used by every reviewer of this repository (owner, 2026-10-09
   loses committed data.
 - **P1, major: must fix.** Breaks a user flow or a published contract, corrupts
   a row, or fails under a value the configuration or API permits. Also a copy of
-  an existing rule (*Layers* → *Duplication*).
+  an existing rule (*Layers* → *Duplication*). At the same severity, a finding
+  about auth, data or a published contract ranks above a *Duplication* one.
 - **P2, minor: fix if cheap.** A real defect with a narrow trigger, or a published
   description that contradicts the code. Not required to merge.
 
 ### Do not flag
 
-CI runs format, lint, types, the layer check, file size, bandit, pip-audit,
+CI runs format, lint, types, the layer check, file size, duplicates, bandit, pip-audit,
 gitleaks and the full suite on every push. Do not comment on style, naming, import
 order, docstrings, or anything those tools decide. Never suggest lowering a
 threshold, adding an ignore, or raising a limit to make a check pass.

@@ -72,16 +72,7 @@ async def test_each_cli_calls_the_shared_runner(
 ) -> None:
     module = import_module(module_name)
     calls: list[tuple[str, bool]] = []
-
-    class FakeJobs:
-        def __init__(self, *_args: Any, **_kwargs: Any) -> None:
-            pass
-
-        async def run(self, name: str, *, dry_run: bool = False, **_kwargs: Any) -> JobResult:
-            calls.append((name, dry_run))
-            return JobResult(name=name, job_id=None, status="no-op")
-
-    monkeypatch.setattr(module, "RuntimeJobs", FakeJobs)
+    monkeypatch.setattr(module, "RuntimeJobs", a_fake_runner(calls))
     args = argparse.Namespace(dry_run=True, from_file=None)
 
     assert await module.run(args) == 0

@@ -179,15 +179,9 @@ class SatelliteLoader:
         link_count = 0
 
         for profile in profiles:
-            user_id = users.get(profile.user_bubble_id)
-            if user_id is None:
-                # Cannot happen if the user load ran first and reconciled; a
-                # foreign key would catch it anyway. Skipping silently is what
-                # must not happen, so this raises.
-                raise LookupError(
-                    f"profile {profile.legacy_bubble_id} references unknown user "
-                    f"{profile.user_bubble_id}"
-                )
+            user_id = known_user(
+                users, profile.user_bubble_id, f"profile {profile.legacy_bubble_id}"
+            )
 
             country_id = None
             if profile.origin_country_name:
@@ -252,7 +246,7 @@ class SatelliteLoader:
             await self._connection.execute(
                 text(UPSERT_ONBOARDING),
                 {
-                    "user_id": users[row.user_bubble_id],
+                    "user_id": known_user(users, row.user_bubble_id, "onboarding"),
                     "last_step": row.last_step,
                     "completed_at": row.completed_at,
                 },
@@ -264,7 +258,7 @@ class SatelliteLoader:
             await self._connection.execute(
                 text(UPSERT_IDENTITY),
                 {
-                    "user_id": users[identity.user_bubble_id],
+                    "user_id": known_user(users, identity.user_bubble_id, "identity"),
                     "provider": identity.provider.value,
                     "provider_user_id": identity.provider_user_id,
                 },
@@ -278,7 +272,10 @@ class SatelliteLoader:
             for grant in admin_grants:
                 await self._connection.execute(
                     text(UPSERT_ADMIN),
-                    {"user_id": users[grant.user_bubble_id], "admin_role": grant.admin_role.value},
+                    {
+                        "user_id": known_user(users, grant.user_bubble_id, "admin grant"),
+                        "admin_role": grant.admin_role.value,
+                    },
                 )
                 admin_count += 1
 

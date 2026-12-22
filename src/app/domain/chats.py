@@ -27,7 +27,6 @@ __all__ = [
     "SESSION_WINDOW",
     "SESSION_WINDOW_STATUSES",
     "ChatLock",
-    "ChatRole",
     "LastKind",
     "UnreadTotals",
     "chat_lock",
@@ -68,13 +67,6 @@ ELLIPSIS = "…"
 #: A thread page's default and largest size.
 DEFAULT_PAGE = 50
 MAX_PAGE = 100
-
-
-class ChatRole(StrEnum):
-    """What the other person is to you in a chat."""
-
-    MENTOR = "mentor"
-    MENTEE = "mentee"
 
 
 class ChatLock(StrEnum):

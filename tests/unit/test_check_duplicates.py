@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import importlib.util
-import sys
+from importlib import import_module
 from pathlib import Path
-from types import ModuleType
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
@@ -34,18 +32,7 @@ BODY = """
 """
 
 
-def load_check() -> ModuleType:
-    spec = importlib.util.spec_from_file_location(
-        "check_duplicates", PROJECT_ROOT / "scripts" / "check_duplicates.py"
-    )
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module  # its dataclass resolves its own module
-    spec.loader.exec_module(module)
-    return module
-
-
-check = load_check()
+check = import_module("scripts.check_duplicates")
 
 
 def a_tree(root: Path, files: dict[str, str]) -> Path:
@@ -88,6 +75,23 @@ def test_a_literal_annotation_and_a_set_are_copies_too(tmp_path: Path) -> None:
     )
 
     assert found(root) == [("scripts/y.py", 1), ("src/app/x.py", 2), ("src/app/x.py", 4)]
+
+
+def test_an_enum_outside_the_enum_module_is_a_vocabulary_too(tmp_path: Path) -> None:
+    root = a_tree(
+        tmp_path,
+        {
+            "src/app/domain/chats.py": (
+                "from enum import StrEnum\n\n\nclass Side(StrEnum):\n"
+                '    LEFT = "left"\n    RIGHT = "right"\n'
+            ),
+            "src/app/x.py": 'SIDES = ("left", "right")\n',
+        },
+    )
+
+    [copy] = check.copies(root)
+
+    assert copy.path.as_posix() == "src/app/x.py" and "Side" in copy.what
 
 
 def test_one_value_or_a_mixed_list_is_not_a_vocabulary(tmp_path: Path) -> None:

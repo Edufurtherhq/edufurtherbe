@@ -23,12 +23,11 @@ from app.domain.chats import (
     PREVIEW_LENGTH,
     SESSION_WINDOW,
     ChatLock,
-    ChatRole,
     LastKind,
     chat_lock,
     preview,
 )
-from app.domain.enums import IntakeFileType, MessageType
+from app.domain.enums import IntakeFileType, MessageType, SessionParty
 
 WINDOW_MINUTES = int(SESSION_WINDOW.total_seconds() // 60)
 
@@ -49,7 +48,7 @@ class PersonRead(PersonBaseRead):
     and a chat's header. A session party's person fields, plus what they are
     to you."""
 
-    role: ChatRole = Field(
+    role: SessionParty = Field(
         description=(
             "What they are to you: `mentor` or `mentee`. Two people have one chat, "
             "with the roles they had when it began (before that, in their newest "
@@ -75,7 +74,7 @@ class PersonRead(PersonBaseRead):
     def of(cls, row: dict[str, Any]) -> PersonRead:
         return cls(
             **PersonBaseRead.fields_of(row),
-            role=ChatRole(str(row["role"])),
+            role=SessionParty(str(row["role"])),
             handle=row["handle"],
             paused=bool(row["paused"]),
         )

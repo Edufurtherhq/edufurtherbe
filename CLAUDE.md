@@ -74,10 +74,8 @@ make check                     # the full local gate — CI runs it on every pus
    in the same PR, never a follow-up or a divergence note. Search the whole
    pattern before building and grep your own diff before review; the five
    steps are in `project-conventions` → *Reuse before you build*. Checked, not
-   remembered (owner, 2026-12-22): `scripts/check_duplicates.py` fails CI on
-   the copies a machine can be certain of (enum values typed out in Python or
-   SQL, a function written twice); every code PR gets a dedicated DRY review
-   agent on its own diff before push; the GitHub reviewer treats a copy as P1.
+   remembered: by `scripts/check_duplicates.py`, a DRY review agent on every
+   code PR's diff before push, and the GitHub reviewer (decision 394).
 9. **Conventional Commits.** The release tooling parses them.
 10. **Every table has `id uuid PRIMARY KEY DEFAULT uuid_generate_v7()`** (ADR
     0015) — no natural keys, no composite keys, no caller-supplied ids. An
@@ -91,9 +89,10 @@ make check                     # the full local gate — CI runs it on every pus
 12. **Decide by the build principles** (owner, 2026-10-21; 2026-12-22): build
     for now, build to scale, build securely, build to fit or meet industry
     standard. Never trade quality; the right shape beats the smaller diff.
-    Decide blockers yourself and record why; hold for the owner only money,
-    legal or consent, anything irreversible in production, secrets, or a
-    product direction with no recorded answer. A build brief to an agent
+    Decide blockers yourself and record why; hold for the owner only money or
+    billing, legal or consent, anything irreversible or customer-facing in
+    production, access or secrets, or a product direction with no recorded
+    answer. A build brief to an agent
     carries `REUSE:` (what the DRY search found, by path) and `PRINCIPLES:`.
 
 ## How we work
@@ -191,7 +190,7 @@ on 2026-10-08, when code review moved to Codex after the push.
 10. **CI is the full gate; locally, run what can fail.** Added 2026-09-27: the
     full local run (~12 min) agreed with CI on every PR it was compared on, and
     a review fix made #230 pay it twice. Before committing, run the fast checks
-    (format, lint, types, layers, bandit), **the test files the change
+    (format, lint, types, layers, size, duplicates, bandit), **the test files the change
     touches**, the mutation batch, `/security-review`, and `/code-review` at
     **medium** effort (**low** for Tier 3). **Then GitHub reviews too**
     (owner, 2026-10-12): the builder comments `/code-reviewer` on every PR

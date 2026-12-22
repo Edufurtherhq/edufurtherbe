@@ -158,8 +158,8 @@ BOOKED = (SessionStatus.CONFIRMED, *TERMINAL)
 
 #: Who made a cancellation, as `cancellations()` reads it off the event: the
 #: mentor, the mentee, or anybody else (the system, an admin, nobody recorded).
-BY_MENTOR = "mentor"
-BY_MENTEE = "mentee"
+BY_MENTOR = SessionParty.MENTOR
+BY_MENTEE = SessionParty.MENTEE
 BY_OTHER = "other"
 #: Who else can cancel, as the admin Sessions page names them (decision 388).
 BY_ADMIN = "admin"
@@ -477,22 +477,22 @@ def _recorded(party: Any, statuses: tuple[AttendanceStatus, ...]) -> Any:
     )
 
 
-#: Which side of a session a figure is about: the mentor's (delivered) or the
-#: mentee's (received). A dual-role user's two sides never pool.
-Side = SessionParty
+#: The ``sessions`` column holding each party: exhaustive, so a value that is
+#: not a party (``SessionRole.OBSERVER``) is a `KeyError`, never the mentee.
+_PARTY_COLUMNS = {SessionParty.MENTOR: Session.mentor_id, SessionParty.MENTEE: Session.mentee_id}
 
 
-def party_column(side: Side) -> Any:
+def party_column(side: SessionParty) -> Any:
     """The ``sessions`` column holding the party on ``side``: the one map from a
     side to its column, which every side filter and figure reads."""
-    return Session.mentor_id if side == SessionParty.MENTOR else Session.mentee_id
+    return _PARTY_COLUMNS[side]
 
 
-def held(user: Any, window: Bounds | None, side: Side = SessionParty.MENTOR) -> Any:
+def held(user: Any, window: Bounds | None, side: SessionParty = SessionParty.MENTOR) -> Any:
     """The predicate for a session ``user`` delivered (or, on the mentee side,
     received) that starts inside ``window``: the dashboards' *held*, and the
     rows the profile's four figures are over."""
-    scope = delivered(user) if side == SessionParty.MENTOR else received(user)
+    scope = {SessionParty.MENTOR: delivered, SessionParty.MENTEE: received}[side](user)
     return and_(scope, during(Session.starts_at, window))
 
 
@@ -502,7 +502,10 @@ def held_count(mentor: Any, window: Bounds) -> Any:
 
 
 def missed(
-    user: Any, window: Bounds | None, side: Side = SessionParty.MENTOR, absent: Side | None = None
+    user: Any,
+    window: Bounds | None,
+    side: SessionParty = SessionParty.MENTOR,
+    absent: SessionParty | None = None,
 ) -> Any:
     """The predicate for a settled session ``user`` is on as ``side``, starting
     inside ``window``, that the ``absent`` party missed (`missed_by()` on that

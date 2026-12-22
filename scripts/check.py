@@ -63,7 +63,8 @@ STEPS: list[Step] = [
     ("types", ["mypy", "src"]),
     ("layers", ["python", "scripts/check_layers.py"]),
     ("size", ["python", "scripts/check_file_size.py"]),
-    ("duplicates", ["python", "scripts/check_duplicates.py"]),
+    # A module, so it can import `check_file_size`'s scanning helpers.
+    ("duplicates", ["python", "-m", "scripts.check_duplicates"]),
     (
         "tests",
         [*TEST_RUN, "--cov-report=term-missing", f"--cov-fail-under={COVERAGE_FAIL_UNDER}"],

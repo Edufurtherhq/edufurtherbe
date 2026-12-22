@@ -107,7 +107,7 @@ repos:
         files: ^(src|scripts|tests)/.*\.py$
       - id: check-duplicates
         name: one rule, one representation
-        entry: uv run python scripts/check_duplicates.py
+        entry: uv run python -m scripts.check_duplicates
         language: system
         pass_filenames: false
         files: ^(src|scripts)/.*\.py$
