@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 import uuid
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Hashable
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -31,6 +32,7 @@ from app.core.errors import (
     NotFoundError,
     PreviewEndedError,
     PreviewNotFoundError,
+    RateLimitedError,
     ReadOnlyViewAsError,
     ValidationError,
 )
@@ -41,6 +43,7 @@ from app.domain.availability import BookingWindow, booking_window
 from app.domain.credits import CreditLadder, credit_ladder
 from app.domain.enums import AdminRole
 from app.domain.idempotency import request_fingerprint
+from app.domain.rate_limits import KeyedSlidingWindows
 from app.domain.sessions import response_window_hours
 from app.infra.auth.supabase import SupabaseTokenVerifier, TokenClaims, issuer_for
 from app.infra.db import preview_store
@@ -72,6 +75,15 @@ UPLOAD_TIMEOUT = httpx.Timeout(30.0, connect=10.0)
 #: `Cache-Control` for a response only its caller may hold: their own figures,
 #: a private file. One value, so tightening it reaches every such route.
 PRIVATE_NO_STORE = "private, no-store"
+
+
+def within_keyed_window(windows: KeyedSlidingWindows, key: Hashable, refusal: str) -> None:
+    """Spend one of `key`'s events in `windows`, or refuse with `refusal` and
+    when to try again: the one per-key limit check every endpoint uses."""
+    window, now = windows.window(key), time.monotonic()
+    if not window.allow(now):
+        raise RateLimitedError(refusal, retry_after_seconds=window.retry_after(now))
+
 
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 

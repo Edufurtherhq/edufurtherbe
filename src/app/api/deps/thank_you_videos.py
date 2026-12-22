@@ -23,26 +23,23 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import time
 from typing import Annotated
 from uuid import UUID
 
 from fastapi import Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps.core import SessionDep, _configured
+from app.api.deps.core import SessionDep, _configured, within_keyed_window
 from app.api.schemas.thank_you_videos import ThankYouUploadWrite
 from app.core.errors import (
     AuthenticationError,
     NotFoundError,
-    RateLimitedError,
     UpstreamError,
     VideoAlreadyReceivedError,
     VideoUploadUnavailableError,
 )
 from app.domain.enums import UploadRefusal, VideoProvider
 from app.domain.notifications import Notification
-from app.domain.rate_limits import KeyedSlidingWindows
 from app.domain.thank_you_videos import (
     RECEIVED_TAG,
     ClipAction,
@@ -115,13 +112,11 @@ OpenInviteDep = Annotated[OpenInvite, Depends(open_invite)]
 def _within_rate(request: Request, invite: OpenInvite) -> None:
     """Refuse past `UPLOADS_PER_INVITE` upload URLs in the window, per invite:
     the link is the caller, and an address behind a proxy is not one."""
-    windows: KeyedSlidingWindows = request.app.state.thank_you_upload_windows
-    window, now = windows.window(invite.id), time.monotonic()
-    if not window.allow(now):
-        raise RateLimitedError(
-            "too many uploads started for this invite; try again later",
-            retry_after_seconds=window.retry_after(now),
-        )
+    within_keyed_window(
+        request.app.state.thank_you_upload_windows,
+        invite.id,
+        "too many uploads started for this invite; try again later",
+    )
 
 
 async def started_upload(

@@ -302,6 +302,16 @@ class NoMeetFallbackError(ConflictError):
     """The session has no calendar event to add a Google Meet to (decision 392)."""
 
 
+class RoomNotOpenError(ConflictError):
+    """The session's room is not open now: before the door opens or after it
+    shuts (decision 393 names what was a plain conflict)."""
+
+
+class NotDailyError(ConflictError):
+    """The session is not an EduFurther video (Daily) call, so there is no
+    token to hand out; its own way in is `/door` (decision 393)."""
+
+
 class BookingLimitReachedError(ConflictError):
     """The mentee already holds the most live sessions allowed at once (#342)."""
 

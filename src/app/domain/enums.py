@@ -1176,6 +1176,33 @@ class WrapAudience(StrEnum):
     APPROVED_MENTOR = "approved_mentor"
 
 
+class CallOutcome(StrEnum):
+    """What the embedded call page reports (decision 393): ``joined`` once per
+    frame that got into the room, ``join_error`` and ``load_failed`` for a
+    failure before that, with a :class:`CallProblem`, and ``left`` for leaving,
+    a mid-call drop included."""
+
+    JOINED = "joined"
+    JOIN_ERROR = "join_error"
+    LOAD_FAILED = "load_failed"
+    LEFT = "left"
+
+
+class CallProblem(StrEnum):
+    """Why a call did not open, as the call page classifies Daily's errors
+    (decision 393, the frontend's closed list). Which of them count as entry
+    trouble is `domain.attendance.COUNTED_CALL_PROBLEMS`."""
+
+    CAM_BLOCKED_SITE = "cam_blocked_site"
+    CAM_BLOCKED_OS = "cam_blocked_os"
+    CAM_IN_USE = "cam_in_use"
+    CAM_NOT_FOUND = "cam_not_found"
+    BROWSER_UNSUPPORTED = "browser_unsupported"
+    LOAD_FAILED = "load_failed"
+    JOIN_ERROR = "join_error"
+    CLOSED = "closed"
+
+
 class MarketingChoice(StrEnum):
     """A person's last marketing email choice in Emailit (decision 382):
     ``unsubscribed`` stopped all marketing; ``resubscribed`` asked for it back."""

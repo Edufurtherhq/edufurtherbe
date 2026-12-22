@@ -45,9 +45,9 @@ from app.core.errors import (
     UpstreamError,
     ValidationError,
 )
-from app.domain.attendance import call_grace, door_window, join_opens
+from app.domain.attendance import call_grace, door_window, join_opens, presence_decides
 from app.domain.availability import booking_window, local_day_start
-from app.domain.enums import MeetingProvider, SessionRole, SessionStatus
+from app.domain.enums import SessionRole, SessionStatus
 from app.domain.meetings import call_exit_url, meet_invite_for, meet_link_for
 from app.domain.refunds import RefundPolicy, refund_policy
 from app.domain.sessions import TRANSITIONS, response_window
@@ -674,9 +674,26 @@ async def _door_for(
         link = await add_meet_link(session, session_id, calendar=_calendar(request))
         await session.commit()
         return _as_the_caller(row, link, user)
-    if row["meeting_provider"] != MeetingProvider.DAILY or not row["external_room_id"]:
+    if not presence_decides(row["meeting_provider"], has_room=bool(row["external_room_id"])):
         return _as_the_caller(row, str(stored), user)
+    try:
+        token, _ = await mint_call_token(request, session_id, row, user)
+    except (VenueUnavailableError, NotImplementedError) as exc:
+        # **Not a failure of the request.** What is missing is a way in, and
+        # saying so honestly beats a 500 on a request that otherwise did what it
+        # was asked.
+        logger.info("no door for session %s: %s", session_id, exc)
+        return None
+    return f"{stored}?t={token}"
 
+
+async def mint_call_token(
+    request: Request, session_id: UUID, row: dict[str, Any], user: dict[str, Any]
+) -> tuple[str, dt.datetime]:
+    """A Daily meeting token for the caller, and when it stops working: the
+    door's and `call-token`'s one minting (decision 393). Raises
+    `VenueUnavailableError` or `NotImplementedError` when Daily cannot mint.
+    """
     # **The token's validity is the door's window, read from the one place it is
     # defined.** It was rebuilt here from its parts, which a review caught as the
     # same rule kept twice: change `door_window` and `/door` would accept a
@@ -687,37 +704,29 @@ async def _door_for(
         opens_before=_join_lead(request),
         closes_after=_call_grace(request),
     )
-    try:
-        # **Off the event loop.** `token_for` is a blocking HTTP call with a
-        # fifteen-second timeout, and this route is async — so run inline, a
-        # slow Daily stalls every request on the worker, not just this one. That
-        # matters more here than it did on `/join` alone: a door is asked for on
-        # every reconnect, and a flaky connection reconnects often.
-        #
-        # A thread, as for every outbound call on an async path (#370).
-        token = await asyncio.to_thread(
-            _rooms(request).token_for,
-            room=str(row["external_room_id"]),
-            user_id=str(user["id"]),
-            user_name=str(user.get("first_name") or "Guest"),
-            # The mentor hosts: on Daily an owner may admit, mute and end.
-            is_owner=bool(row["is_mentor"]),
-            opens_at=opens,
-            closes_at=closes,
-            exit_url=call_exit_url(
-                _configured(request).app_base_url or "",
-                str(session_id),
-                is_mentor=bool(row["is_mentor"]),
-            ),
-        )
-    except (VenueUnavailableError, NotImplementedError) as exc:
-        # **Not a failure of the request.** What is missing is a way in, and
-        # saying so honestly beats a 500 on a request that otherwise did what it
-        # was asked.
-        logger.info("no door for session %s: %s", session_id, exc)
-        return None
-
-    return f"{stored}?t={token}"
+    # **Off the event loop.** `token_for` is a blocking HTTP call with a
+    # fifteen-second timeout, and this route is async — so run inline, a
+    # slow Daily stalls every request on the worker, not just this one. That
+    # matters more here than it did on `/join` alone: a door is asked for on
+    # every reconnect, and a flaky connection reconnects often.
+    #
+    # A thread, as for every outbound call on an async path (#370).
+    token = await asyncio.to_thread(
+        _rooms(request).token_for,
+        room=str(row["external_room_id"]),
+        user_id=str(user["id"]),
+        user_name=str(user.get("first_name") or "Guest"),
+        # The mentor hosts: on Daily an owner may admit, mute and end.
+        is_owner=bool(row["is_mentor"]),
+        opens_at=opens,
+        closes_at=closes,
+        exit_url=call_exit_url(
+            _configured(request).app_base_url or "",
+            str(session_id),
+            is_mentor=bool(row["is_mentor"]),
+        ),
+    )
+    return token, closes
 
 
 async def joined_session(

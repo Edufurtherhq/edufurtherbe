@@ -50,7 +50,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.domain.enums import CreditReason, CreditSource
 from app.infra.db.base import Base, TimestampMixin
-from app.infra.db.types import check_is_known, str_enum
+from app.infra.db.types import check_is_known, sql_values, str_enum
 
 #: The two reasons that hand a credit back. Written once because the partial
 #: index below and the sweep that depends on it must mean the same thing by
@@ -73,11 +73,9 @@ SESSION_BEARING = (
     *REFUND_REASONS,
 )
 
-_SESSION_BEARING = ", ".join(f"'{reason.value}'" for reason in SESSION_BEARING)
+_SESSION_BEARING = sql_values(SESSION_BEARING)
 
-_REFUND_PREDICATE = "reason IN ({})".format(
-    ", ".join(f"'{reason.value}'" for reason in REFUND_REASONS)
-)
+_REFUND_PREDICATE = f"reason IN ({sql_values(REFUND_REASONS)})"
 
 
 class CreditLot(Base, TimestampMixin):

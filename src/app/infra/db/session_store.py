@@ -260,6 +260,13 @@ PARTY_COLUMNS = (
     party_attendance(
         Session.mentee_id, SessionParticipant.entry_pending_since, "mentee_entry_pending_since"
     ),
+    # What the call page reported (decision 393), for `entry_trouble` too.
+    party_attendance(
+        Session.mentor_id, SessionParticipant.call_trouble_type, "mentor_call_trouble"
+    ),
+    party_attendance(
+        Session.mentee_id, SessionParticipant.call_trouble_type, "mentee_call_trouble"
+    ),
     # Who is in the Daily room now (#394), an `EXISTS` per side for the same
     # reason as attendance: a join would multiply the page's rows.
     in_room(Session.mentor_id, "mentor_in_room", party_left=MENTOR_USER.id.is_(None)),
