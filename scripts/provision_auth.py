@@ -46,15 +46,15 @@ from typing import NoReturn
 from uuid import UUID
 
 import httpx
-from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.core.config import Settings, get_settings
 from app.core.errors import ConfigurationError
 from app.domain.enums import AdminRole, PrimaryRole
 from app.domain.provisioning import Action, Lookup, Outcome, plan_for
 from app.infra.auth.admin import SupabaseAdminClient
-from app.infra.db.engine import resolve_async_dsn
+from app.infra.db.engine import database_engine
 from app.infra.db.provisioning_store import ProvisioningStore
+from app.infra.etl.cli import configure_streams
 
 
 def build_client(settings: Settings, http: httpx.Client) -> SupabaseAdminClient:
@@ -310,15 +310,13 @@ def admin_role(value: str) -> AdminRole:
 
 async def run(args: argparse.Namespace) -> int:
     settings = get_settings()
-    engine = create_async_engine(resolve_async_dsn(settings))
-    store = ProvisioningStore(engine, settings=settings)
-
     # `httpx.Client` is synchronous, so these calls block the event loop. That is
     # correct here rather than tolerated: this is a single-purpose CLI with
     # nothing else on the loop, and an async client would add a second
     # concurrency model to a script whose whole safety argument rests on doing
     # one user at a time, in order.
-    try:
+    async with database_engine(settings, statement_timeout=None) as engine:
+        store = ProvisioningStore(engine, settings=settings)
         if args.grant_admin:
             # The only mode that never talks to Supabase, so it opens no client
             # and needs no service-role key. Tier-2 row 41 says the authority for
@@ -346,8 +344,6 @@ async def run(args: argparse.Namespace) -> int:
                 name=args.name,
                 dry_run=args.dry_run,
             )
-    finally:
-        await engine.dispose()
 
 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
@@ -388,8 +384,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
 
 
 def main() -> int:
-    for stream in (sys.stdout, sys.stderr):
-        stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+    configure_streams()
     return asyncio.run(run(parse_args()))
 
 

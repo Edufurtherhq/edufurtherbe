@@ -24,7 +24,7 @@ from app.core.errors import AnalyticsUpstreamError, UpstreamError
 from app.infra.analytics_backfill import BackfillRefusedError, sending_sink
 from app.infra.analytics_person_sync import SyncReport, sync_person_properties
 from app.infra.clients.posthog_reader import NullAnalyticsReader, analytics_reader_for
-from app.infra.db.engine import create_database_engine
+from app.infra.db.engine import database_engine
 from app.infra.etl.cli import EXIT_OK, EXIT_REFUSED, configure_streams
 
 #: Stopped part way: rerun, the updates are safe to repeat.
@@ -50,22 +50,20 @@ async def run(args: argparse.Namespace) -> int:
     if isinstance(reader, NullAnalyticsReader):
         print("refused: set ANALYTICS_API_HOST, ANALYTICS_PROJECT_ID and ANALYTICS_API_KEY")
         return EXIT_REFUSED
-    engine = create_database_engine(settings)
     # Outside the `try`, so a stopped run still says how far it got.
     report = SyncReport()
-    try:
-        sink = sending_sink(settings, historical_migration=False) if args.send else None
-        if args.send:
-            print(f"host: {settings.analytics_host}")
-        await sync_person_properties(engine, reader=reader, sink=sink, report=report)
-    except BackfillRefusedError as exc:
-        print(f"refused: {exc}")
-        return EXIT_REFUSED
-    except (UpstreamError, AnalyticsUpstreamError) as exc:
-        print(f"stopped after sending {report.sent}, rerun to finish: {exc}")
-        return EXIT_STOPPED
-    finally:
-        await engine.dispose()
+    async with database_engine(settings) as engine:
+        try:
+            sink = sending_sink(settings, historical_migration=False) if args.send else None
+            if args.send:
+                print(f"host: {settings.analytics_host}")
+            await sync_person_properties(engine, reader=reader, sink=sink, report=report)
+        except BackfillRefusedError as exc:
+            print(f"refused: {exc}")
+            return EXIT_REFUSED
+        except (UpstreamError, AnalyticsUpstreamError) as exc:
+            print(f"stopped after sending {report.sent}, rerun to finish: {exc}")
+            return EXIT_STOPPED
     for line in summary(report, send=args.send):
         print(line)
     return EXIT_OK

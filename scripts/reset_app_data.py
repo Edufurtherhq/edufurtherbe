@@ -62,6 +62,7 @@ def main() -> int:
         return asyncio.run(
             run(
                 resolve_async_dsn(settings),
+                settings=settings,
                 confirm=args.confirm_database,
                 apply=args.apply,
                 real_data_from=args.real_data_from,

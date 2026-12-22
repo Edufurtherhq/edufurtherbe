@@ -26,13 +26,11 @@ import asyncio
 import sys
 from pathlib import Path
 
-from sqlalchemy.ext.asyncio import create_async_engine
-
 from app.core.config import get_settings
 from app.domain.bubble import EXPORT_TIMEZONE
 from app.domain.transform.availability import AvailabilityPlan, plan_availability
 from app.domain.transform.sessions import durations_by_mentor
-from app.infra.db.engine import resolve_async_dsn
+from app.infra.db.engine import database_engine
 from app.infra.etl.availability import AvailabilityLoader
 from app.infra.etl.cli import (
     EXIT_OK,
@@ -66,32 +64,31 @@ def build_plan(directory: Path) -> AvailabilityPlan:
 
 
 async def load(plan: AvailabilityPlan) -> None:
-    engine = create_async_engine(resolve_async_dsn(get_settings()))
-    try:
-        async with engine.begin() as connection:
-            # `user_id_map` rather than a query written here. The first draft of
-            # this script carried its own copy of that SELECT, which was two
-            # defects at once: SQL inside `scripts/`, where only ruff can see it
-            # (#44), and a second representation of a statement that already
-            # existed in `satellites.py` (#43).
-            await AvailabilityLoader(connection).load(
-                users=await user_id_map(connection),
-                rules=plan.rules,
-                exceptions=plan.exceptions,
-            )
-            # **Inside the transaction, and it raises.** Reconciling after a
-            # commit reports a problem it is no longer able to undo — the same
-            # reason `load_profiles.py` does it here rather than after.
-            #
-            # The loader returns nothing: what landed is read back from the
-            # table by this call, not counted from what was handed in.
-            result = await reconcile_availability(connection, plan)
-            print()
-            print(result.report())
-            if not result.ok:
-                raise ReconciliationError("reconciliation failed; the load has been rolled back")
-    finally:
-        await engine.dispose()
+    async with (
+        database_engine(get_settings(), statement_timeout=None) as engine,
+        engine.begin() as connection,
+    ):
+        # `user_id_map` rather than a query written here. The first draft of
+        # this script carried its own copy of that SELECT, which was two
+        # defects at once: SQL inside `scripts/`, where only ruff can see it
+        # (#44), and a second representation of a statement that already
+        # existed in `satellites.py` (#43).
+        await AvailabilityLoader(connection).load(
+            users=await user_id_map(connection),
+            rules=plan.rules,
+            exceptions=plan.exceptions,
+        )
+        # **Inside the transaction, and it raises.** Reconciling after a
+        # commit reports a problem it is no longer able to undo — the same
+        # reason `load_profiles.py` does it here rather than after.
+        #
+        # The loader returns nothing: what landed is read back from the
+        # table by this call, not counted from what was handed in.
+        result = await reconcile_availability(connection, plan)
+        print()
+        print(result.report())
+        if not result.ok:
+            raise ReconciliationError("reconciliation failed; the load has been rolled back")
 
 
 def main() -> int:

@@ -33,13 +33,11 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 
-from sqlalchemy.ext.asyncio import create_async_engine
-
 from app.core.config import get_settings
 from app.domain.bubble import EXPORT_TIMEZONE
 from app.domain.resolve import COUNTRY_ALIASES, resolve_names
 from app.domain.transform.profiles import ProfilePlan, plan_profiles
-from app.infra.db.engine import resolve_async_dsn
+from app.infra.db.engine import database_engine
 from app.infra.db.triggers import timestamps_from_source_across
 from app.infra.etl.cli import (
     EXIT_OK,
@@ -96,61 +94,60 @@ def describe(plan: ProfilePlan) -> None:
 
 async def load(plan: ProfilePlan) -> int:
     """Load, reconcile, and report. Returns 0 clean, 2 if a name went unresolved."""
-    engine = create_async_engine(resolve_async_dsn(get_settings()))
-    try:
-        async with engine.begin() as connection:
-            users = await user_id_map(connection)
-            country_reference, _ = await reference_maps(connection)
-            countries = resolve_names(plan.country_names(), country_reference, COUNTRY_ALIASES)
-            offerings, degrees = await lookup_maps(connection)
+    async with (
+        database_engine(get_settings(), statement_timeout=None) as engine,
+        engine.begin() as connection,
+    ):
+        users = await user_id_map(connection)
+        country_reference, _ = await reference_maps(connection)
+        countries = resolve_names(plan.country_names(), country_reference, COUNTRY_ALIASES)
+        offerings, degrees = await lookup_maps(connection)
 
-            refuse_missing_slugs(
-                services=plan.service_slugs(),
-                degrees=plan.degree_slugs(),
+        refuse_missing_slugs(
+            services=plan.service_slugs(),
+            degrees=plan.degree_slugs(),
+            offerings=offerings,
+            degree_ids=degrees,
+        )
+
+        # Every table, for the whole load. `trg_set_updated_at` is
+        # unconditional, so without this the importer stamps its own clock
+        # over every migrated timestamp — silently, with row counts and
+        # null-rate checks all still passing.
+        async with timestamps_from_source_across(connection, TABLES):
+            counts = await ProfileLoader(connection).load(
+                users=users,
+                mentors=plan.mentors,
+                education=plan.education,
+                awards=plan.awards,
+                goals=plan.goals,
                 offerings=offerings,
-                degree_ids=degrees,
+                degrees=degrees,
+                countries=countries,
             )
 
-            # Every table, for the whole load. `trg_set_updated_at` is
-            # unconditional, so without this the importer stamps its own clock
-            # over every migrated timestamp — silently, with row counts and
-            # null-rate checks all still passing.
-            async with timestamps_from_source_across(connection, TABLES):
-                counts = await ProfileLoader(connection).load(
-                    users=users,
-                    mentors=plan.mentors,
-                    education=plan.education,
-                    awards=plan.awards,
-                    goals=plan.goals,
-                    offerings=offerings,
-                    degrees=degrees,
-                    countries=countries,
-                )
+        print(
+            f"\nloaded {counts.mentor_profiles} mentor profiles, "
+            f"{counts.mentor_services} offerings, {counts.education} education entries, "
+            f"{counts.awards} awards, {counts.goals} goals, "
+            f"{counts.goal_countries} goal countries, {counts.goal_needs} goal needs"
+        )
+        if counts.empty_tables:
+            # Said out loud. A dev snapshot legitimately writes no goal
+            # countries — `Country Goal` is blank on every row — and a report
+            # that leaves that to be inferred from a zero reads as coverage.
+            print(f"wrote no rows to: {', '.join(counts.empty_tables)}")
 
-            print(
-                f"\nloaded {counts.mentor_profiles} mentor profiles, "
-                f"{counts.mentor_services} offerings, {counts.education} education entries, "
-                f"{counts.awards} awards, {counts.goals} goals, "
-                f"{counts.goal_countries} goal countries, {counts.goal_needs} goal needs"
-            )
-            if counts.empty_tables:
-                # Said out loud. A dev snapshot legitimately writes no goal
-                # countries — `Country Goal` is blank on every row — and a report
-                # that leaves that to be inferred from a zero reads as coverage.
-                print(f"wrote no rows to: {', '.join(counts.empty_tables)}")
+        unresolved = report_unresolved("countries", counts.countries_skipped)
 
-            unresolved = report_unresolved("countries", counts.countries_skipped)
-
-            result = await reconcile_profiles(connection, plan, counts)
-            print()
-            print(result.report())
-            if not result.ok:
-                # Raised inside the transaction, so a failed reconciliation rolls
-                # the load back. Reconciling after a commit could only report a
-                # problem it was no longer able to undo.
-                raise RuntimeError("reconciliation failed; rolling back")
-    finally:
-        await engine.dispose()
+        result = await reconcile_profiles(connection, plan, counts)
+        print()
+        print(result.report())
+        if not result.ok:
+            # Raised inside the transaction, so a failed reconciliation rolls
+            # the load back. Reconciling after a commit could only report a
+            # problem it was no longer able to undo.
+            raise RuntimeError("reconciliation failed; rolling back")
 
     if unresolved:
         print(
@@ -178,25 +175,24 @@ def refuse_missing_slugs(
 
 async def add_education_by_creator(plan: ProfilePlan) -> int:
     """Insert-only: no other table, and no row already there, is touched."""
-    engine = create_async_engine(resolve_async_dsn(get_settings()))
-    try:
-        async with engine.begin() as connection:
-            _, degrees = await lookup_maps(connection)
-            chosen = plan.education_read_from_creator()
-            refuse_missing_slugs(
-                services=set(),
-                degrees={row.degree_level_slug for row in chosen if row.degree_level_slug},
-                offerings={},
-                degree_ids=degrees,
+    async with (
+        database_engine(get_settings(), statement_timeout=None) as engine,
+        engine.begin() as connection,
+    ):
+        _, degrees = await lookup_maps(connection)
+        chosen = plan.education_read_from_creator()
+        refuse_missing_slugs(
+            services=set(),
+            degrees={row.degree_level_slug for row in chosen if row.degree_level_slug},
+            offerings={},
+            degree_ids=degrees,
+        )
+        async with timestamps_from_source_across(connection, ("education_entries",)):
+            added = await ProfileLoader(connection).add_education(
+                users=await user_id_map(connection),
+                education=chosen,
+                degrees=degrees,
             )
-            async with timestamps_from_source_across(connection, ("education_entries",)):
-                added = await ProfileLoader(connection).add_education(
-                    users=await user_id_map(connection),
-                    education=chosen,
-                    degrees=degrees,
-                )
-    finally:
-        await engine.dispose()
     print(
         f"\nadded {added.added} education entries; already there {added.already_there}; "
         f"skipped, has their own education {added.has_own_education}; "

@@ -24,6 +24,7 @@ from tests.integration.test_api_booking import (
     first_slot,
     key,
 )
+from tests.script_fakes import BorrowedEngine, patch_engine
 
 from app.infra.db.engine import create_session_factory
 from app.infra.db.idempotency import SWEEP_GRACE, reserve, sweep_expired_keys
@@ -206,16 +207,7 @@ async def test_the_daily_retention_job_reports_the_keys_it_deleted(
     from app.core.config import get_settings
     from app.infra.jobs import runner
 
-    class Borrowed:
-        """The test engine, lent to the job without letting it dispose it."""
-
-        def __getattr__(self, name: str) -> Any:
-            return getattr(db_engine, name)
-
-        async def dispose(self) -> None:
-            return None
-
-    monkeypatch.setattr(runner, "create_database_engine", lambda _s: Borrowed())
+    patch_engine(monkeypatch, BorrowedEngine(db_engine))
     monkeypatch.setattr(
         runner, "create_session_factory", lambda _e: create_session_factory(db_engine)
     )

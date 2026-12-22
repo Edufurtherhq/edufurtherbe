@@ -57,8 +57,9 @@ from dataclasses import dataclass
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import DBAPIError
-from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
+from app.core.config import Settings
 from app.domain.app_reset import (
     CycleError,
     Survey,
@@ -70,6 +71,7 @@ from app.domain.app_reset import (
     report,
 )
 from app.domain.enums import SignupSource
+from app.infra.db.engine import database_engine
 from app.infra.etl.cli import EXIT_OK, EXIT_REFUSED, EXIT_UNRESOLVED
 from app.infra.storage.supabase import StorageError
 
@@ -533,6 +535,7 @@ async def _lock(conn: AsyncConnection, present: set[str]) -> None:
 async def run(
     dsn: str,
     *,
+    settings: Settings,
     confirm: str,
     apply: bool,
     real_data_from: dt.datetime,
@@ -552,8 +555,9 @@ async def run(
         )
         return EXIT_REFUSED
 
-    engine = create_async_engine(dsn)
-    try:
+    # The confirmed DSN, not DATABASE_URL; no statement timeout of the engine's
+    # own, since `reset` sets its own with SET LOCAL.
+    async with database_engine(settings, url=dsn, statement_timeout=None) as engine:
         async with engine.connect() as conn:
             connected = (await conn.execute(text("SELECT current_database()"))).scalar_one()
         if connected != target.database:
@@ -575,8 +579,6 @@ async def run(
             message = f"refused: database error ({name}); rolled back, nothing written"
             print(message, file=sys.stderr)
             return EXIT_REFUSED
-    finally:
-        await engine.dispose()
 
     print()
     print(report(outcome.survey, applied=outcome.applied))

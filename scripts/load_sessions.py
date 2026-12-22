@@ -35,11 +35,9 @@ import datetime as dt
 import sys
 from pathlib import Path
 
-from sqlalchemy.ext.asyncio import create_async_engine
-
 from app.core.config import get_settings
 from app.domain.transform.sessions import SessionPlan, plan_sessions
-from app.infra.db.engine import resolve_async_dsn
+from app.infra.db.engine import database_engine
 from app.infra.etl.cli import (
     EXIT_OK,
     EXIT_REFUSED,
@@ -94,26 +92,25 @@ def build_plan(
 
 
 async def load(plan: SessionPlan) -> None:
-    engine = create_async_engine(resolve_async_dsn(get_settings()))
-    try:
-        async with engine.begin() as connection:
-            # `user_id_map` rather than a query written here — SQL in `scripts/`
-            # is unguarded, and a second copy of a statement that already exists
-            # in `satellites.py` is decision #43.
-            await SessionLoader(connection).load(users=await user_id_map(connection), plan=plan)
-            # **Inside the transaction, and it raises.** Reconciling after a
-            # commit reports a problem it is no longer able to undo.
-            #
-            # The loader returns nothing on purpose: what landed is read back
-            # from the five tables by this call, not counted from what was
-            # handed in.
-            result = await reconcile_sessions(connection, plan)
-            print()
-            print(result.report())
-            if not result.ok:
-                raise ReconciliationError("reconciliation failed; the load has been rolled back")
-    finally:
-        await engine.dispose()
+    async with (
+        database_engine(get_settings(), statement_timeout=None) as engine,
+        engine.begin() as connection,
+    ):
+        # `user_id_map` rather than a query written here — SQL in `scripts/`
+        # is unguarded, and a second copy of a statement that already exists
+        # in `satellites.py` is decision #43.
+        await SessionLoader(connection).load(users=await user_id_map(connection), plan=plan)
+        # **Inside the transaction, and it raises.** Reconciling after a
+        # commit reports a problem it is no longer able to undo.
+        #
+        # The loader returns nothing on purpose: what landed is read back
+        # from the five tables by this call, not counted from what was
+        # handed in.
+        result = await reconcile_sessions(connection, plan)
+        print()
+        print(result.report())
+        if not result.ok:
+            raise ReconciliationError("reconciliation failed; the load has been rolled back")
 
 
 def main() -> int:

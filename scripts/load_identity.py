@@ -21,15 +21,14 @@ import asyncio
 import sys
 from pathlib import Path
 
-from sqlalchemy.ext.asyncio import create_async_engine
-
 from app.core.config import get_settings
 from app.domain.bubble import EXPORT_TIMEZONE
 from app.domain.resolve import COUNTRY_ALIASES, LANGUAGE_ALIASES, resolve_names
 from app.domain.transform import IdentityPlan, plan_identity
 from app.domain.transform.profiles import unchosen_mentor_owners
 from app.infra.clients.bubble import JsonExportSource
-from app.infra.db.engine import resolve_async_dsn
+from app.infra.db.engine import database_engine
+from app.infra.etl.cli import configure_streams
 from app.infra.etl.loader import UserLoader
 from app.infra.etl.reconcile import reconcile_users
 from app.infra.etl.satellites import SatelliteLoader, reference_maps, user_id_map
@@ -68,58 +67,57 @@ def describe(plan: IdentityPlan) -> None:
 async def load(plan: IdentityPlan) -> int:
     """Load, reconcile, and report. Returns 0 clean, 2 if a name went unresolved."""
     unresolved = False
-    engine = create_async_engine(resolve_async_dsn(get_settings()))
-    try:
-        async with engine.begin() as connection:
-            user_loader = UserLoader(connection)
-            users_written = await user_loader.load(plan.users)
-            # Ids only, like the duplicate slugs: each got its own handle.
-            for bubble_id in user_loader.slugs_held_elsewhere:
-                print(f"   SLUG HELD ELSEWHERE, own handle given: {bubble_id}")
-            ids = await user_id_map(connection)
+    async with (
+        database_engine(get_settings(), statement_timeout=None) as engine,
+        engine.begin() as connection,
+    ):
+        user_loader = UserLoader(connection)
+        users_written = await user_loader.load(plan.users)
+        # Ids only, like the duplicate slugs: each got its own handle.
+        for bubble_id in user_loader.slugs_held_elsewhere:
+            print(f"   SLUG HELD ELSEWHERE, own handle given: {bubble_id}")
+        ids = await user_id_map(connection)
 
-            country_reference, language_reference = await reference_maps(connection)
-            countries = resolve_names(plan.country_names(), country_reference, COUNTRY_ALIASES)
-            languages = resolve_names(plan.language_names(), language_reference, LANGUAGE_ALIASES)
+        country_reference, language_reference = await reference_maps(connection)
+        countries = resolve_names(plan.country_names(), country_reference, COUNTRY_ALIASES)
+        languages = resolve_names(plan.language_names(), language_reference, LANGUAGE_ALIASES)
 
-            counts = await SatelliteLoader(connection).load(
-                users=ids,
-                profiles=plan.profiles,
-                onboarding=plan.onboarding,
-                identities=plan.identities,
-                admin_grants=plan.admin_grants,
-                countries=countries,
-                languages=languages,
-            )
+        counts = await SatelliteLoader(connection).load(
+            users=ids,
+            profiles=plan.profiles,
+            onboarding=plan.onboarding,
+            identities=plan.identities,
+            admin_grants=plan.admin_grants,
+            countries=countries,
+            languages=languages,
+        )
 
-            print(
-                f"\nloaded {users_written} users, {counts.profiles} profiles, "
-                f"{counts.languages} languages, {counts.onboarding} onboarding, "
-                f"{counts.identities} identities, {counts.admin_grants} admin grants, "
-                f"{counts.links} links"
-            )
-            for label, skipped in (
-                ("countries", counts.countries_skipped),
-                ("languages", counts.languages_skipped),
-                ("X or YouTube links (profile ids)", counts.links_skipped),
-            ):
-                if skipped:
-                    # By name, not by count: the next action is always to decide
-                    # an alias or widen a seed, and a number supports neither.
-                    # On stderr, because it is the stream that survives a caller
-                    # keeping stdout for the load summary.
-                    unresolved = True
-                    print(f"UNRESOLVED {label}: {', '.join(skipped)}", file=sys.stderr)
+        print(
+            f"\nloaded {users_written} users, {counts.profiles} profiles, "
+            f"{counts.languages} languages, {counts.onboarding} onboarding, "
+            f"{counts.identities} identities, {counts.admin_grants} admin grants, "
+            f"{counts.links} links"
+        )
+        for label, skipped in (
+            ("countries", counts.countries_skipped),
+            ("languages", counts.languages_skipped),
+            ("X or YouTube links (profile ids)", counts.links_skipped),
+        ):
+            if skipped:
+                # By name, not by count: the next action is always to decide
+                # an alias or widen a seed, and a number supports neither.
+                # On stderr, because it is the stream that survives a caller
+                # keeping stdout for the load summary.
+                unresolved = True
+                print(f"UNRESOLVED {label}: {', '.join(skipped)}", file=sys.stderr)
 
-            result = await reconcile_users(connection, plan.users)
-            print(result.report())
-            if not result.ok:
-                # Raised inside the transaction, so a failed reconciliation rolls
-                # the load back. Reconciling after a commit could only report a
-                # problem it was no longer able to undo.
-                raise RuntimeError("reconciliation failed; rolling back")
-    finally:
-        await engine.dispose()
+        result = await reconcile_users(connection, plan.users)
+        print(result.report())
+        if not result.ok:
+            # Raised inside the transaction, so a failed reconciliation rolls
+            # the load back. Reconciling after a commit could only report a
+            # problem it was no longer able to undo.
+            raise RuntimeError("reconciliation failed; rolling back")
 
     if unresolved:
         # The load committed and is correct as far as it goes — skipping an
@@ -174,9 +172,7 @@ def main() -> int:
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
 
-    # Bubble field names contain emoji, and a Windows console defaults to cp1252.
-    for stream in (sys.stdout, sys.stderr):
-        stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+    configure_streams()
 
     return asyncio.run(run(args))
 

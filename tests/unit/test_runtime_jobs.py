@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+from tests.script_fakes import FakeEngine, patch_engine
 
 from app.infra.jobs.runner import JobResult, RuntimeJobs, UnknownRuntimeJobError
 
@@ -66,10 +67,6 @@ async def test_the_refresh_job_runs_on_the_configured_booking_window(
 
     seen: dict[str, Any] = {}
 
-    class Engine:
-        async def dispose(self) -> None:
-            return None
-
     class AsyncNull:
         async def __aenter__(self) -> object:
             return object()
@@ -81,7 +78,7 @@ async def test_the_refresh_job_runs_on_the_configured_booking_window(
         seen.update(kwargs)
         return {"refreshed": 0}
 
-    monkeypatch.setattr(runner, "create_database_engine", lambda _s: Engine())
+    patch_engine(monkeypatch, FakeEngine())
     monkeypatch.setattr(runner, "create_session_factory", lambda _e: lambda: AsyncNull())
     monkeypatch.setattr(runner, "free_busy_reader", lambda *_a, **_k: None)
     monkeypatch.setattr(runner, "refresh_next_available", fake_refresh)

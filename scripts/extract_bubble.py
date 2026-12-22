@@ -48,6 +48,7 @@ import httpx
 from app.core.config import get_settings
 from app.domain.bubble import EXPORT_TIMEZONE, REDACTED_FIELDS
 from app.infra.clients.bubble import BubbleApiSource, BubbleSourceError, JsonExportSource
+from app.infra.etl.cli import configure_streams
 
 DEFAULT_OUTPUT = Path("data/bubble")
 
@@ -124,13 +125,7 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    # Bubble field names contain emoji — `👥Role`, `Admin 🎩`. A Windows console
-    # defaults to cp1252 and raises UnicodeEncodeError on the first one, which
-    # kills a diagnostic run halfway through its own output. `backslashreplace`
-    # degrades an unrenderable character to an escape rather than losing it, so
-    # the key is still identifiable on a terminal that cannot draw it.
-    for stream in (sys.stdout, sys.stderr):
-        stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+    configure_streams()
 
     try:
         for source in open_source(args):

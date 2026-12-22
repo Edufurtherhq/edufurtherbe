@@ -39,12 +39,10 @@ import datetime as dt
 import sys
 from pathlib import Path
 
-from sqlalchemy.ext.asyncio import create_async_engine
-
 from app.core.config import get_settings
 from app.domain.credits import CreditLadder, credit_ladder
 from app.domain.transform.credits import CreditPlan, plan_opening_balances
-from app.infra.db.engine import resolve_async_dsn
+from app.infra.db.engine import database_engine
 from app.infra.etl.cli import (
     EXIT_OK,
     EXIT_REFUSED,
@@ -67,12 +65,11 @@ async def build_plan(
     stops here has touched nothing.
     """
     source = open_export(directory)
-    engine = create_async_engine(resolve_async_dsn(get_settings()))
-    try:
-        async with engine.connect() as connection:
-            finished = await finished_onboarding(connection)
-    finally:
-        await engine.dispose()
+    async with (
+        database_engine(get_settings(), statement_timeout=None) as engine,
+        engine.connect() as connection,
+    ):
+        finished = await finished_onboarding(connection)
 
     return plan_opening_balances(
         list(source.read(thing)), cutover=cutover, ladder=ladder, finished=finished
@@ -80,20 +77,19 @@ async def build_plan(
 
 
 async def load(plan: CreditPlan, *, ladder: CreditLadder) -> None:
-    engine = create_async_engine(resolve_async_dsn(get_settings()))
-    try:
-        async with engine.begin() as connection:
-            await CreditLoader(connection, ladder=ladder).load(plan)
-            # **Inside the transaction, and it raises.** Reconciling after a
-            # commit reports a problem it is no longer able to undo.
-            result = await reconcile_credits(connection, plan)
-            print()
-            print(result.report())
-            if not result.ok:
-                message = "reconciliation failed; the load has been rolled back"
-                raise ReconciliationError(message)
-    finally:
-        await engine.dispose()
+    async with (
+        database_engine(get_settings(), statement_timeout=None) as engine,
+        engine.begin() as connection,
+    ):
+        await CreditLoader(connection, ladder=ladder).load(plan)
+        # **Inside the transaction, and it raises.** Reconciling after a
+        # commit reports a problem it is no longer able to undo.
+        result = await reconcile_credits(connection, plan)
+        print()
+        print(result.report())
+        if not result.ok:
+            message = "reconciliation failed; the load has been rolled back"
+            raise ReconciliationError(message)
 
 
 def main() -> int:

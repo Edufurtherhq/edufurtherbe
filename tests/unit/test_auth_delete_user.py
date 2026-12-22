@@ -7,6 +7,7 @@ from uuid import uuid4
 
 import httpx
 import pytest
+from tests.script_fakes import FakeEngine, patch_engine
 
 from app.core.config import Settings
 from app.infra.auth.admin import AdminApiError, SupabaseAdminClient
@@ -120,7 +121,7 @@ async def test_the_job_hands_the_purge_the_analytics_sink_only_while_analytics_i
     monkeypatch.setattr(runner, "purge_due_accounts", purge_due_accounts)
     monkeypatch.setattr(runner, "auth_admin_for", lambda _s: object())
     monkeypatch.setattr(runner, "image_storage_for", lambda _s, _c: object())
-    monkeypatch.setattr(runner, "create_database_engine", lambda _s: _Engine())
+    patch_engine(monkeypatch, FakeEngine())
     settings = Settings(
         _env_file=None,
         analytics_enabled=analytics_on,
@@ -132,8 +133,3 @@ async def test_the_job_hands_the_purge_the_analytics_sink_only_while_analytics_i
 
     assert isinstance(handed["analytics"], PostHogSink) is analytics_on
     assert (handed["analytics"] is None) is not analytics_on
-
-
-class _Engine:
-    async def dispose(self) -> None:
-        return None
