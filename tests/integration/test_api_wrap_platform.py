@@ -71,7 +71,8 @@ class Day:
 async def day(db_engine: AsyncEngine) -> AsyncIterator[Day]:
     async with db_engine.connect() as conn:
         used = set((await conn.execute(text("SELECT year FROM wrap_editions"))).scalars().all())
-    year = random.choice([y for y in range(2021, 2101) if y not in used])  # noqa: S311
+    # Below the path's 2100 cap, so `year + 1` is a valid year with no edition.
+    year = random.choice([y for y in range(2021, 2100) if y not in used])  # noqa: S311
     start = dt.datetime(1980, 1, 1, tzinfo=dt.UTC) + dt.timedelta(
         days=random.randrange(10_000)  # noqa: S311
     )
