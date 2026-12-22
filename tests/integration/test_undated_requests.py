@@ -15,7 +15,8 @@ import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.integration.helpers.api_response_deadline import a_request, status_of, sweep
+from tests.integration.helpers.api_response_deadline import a_request, sweep
+from tests.integration.helpers.api_session_door import status_of
 
 from conftest import A_REASON, api_token, bearer
 

@@ -81,10 +81,6 @@ async def a_confirmed_session(
     }
 
 
-def join_url(session: dict[str, Any]) -> str:
-    return f"/api/v1/sessions/{session['id']}/join"
-
-
 async def settle(engine: AsyncEngine) -> int:
     """Run the sweep the way the script does — its own session, then commit."""
     async with async_sessionmaker(engine, expire_on_commit=False)() as session:

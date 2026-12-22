@@ -19,10 +19,11 @@ import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.integration.helpers.api_attendance import a_confirmed_session, join_url, settle
+from tests.integration.helpers.api_attendance import a_confirmed_session, settle
 from tests.integration.helpers.api_cancellation_refunds import cancel
 from tests.integration.helpers.api_credit_refunds import balance_of
 from tests.integration.helpers.api_reminder_callback import a_pending_request
+from tests.integration.helpers.entry_trouble import join_url
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 

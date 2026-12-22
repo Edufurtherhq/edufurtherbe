@@ -20,22 +20,12 @@ import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
+from tests.integration.helpers.api_session_door import status_of
 from tests.integration.helpers.api_session_transitions import a_booking, url
 
 from conftest import A_REASON, add_user, api_token, bearer
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
-
-
-async def status_of(engine: AsyncEngine, session_id: str) -> str:
-    async with engine.connect() as conn:
-        return str(
-            (
-                await conn.execute(
-                    text("SELECT status FROM sessions WHERE id = :i"), {"i": session_id}
-                )
-            ).scalar_one()
-        )
 
 
 async def events_of(client: httpx.AsyncClient, session: dict[str, Any]) -> list[dict[str, Any]]:

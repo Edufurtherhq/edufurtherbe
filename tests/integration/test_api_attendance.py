@@ -22,7 +22,9 @@ import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
-from tests.integration.helpers.api_attendance import a_confirmed_session, join_url, settle
+from tests.integration.helpers.api_attendance import a_confirmed_session, settle
+from tests.integration.helpers.api_session_door import status_of
+from tests.integration.helpers.entry_trouble import join_url
 
 from app.core.config import Settings
 from app.domain.attendance import JOIN_CLOSES, outcome
@@ -53,17 +55,6 @@ async def attendance(engine: AsyncEngine, session_id: str) -> dict[str, dict[str
             .all()
         )
     return {row["role"]: dict(row) for row in rows}
-
-
-async def status_of(engine: AsyncEngine, session_id: str) -> str:
-    async with engine.connect() as conn:
-        return str(
-            (
-                await conn.execute(
-                    text("SELECT status FROM sessions WHERE id = :i"), {"i": session_id}
-                )
-            ).scalar_one()
-        )
 
 
 # --------------------------------------------------------------------------

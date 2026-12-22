@@ -81,17 +81,6 @@ async def sweep(engine: AsyncEngine) -> int:
     return expired
 
 
-async def status_of(engine: AsyncEngine, session_id: str) -> str:
-    async with engine.connect() as conn:
-        return str(
-            (
-                await conn.execute(
-                    text("SELECT status FROM sessions WHERE id = :i"), {"i": session_id}
-                )
-            ).scalar_one()
-        )
-
-
 async def make_overdue(engine: AsyncEngine, session_id: str) -> None:
     async with engine.begin() as conn:
         await conn.execute(

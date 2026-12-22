@@ -8,8 +8,6 @@ bookable-first (#220).
 
 from __future__ import annotations
 
-from uuid import UUID
-
 import httpx
 import pytest
 from sqlalchemy import text
@@ -20,6 +18,7 @@ from tests.integration.factories import (
     make_bookable_mentor,
     make_public_mentor,
 )
+from tests.integration.helpers.api_mentor_search import set_headline
 
 pytestmark = [pytest.mark.db, pytest.mark.anyio]
 
@@ -30,14 +29,6 @@ async def ids(client: httpx.AsyncClient, query: str) -> list[str]:
     response = await client.get(URL, params={"q": query})
     assert response.status_code == 200, response.text
     return [row["id"] for row in response.json()["data"]]
-
-
-async def set_headline(engine: AsyncEngine, mentor: UUID, headline: str) -> None:
-    async with engine.begin() as conn:
-        await conn.execute(
-            text("UPDATE mentor_profiles SET headline = :h WHERE user_id = :u"),
-            {"u": mentor, "h": headline},
-        )
 
 
 async def test_a_half_typed_school_finds_the_mentor(

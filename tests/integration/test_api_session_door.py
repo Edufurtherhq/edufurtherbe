@@ -27,6 +27,7 @@ from tests.integration.helpers.api_meeting_provisioning import (
     venue_of,
 )
 from tests.integration.helpers.api_session_door import attendance_of, status_of
+from tests.integration.helpers.entry_trouble import door_url
 from tests.integration.meeting_fakes import FakeCalendar, FakeDoor
 
 from app.core.config import Settings
@@ -52,10 +53,6 @@ pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 # but with margins this wide no plausible skew can move a result, which is the
 # condition that blind spot names as safe.
 # --------------------------------------------------------------------------
-
-
-def door_url(session: dict[str, Any]) -> str:
-    return f"/api/v1/sessions/{session['id']}/door"
 
 
 @pytest.mark.usefixtures("door")

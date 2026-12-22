@@ -21,15 +21,11 @@ from tests.integration.factories import (
     make_bookable_mentor,
     make_public_mentor,
 )
-from tests.integration.helpers.mentor_owner_view import a_stranger, auth_of
+from tests.integration.helpers.mentor_owner_view import a_stranger, auth_of, url
 
 from app.api.schemas.common import MAX_PAGE_SIZE
 
 pytestmark = [pytest.mark.db, pytest.mark.anyio]
-
-
-def url(handle: object, tail: str = "") -> str:
-    return f"/api/v1/mentors/{handle}{tail}"
 
 
 async def on_explore(client: httpx.AsyncClient, mentor: UUID) -> dict[str, object] | None:

@@ -13,11 +13,11 @@ import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
+from tests.integration.helpers.api_credit_refunds import balance_of
 from tests.integration.helpers.api_referrals import (
     CLAIM,
     COMPLETE,
     REFERRALS,
-    balance_of,
     invite,
     seed,
     unlocks_of,

@@ -25,9 +25,9 @@ from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 from tests.integration.helpers.api_response_deadline import (
     a_request,
     make_overdue,
-    status_of,
     sweep,
 )
+from tests.integration.helpers.api_session_door import status_of
 
 from app.infra.db.session_writer import expire_requests
 from conftest import add_user, api_token, bearer, fund_by_auth
