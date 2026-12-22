@@ -14,6 +14,7 @@ from pydantic import StringConstraints
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps.core import CreditAdminDep, LadderDep, SessionDep
+from app.api.deps.pagination import NextCursor
 from app.api.schemas.admin_credits import AdminMenteeRead, CreditEntryRead
 from app.api.schemas.common import (
     MAX_QUERY_LENGTH,
@@ -94,7 +95,7 @@ async def credit_log(
     type: Annotated[  # noqa: A002 - the published query parameter
         CreditLogFilter, Query(description="Which entries: the log's chips.")
     ] = "all",
-    cursor: Annotated[str | None, Query(description="From a previous `next_cursor`.")] = None,
+    cursor: NextCursor = None,
     mentee_id: Annotated[
         uuid.UUID | None, Query(description="One mentee's entries: their history's next page.")
     ] = None,

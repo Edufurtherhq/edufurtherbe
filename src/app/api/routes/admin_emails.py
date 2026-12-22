@@ -6,7 +6,7 @@ from typing import Any
 
 from fastapi import APIRouter, Response, status
 
-from app.api.deps import PRIVATE_NO_STORE
+from app.api.deps import private_no_store
 from app.api.deps.admin_emails import (
     AdminEmailDep,
     AdminEmailListDep,
@@ -40,7 +40,7 @@ NOT_FOUND: dict[int | str, dict[str, Any]] = {
     responses=ADMIN_RESPONSES,
 )
 async def admin_emails(page: AdminEmailListDep, response: Response) -> Page[EmailListItem]:
-    response.headers["Cache-Control"] = PRIVATE_NO_STORE
+    private_no_store(response)
     return page
 
 
@@ -58,7 +58,7 @@ async def admin_emails(page: AdminEmailListDep, response: Response) -> Page[Emai
     responses={**ADMIN_RESPONSES, **NOT_FOUND},
 )
 async def admin_email(email: AdminEmailDep, response: Response) -> EmailDetailRead:
-    response.headers["Cache-Control"] = PRIVATE_NO_STORE
+    private_no_store(response)
     return email
 
 
@@ -92,7 +92,7 @@ async def admin_email(email: AdminEmailDep, response: Response) -> EmailDetailRe
     },
 )
 async def save_admin_email(email: AdminEmailSaveDep, response: Response) -> EmailDetailRead:
-    response.headers["Cache-Control"] = PRIVATE_NO_STORE
+    private_no_store(response)
     return email
 
 
@@ -110,5 +110,5 @@ async def save_admin_email(email: AdminEmailSaveDep, response: Response) -> Emai
 async def admin_email_values(
     values: AdminEmailValuesDep, response: Response
 ) -> Page[EmailValueRead]:
-    response.headers["Cache-Control"] = PRIVATE_NO_STORE
+    private_no_store(response)
     return values

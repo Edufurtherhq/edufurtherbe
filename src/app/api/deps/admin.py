@@ -26,6 +26,7 @@ from app.api.deps.core import (
     _configured,
     claim_idempotency_key,
 )
+from app.api.deps.pagination import NextCursor, PageLimit, QueueLimit, queue_limit
 from app.api.schemas.admin import (
     AdminNoteWrite,
     BulkDecisionWrite,
@@ -37,7 +38,6 @@ from app.api.schemas.admin import (
 )
 from app.api.schemas.admin_credits import AdminCreditGrantWrite
 from app.api.schemas.common import (
-    MAX_PAGE_SIZE,
     clamp_limit,
     decode_cursor,
     encode_cursor,
@@ -159,11 +159,11 @@ async def granted_admin_credits(
 async def admin_grant_history(
     _: CreditAdminDep,
     session: SessionDep,
-    # `le=MAX_PAGE_SIZE`, not the `le=200` the offset-paged admin queues use:
+    # `PageLimit`, not the `QueueLimit` the offset-paged admin queues use:
     # this one goes through `clamp_limit`, which caps at 50, so publishing 200
     # would advertise a bound the endpoint never satisfies.
-    limit: Annotated[int | None, Query(ge=1, le=MAX_PAGE_SIZE)] = None,
-    cursor: Annotated[str | None, Query(description="From a previous `next_cursor`.")] = None,
+    limit: PageLimit = None,
+    cursor: NextCursor = None,
     granted_by: Annotated[
         uuid.UUID | None,
         Query(description="Narrow to one admin's grants."),
@@ -203,9 +203,9 @@ AdminGrantHistoryDep = Annotated[
 async def pending_institution_rows(
     _: CatalogueAdminDep,
     session: SessionDep,
-    limit: Annotated[int | None, Query(ge=1, le=200)] = None,
+    limit: QueueLimit = None,
 ) -> list[dict[str, Any]]:
-    return await pending_institutions(session, limit=min(limit or 50, 200))
+    return await pending_institutions(session, limit=queue_limit(limit))
 
 
 async def approved_institution(
@@ -228,9 +228,9 @@ async def merged_institution(
 
 
 async def pending_mentor_rows(
-    _: QueueViewerDep, session: SessionDep, limit: Annotated[int | None, Query(ge=1, le=200)] = None
+    _: QueueViewerDep, session: SessionDep, limit: QueueLimit = None
 ) -> list[dict[str, Any]]:
-    return await pending_mentors(session, limit=min(limit or 50, 200))
+    return await pending_mentors(session, limit=queue_limit(limit))
 
 
 async def decided_mentor(
@@ -322,7 +322,7 @@ async def mentor_history(
     user_id: UUID,
     _: QueueViewerDep,
     session: SessionDep,
-    limit: Annotated[int | None, Query(ge=1, le=200)] = None,
+    limit: QueueLimit = None,
     status: Annotated[
         list[MentorStatusType] | None,
         Query(description="Repeat to widen: `?status=approved&status=declined`."),
@@ -350,7 +350,7 @@ async def mentor_history(
     return await history(
         session,
         user_id,
-        limit=min(limit or 50, 200),
+        limit=queue_limit(limit),
         kinds=status or (),
         since=since,
         until=until,

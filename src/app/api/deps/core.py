@@ -16,7 +16,7 @@ from typing import Annotated, Any
 from uuid import UUID
 
 import httpx
-from fastapi import Depends, Header, Request, status
+from fastapi import Depends, Header, Request, Response, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import text
 from sqlalchemy.dialects import postgresql
@@ -93,6 +93,11 @@ def within_window(
     if first_refusal and on_first_refusal is not None:
         on_first_refusal()
     raise RateLimitedError(refusal, retry_after_seconds=window.retry_after(now))
+
+
+def private_no_store(response: Response) -> None:
+    """Mark `response` as only its caller's to hold (`PRIVATE_NO_STORE`)."""
+    response.headers["Cache-Control"] = PRIVATE_NO_STORE
 
 
 def within_keyed_window(windows: KeyedSlidingWindows, key: Hashable, refusal: str) -> None:

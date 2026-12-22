@@ -464,7 +464,41 @@ class ReviewTopicRead(SessionTypeRefRead):
         return cls.of(row["session_type_id"], row["session_type_name"])
 
 
-class MentorReviewRead(BaseModel):
+class ReviewBaseRead(BaseModel):
+    """What every read of a review shares: its words and its byline. Never
+    published on its own; the public list (`MentorReviewRead`), the subject's
+    (`OwnReviewRead`) and the moderator's (`ModeratedReviewRead`) extend it.
+
+    **The byline is a first name and an initial**, never a surname, on every
+    one of them.
+    """
+
+    id: UUID
+    created_at: datetime
+    public_review: str
+    author_first_name: str | None = None
+    author_last_initial: str | None = None
+    author_institution: str | None = None
+    #: The reviewer has deleted their account (#212). The review stays — it was
+    #: earned, and it is in `reviews.count` — but every `author_*` field is
+    #: null. Label it ("Deleted user") rather than rendering an empty byline.
+    author_deleted: bool = False
+
+    @staticmethod
+    def base_of(row: dict[str, Any]) -> dict[str, Any]:
+        """The shared fields from a row selected with `review_authors`' columns."""
+        return {
+            "id": row["id"],
+            "created_at": row["created_at"],
+            "public_review": row["public_review"],
+            "author_first_name": row["author_first_name"],
+            "author_last_initial": row["author_last_initial"],
+            "author_institution": row["author_institution"],
+            "author_deleted": bool(row["author_deleted"]),
+        }
+
+
+class MentorReviewRead(ReviewBaseRead):
     """One review on a mentor's public profile.
 
     **The author is a first name and an initial**, never a surname — the
@@ -476,21 +510,11 @@ class MentorReviewRead(BaseModel):
     about the platform and the mentor never sees it.
     """
 
-    id: UUID
-    created_at: datetime
-    public_review: str
     #: This review's own stars. **Null on a review written before they existed.**
     overall_rating: int | None = None
     #: The `X/5` badge beside this review: its `overall_rating`, or its
     #: `valuable_rating` when it has none — `review_stats.review_value()`.
     session_value: int
-    author_first_name: str | None = None
-    author_last_initial: str | None = None
-    author_institution: str | None = None
-    #: The reviewer has deleted their account. The review stays — it was earned,
-    #: and it is in `reviews.count` — but every `author_*` field is null. Label
-    #: it ("Deleted user") rather than rendering an empty byline.
-    author_deleted: bool = False
     #: The offering the reviewed session was booked as. **Null for a migrated
     #: review**: the legacy review had no link to a session, so nothing records
     #: what it was about.
@@ -509,15 +533,9 @@ class MentorReviewRead(BaseModel):
     @classmethod
     def from_row(cls, row: dict[str, Any]) -> MentorReviewRead:
         return cls(
-            id=row["id"],
-            created_at=row["created_at"],
-            public_review=str(row["public_review"]),
+            **cls.base_of(row),
             overall_rating=row["overall_rating"],
             session_value=int(row["session_value"]),
-            author_first_name=row["author_first_name"],
-            author_last_initial=row["author_last_initial"],
-            author_institution=row["author_institution"],
-            author_deleted=bool(row["author_deleted"]),
             session_type=ReviewTopicRead.from_row(row),
             service_offerings=[ServiceOfferingRead(**o) for o in row["service_offerings"]],
         )

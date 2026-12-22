@@ -24,9 +24,9 @@ from app.api.deps.core import (
     window_out_of_range,
 )
 from app.api.deps.files import too_large
+from app.api.deps.pagination import NextCursor, PageLimit
 from app.api.schemas.common import (
     LOOKUP_PAGE_SIZE,
-    MAX_PAGE_SIZE,
     StorableText,
     clamp_limit,
     decode_cursor,
@@ -142,7 +142,7 @@ from app.infra.storage.supabase import SupabaseStorage
 async def institution_results(
     session: SessionDep,
     q: Annotated[str, Query(description="What the user has typed so far."), StorableText] = "",
-    limit: Annotated[int | None, Query(ge=1, le=MAX_PAGE_SIZE)] = None,
+    limit: PageLimit = None,
 ) -> list[dict[str, Any]]:
     """Institutions matching ``q``. Declares its own query parameters, so they
     still appear in the OpenAPI schema exactly as if the route named them."""
@@ -157,7 +157,7 @@ async def lookup_page(
     catalogue: Annotated[str, Path(description="Which catalogue to list.")],
     q: Annotated[str | None, Query(description="Filter by display name."), StorableText] = None,
     limit: Annotated[int | None, Query(ge=1, le=LOOKUP_PAGE_SIZE)] = None,
-    cursor: Annotated[str | None, Query(description="From a previous `next_cursor`.")] = None,
+    cursor: NextCursor = None,
     common: Annotated[bool, Query(description="Only the common set — `languages` only.")] = False,
 ) -> tuple[list[dict[str, Any]], bool]:
     """One page of a lookup catalogue, and whether another follows."""

@@ -13,7 +13,7 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Response, status
 
-from app.api.deps.core import PRIVATE_NO_STORE
+from app.api.deps.core import private_no_store
 from app.api.deps.push import PushConfigDep, PushStatusDep, SubscribedDep, UnsubscribedDep
 from app.api.errors import UNAUTHORISED
 from app.api.schemas.push import PushConfigRead, PushSubscriptionStatus
@@ -87,7 +87,7 @@ async def subscribe_browser(done: SubscribedDep, response: Response) -> PushSubs
     if not done.created:
         response.status_code = status.HTTP_200_OK
     response.headers["Location"] = f"{SUBS}?endpoint={quote(done.endpoint, safe='')}"
-    response.headers["Cache-Control"] = PRIVATE_NO_STORE
+    private_no_store(response)
     return PushSubscriptionStatus(subscribed=True)
 
 
@@ -115,5 +115,5 @@ async def unsubscribe_browser(_: UnsubscribedDep) -> None:
     responses=UNAUTHORISED | INVALID_ENDPOINT,
 )
 async def read_push_status(state: PushStatusDep, response: Response) -> PushSubscriptionStatus:
-    response.headers["Cache-Control"] = PRIVATE_NO_STORE
+    private_no_store(response)
     return state

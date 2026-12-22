@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Response, status
 
-from app.api.deps import PRIVATE_NO_STORE, OwnMenteeStatsDep
+from app.api.deps import OwnMenteeStatsDep, private_no_store
 from app.api.schemas.mentee_stats import MenteeStatsRead
 
 router = APIRouter(prefix="/api/v1/me/mentee-stats", tags=["mentee-stats"])
@@ -36,5 +36,5 @@ RESPONSES: dict[int | str, dict[str, str]] = {
     responses=RESPONSES,
 )
 async def read_own_mentee_stats(figures: OwnMenteeStatsDep, response: Response) -> MenteeStatsRead:
-    response.headers["Cache-Control"] = PRIVATE_NO_STORE
+    private_no_store(response)
     return MenteeStatsRead.of(figures)

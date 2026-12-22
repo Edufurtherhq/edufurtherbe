@@ -10,13 +10,13 @@ from __future__ import annotations
 from fastapi import APIRouter, Response, status
 
 from app.api.deps import (
-    PRIVATE_NO_STORE,
     AuthoredReviewDep,
     AuthoredReviewsDep,
     EditedReviewDep,
     MentorRelationshipDep,
     ReviewableSessionsDep,
     WrittenReviewDep,
+    private_no_store,
 )
 from app.api.schemas.common import Page
 from app.api.schemas.reviews import (
@@ -145,7 +145,7 @@ async def list_reviewable_sessions(
 async def read_mentor_relationship(
     relationship: MentorRelationshipDep, response: Response
 ) -> MentorRelationshipRead:
-    response.headers["Cache-Control"] = PRIVATE_NO_STORE
+    private_no_store(response)
     return MentorRelationshipRead.model_validate(relationship)
 
 

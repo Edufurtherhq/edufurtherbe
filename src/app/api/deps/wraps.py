@@ -188,6 +188,11 @@ async def _answer(session: AsyncSession, own: OwnLetter, row: MentorWrapState) -
     return WrapStateRead.model_validate(payload)
 
 
+#: The state patch's field-error pointer and wording, each said twice below.
+_QUIZ_ANSWER = "/quiz_answer"
+_NOT_A_SCENE = "not one of this letter's scenes"
+
+
 async def patched_state(
     body: WrapStatePatch, own: OwnLetterDep, session: SessionDep
 ) -> WrapStateRead:
@@ -196,18 +201,18 @@ async def patched_state(
     shown = scenes(letter.wrap.figures, letter.wrap.doc, letter.flags, letter.hidden)
     problems: list[tuple[str, str]] = []
     if body.last_scene_key is not None and body.last_scene_key not in shown:
-        problems.append(("/last_scene_key", "not one of this letter's scenes"))
+        problems.append(("/last_scene_key", _NOT_A_SCENE))
     quiz = None
     if body.quiz_answer is not None:
         if not letter.flags["quizzes"]:
-            problems.append(("/quiz_answer", "quizzes are switched off"))
+            problems.append((_QUIZ_ANSWER, "quizzes are switched off"))
         elif body.quiz_answer.scene_key not in shown:
-            problems.append(("/quiz_answer/scene_key", "not one of this letter's scenes"))
+            problems.append((f"{_QUIZ_ANSWER}/scene_key", _NOT_A_SCENE))
         else:
             try:
                 answer = quiz_answer(body.quiz_answer.scene_key, body.quiz_answer.answer)
             except WrapRuleError as exc:
-                problems.append(("/quiz_answer", str(exc)))
+                problems.append((_QUIZ_ANSWER, str(exc)))
             else:
                 quiz = (body.quiz_answer.scene_key, answer)
     if body.last_scene_key is None and body.quiz_answer is None and not body.banner_dismissed:

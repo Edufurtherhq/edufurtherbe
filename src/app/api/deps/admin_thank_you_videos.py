@@ -33,9 +33,9 @@ from uuid import UUID
 from fastapi import Body, Depends, Query, Request
 
 from app.api.deps.core import SessionDep, require_admin
+from app.api.deps.pagination import PageLimit, PreviousPageCursor
 from app.api.deps.thank_you_videos import video_host
 from app.api.schemas.common import (
-    MAX_PAGE_SIZE,
     Page,
     clamp_limit,
     decode_id_cursor,
@@ -85,10 +85,8 @@ async def admin_thank_you_videos(
     status: Annotated[
         ThankYouInviteStatus | None, Query(description="Only invites in this status.")
     ] = None,
-    limit: Annotated[int | None, Query(ge=1, le=MAX_PAGE_SIZE)] = None,
-    cursor: Annotated[
-        str | None, Query(description="`next_cursor` from the previous page.")
-    ] = None,
+    limit: PageLimit = None,
+    cursor: PreviousPageCursor = None,
 ) -> Page[AdminThankYouVideoRead]:
     rows, has_more = await list_invites(
         session,

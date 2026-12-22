@@ -24,8 +24,8 @@ from app.api.deps.core import (
     claim_idempotency_key,
     logger,
 )
+from app.api.deps.pagination import PageCursor, PageLimit
 from app.api.schemas.common import (
-    MAX_PAGE_SIZE,
     clamp_limit,
     decode_session_cursor,
     encode_session_cursor,
@@ -119,8 +119,8 @@ async def target_sessions(
     user_id: TargetUserDep,
     user: CurrentUserDep,
     session: SessionDep,
-    cursor: Annotated[str | None, Query()] = None,
-    limit: Annotated[int | None, Query(ge=1, le=MAX_PAGE_SIZE)] = None,
+    cursor: PageCursor = None,
+    limit: PageLimit = None,
     from_: Annotated[
         dt.date | None,
         Query(

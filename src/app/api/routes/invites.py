@@ -15,7 +15,7 @@ preview never dead-end (owner, 2026-10-15).
 from fastapi import APIRouter, Response
 
 from app.api.deps import InviterDep
-from app.api.deps.core import PRIVATE_NO_STORE
+from app.api.deps.core import private_no_store
 from app.api.schemas.referrals import InviteLookupRead, InviterRead
 
 router = APIRouter(prefix="/api/v1/invites", tags=["referrals"])
@@ -42,7 +42,7 @@ router = APIRouter(prefix="/api/v1/invites", tags=["referrals"])
     ),
 )
 async def look_up_invite(inviter: InviterDep, response: Response) -> InviteLookupRead:
-    response.headers["Cache-Control"] = PRIVATE_NO_STORE
+    private_no_store(response)
     if inviter is None:
         return InviteLookupRead(inviter=None)
     return InviteLookupRead(
