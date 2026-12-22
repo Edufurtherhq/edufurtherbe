@@ -82,6 +82,7 @@ import yaml
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.core.config import Settings, get_settings
+from app.domain.availability import utc_midnight
 from app.domain.enums import WrapAudience, WrapKind, WrapStatus
 from app.domain.mentor_stats import Window
 from app.domain.spreadsheets import safe_cell
@@ -132,7 +133,7 @@ def _argument[T](check: Callable[[str], T]) -> Callable[[str], T]:
 
 def _utc_day(value: str) -> dt.datetime:
     """``YYYY-MM-DD`` as the start of that day in UTC."""
-    return dt.datetime.combine(dt.date.fromisoformat(value), dt.time(), tzinfo=dt.UTC)
+    return utc_midnight(dt.date.fromisoformat(value))
 
 
 def describe(edition: WrapEdition) -> list[str]:

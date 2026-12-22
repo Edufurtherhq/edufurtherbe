@@ -174,7 +174,7 @@ JOIN_CLOSES = dt.timedelta(minutes=15)
 
 def session_ends_at(starts_at: dt.datetime, duration_minutes: int) -> dt.datetime:
     """When a session is over: the room closes, the door shuts, and no arrival
-    is recorded after it. One definition, because three places needed it."""
+    is recorded after it."""
     return starts_at + dt.timedelta(minutes=duration_minutes)
 
 

@@ -13,14 +13,14 @@ import datetime as dt
 import hashlib
 import hmac
 import re
-from typing import NamedTuple
 from urllib.parse import urlsplit
 from uuid import UUID
 
 from app.domain.activity import ACTIVITY_TZ, activity_day
 from app.domain.availability import local_day_start
 from app.domain.enums import LinkVia
-from app.domain.mentor_stats import Window
+from app.domain.instants import require_aware
+from app.domain.mentor_stats import DaySpan, Window
 
 #: How long a visitor key is: one HMAC-SHA256 digest.
 VISITOR_KEY_BYTES = 32
@@ -32,17 +32,9 @@ MAX_REFERRER_HOST = 253
 TOP_REFERRERS = 10
 
 
-class DaySpan(NamedTuple):
-    """UTC days `[since, until)`: `since` is inside, `until` is not."""
-
-    since: dt.date
-    until: dt.date
-
-
 def _first_day_from(instant: dt.datetime) -> dt.date:
     """The first activity day whose midnight is at or after ``instant``."""
-    if instant.tzinfo is None:
-        raise ValueError("instant must be timezone-aware")
+    require_aware(instant, "instant must be timezone-aware")
     day = activity_day(instant)
     starts = local_day_start(day, ACTIVITY_TZ)
     return day if starts == instant else day + dt.timedelta(days=1)

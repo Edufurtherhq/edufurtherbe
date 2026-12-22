@@ -22,7 +22,7 @@ import datetime as dt
 from collections.abc import Iterable
 
 from app.domain.attendance import JOIN_LEAD_CEILING, PRESENCE_RECORDS_PATIENCE
-from app.domain.availability import SESSION_DURATION_MINUTES
+from app.domain.availability import LONGEST_SESSION
 
 __all__ = ["LONGEST_STAY", "Interval", "co_present_minutes", "stay_minutes"]
 
@@ -33,11 +33,7 @@ Interval = tuple[dt.datetime, dt.datetime]
 #: door opens before the start, through the longest session, to the end of the
 #: patience, when records stop being read. **A bound on one record, not a cap
 #: on minutes** (decision 281): a longer one is unreadable, never clipped.
-LONGEST_STAY = (
-    JOIN_LEAD_CEILING
-    + dt.timedelta(minutes=SESSION_DURATION_MINUTES[1])
-    + PRESENCE_RECORDS_PATIENCE
-)
+LONGEST_STAY = JOIN_LEAD_CEILING + LONGEST_SESSION + PRESENCE_RECORDS_PATIENCE
 
 
 def _joined(stays: Iterable[Interval]) -> list[Interval]:

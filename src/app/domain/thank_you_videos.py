@@ -35,8 +35,10 @@ from urllib.parse import quote, urlsplit
 from uuid import UUID
 
 from app.core.config import URL_SAFE_CHARACTERS
+from app.domain.availability import utc_midnight
 from app.domain.email_values import counted
 from app.domain.enums import ThankYouInviteStatus, UploadRefusal
+from app.domain.instants import require_aware
 from app.domain.messages import app_url
 
 __all__ = [
@@ -120,8 +122,7 @@ class PairStats:
 def window_start(now: dt.datetime, months: int) -> dt.datetime:
     """``now`` less ``months`` calendar months, the day clamped to the month's
     last (31 August less 6 months is 28 or 29 February)."""
-    if now.tzinfo is None:
-        raise ValueError("now must be timezone-aware")
+    require_aware(now, "now must be timezone-aware")
     if months < 1:
         raise ValueError("the window is at least one month")
     year, month = divmod(now.year * 12 + now.month - 1 - months, 12)
@@ -225,7 +226,7 @@ def session_facts(sessions: int, minutes: int) -> dict[str, str]:
 
 def end_of_day(day: dt.date) -> dt.datetime:
     """The instant ``day`` ends in UTC: an invite expiring then works all that day."""
-    return dt.datetime.combine(day + dt.timedelta(days=1), dt.time(), tzinfo=dt.UTC)
+    return utc_midnight(day + dt.timedelta(days=1))
 
 
 def send_by(expires_at: dt.datetime) -> dt.date:

@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from typing import Any, Protocol
 
-from sqlalchemy import and_, exists, func, not_, or_, select, true
+from sqlalchemy import ColumnElement, and_, exists, func, not_, or_, select, true
 from sqlalchemy.orm import aliased
 
 from app.domain.attendance import PRESENCE_REPORTING
@@ -35,6 +35,12 @@ def session_ends() -> Any:
     has one definition. Read by the calendar retries, the offering retirement,
     met-mentors and measured minutes."""
     return func.upper(func.session_window(Session.starts_at, Session.duration_minutes))
+
+
+def user_local(at: Any) -> ColumnElement[Any]:
+    """``at`` on the wall clock of the user's own zone (naive), in SQL: the one
+    way "their today" and "their morning" are read. Needs `User`."""
+    return func.timezone(User.timezone, at)
 
 
 def moved_on(session: Any = Session) -> Any:

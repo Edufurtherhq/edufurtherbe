@@ -39,6 +39,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.errors import ValidationError
 from app.domain.credits import CreditLadder
 from app.domain.enums import CreditSource
+from app.domain.instants import require_aware
 from app.infra.db import keyset
 from app.infra.db.credit_writer import grant_many
 from app.infra.db.models.credits import AdminCreditGrant
@@ -83,8 +84,7 @@ async def grant_credits(
     the lot's foreign key would accept them — `LIVE` is the only thing that
     would not.
     """
-    if now.tzinfo is None:
-        raise ValueError("an admin grant needs an aware datetime; a naive one hides its offset")
+    require_aware(now, "an admin grant needs an aware datetime; a naive one hides its offset")
 
     if quantity < 1:
         # The schema's `ge=1` stops this from the API, but the docstring above

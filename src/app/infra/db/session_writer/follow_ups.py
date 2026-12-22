@@ -25,7 +25,7 @@ from sqlalchemy import ColumnElement, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
-from app.domain.availability import SESSION_DURATION_MINUTES
+from app.domain.availability import LONGEST_SESSION
 from app.domain.enums import ConferencingProvider, MeetingProvider, SessionStatus
 from app.infra.clients.meetings import (
     TIMEOUT,
@@ -239,7 +239,7 @@ async def _unreleased(
             Session.external_calendar_event_id.is_not(None),
             Session.updated_at < untouched_since,
             # Only bounds the scan to `ix_sessions_starts_at`; `ends_at` decides.
-            Session.starts_at > now - dt.timedelta(minutes=SESSION_DURATION_MINUTES[1]),
+            Session.starts_at > now - LONGEST_SESSION,
             ends_at > now,
         )
         .order_by(func.random())

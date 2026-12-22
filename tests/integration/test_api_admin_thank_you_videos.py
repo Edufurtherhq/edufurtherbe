@@ -267,6 +267,7 @@ async def test_a_reviewer_gets_a_short_lived_signed_token_for_the_clip(
     before = dt.datetime.now(dt.UTC)
 
     response = await wired.client.get(at(invite, "playback"), headers=headers)
+    after = dt.datetime.now(dt.UTC)
 
     assert response.status_code == 200, response.text
     assert response.headers["Cache-Control"] == "private, no-store"
@@ -278,10 +279,11 @@ async def test_a_reviewer_gets_a_short_lived_signed_token_for_the_clip(
     # Never later than the token itself stops playing.
     stops = dt.datetime.fromtimestamp(claims["exp"], dt.UTC)
     assert dt.timedelta(0) <= stops - expires <= dt.timedelta(seconds=2)
-    # Minutes, never the host's hour or day.
+    # Minutes, never the host's hour or day. The upper bound allows the time
+    # the request itself took, so a slow host cannot fail it.
     lifetime = expires - before
     assert ADMIN_PLAYBACK_LIFETIME - dt.timedelta(seconds=5) <= lifetime
-    assert lifetime <= ADMIN_PLAYBACK_LIFETIME + dt.timedelta(seconds=5)
+    assert lifetime <= ADMIN_PLAYBACK_LIFETIME + (after - before) + dt.timedelta(seconds=1)
     assert dt.timedelta(minutes=15) >= ADMIN_PLAYBACK_LIFETIME
 
 

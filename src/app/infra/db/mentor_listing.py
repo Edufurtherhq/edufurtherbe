@@ -25,7 +25,7 @@ from app.domain.listing import (
 )
 from app.infra.db.models.mentoring import MentorProfile, MentorStatusEvent
 from app.infra.db.models.user import User
-from app.infra.db.predicates import LIVE, mentor_approved, profile_live
+from app.infra.db.predicates import LIVE, mentor_approved, profile_live, user_local
 
 
 def _newest_unlisting_id() -> Any:
@@ -120,7 +120,7 @@ def paused_on() -> Any:
         .correlate(MentorProfile)
         .scalar_subquery()
     )
-    return func.date(func.timezone(User.timezone, began))
+    return func.date(user_local(began))
 
 
 def stage_due(now: dt.datetime, offset: Any) -> ColumnElement[bool]:
@@ -131,7 +131,7 @@ def stage_due(now: dt.datetime, offset: Any) -> ColumnElement[bool]:
     `offset` days before the return date when there is one, else `offset` days
     after the pause began. Needs `User` joined.
     """
-    local_now = func.timezone(User.timezone, now)
+    local_now = user_local(now)
     hour = literal(dt.time(RETURN_REMINDER_HOUR), Time)
     days = func.make_interval(0, 0, 0, offset)
     due = case(
@@ -200,7 +200,7 @@ async def return_reminder_state(
     row = (
         await session.execute(
             select(
-                func.timezone(User.timezone, now),
+                user_local(now),
                 MentorProfile.return_on,
                 paused_on(),
                 MentorProfile.return_reminder_stage,

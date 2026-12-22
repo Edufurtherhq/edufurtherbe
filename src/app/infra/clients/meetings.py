@@ -59,6 +59,7 @@ import httpx
 
 from app.core.config import Settings
 from app.core.errors import UpstreamError, ValidationError
+from app.domain.attendance import session_ends_at
 from app.domain.availability import CALENDAR_REVOKED, UtcInterval
 from app.domain.enums import ConferencingProvider
 from app.infra.clients.daily_presence import (
@@ -619,7 +620,7 @@ class GoogleCalendar:
         a bare room URL is refused without a token. It sits in the description
         rather than the location, which some clients render as a map pin.
         """
-        ends_at = starts_at + dt.timedelta(minutes=duration_minutes)
+        ends_at = session_ends_at(starts_at, duration_minutes)
         body: dict[str, Any] = {
             "summary": summary,
             "start": {"dateTime": starts_at.isoformat()},

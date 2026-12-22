@@ -43,7 +43,7 @@ from app.domain.enums import (
     SessionStatus,
     UnlistedReason,
 )
-from app.domain.mentor_stats import Window
+from app.domain.mentor_stats import DaySpan, Window
 
 if TYPE_CHECKING:
     from app.domain.analytics_delivery import Delivery
@@ -182,12 +182,12 @@ def series_unit(period: Period) -> SeriesUnit:
     return "day" if period.days <= DAILY_UP_TO_DAYS else "week"
 
 
-def _bucket_days(period: Period) -> list[tuple[dt.date, dt.date]]:
+def _bucket_days(period: Period) -> list[DaySpan]:
     """Each North Star bucket's first day and the day after its last."""
     every = 1 if series_unit(period) == "day" else 7
     after = period.last + dt.timedelta(days=1)
     starts = [period.first + dt.timedelta(days=d) for d in range(0, period.days, every)]
-    return list(zip(starts, [*starts[1:], after], strict=True))
+    return [DaySpan(a, b) for a, b in zip(starts, [*starts[1:], after], strict=True)]
 
 
 def series_buckets(period: Period) -> list[Window]:
