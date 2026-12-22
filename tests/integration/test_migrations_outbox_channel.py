@@ -9,7 +9,7 @@ import asyncpg
 import pytest
 from alembic import command
 from sqlalchemy.exc import IntegrityError
-from tests.integration.test_migrations import ConfigFactory, MigrateTo, execute, scalar
+from tests.integration.helpers.migrations import ConfigFactory, MigrateTo, execute, scalar
 
 from app.domain.notifications import Channel
 

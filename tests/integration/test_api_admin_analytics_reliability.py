@@ -11,7 +11,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.factories import admin_token, make_public_mentor
-from tests.integration.test_api_admin_analytics import a_user, app_for
+from tests.integration.helpers.api_admin_analytics import a_user, app_for
 from tests.integration.test_api_admin_analytics_delivery import ROOT, at, booked, person
 
 from app.infra.storage.supabase import SupabaseStorage

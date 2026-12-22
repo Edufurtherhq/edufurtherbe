@@ -10,7 +10,7 @@ import datetime as dt
 
 import pytest
 from alembic import command
-from tests.integration.test_migrations import ConfigFactory, MigrateTo, execute, scalar
+from tests.integration.helpers.migrations import ConfigFactory, MigrateTo, execute, scalar
 
 from app.domain.credits import end_of_month
 

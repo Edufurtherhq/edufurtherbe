@@ -22,7 +22,7 @@ import pytest_asyncio
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.emailit_fakes import FakeAudiences
-from tests.unit.test_video_host import KEY_ID, PRIVATE_KEY_B64, SECRET, TOKEN_ID, TOKEN_SECRET
+from tests.unit.helpers.video_host import KEY_ID, PRIVATE_KEY_B64, SECRET, TOKEN_ID, TOKEN_SECRET
 
 from app.core.config import Settings
 from app.infra.clients.video_host import MuxVideoHost

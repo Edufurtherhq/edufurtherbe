@@ -6,8 +6,8 @@ Split from `test_migrations.py` by area, as the file-size limit asks
 
 import pytest
 from alembic import command
+from tests.integration.helpers.migrations import ConfigFactory, MigrateTo, execute, scalar
 from tests.integration.helpers.migrations_meet_fallback import SEED
-from tests.integration.test_migrations import ConfigFactory, MigrateTo, execute, scalar
 
 pytestmark = pytest.mark.db
 

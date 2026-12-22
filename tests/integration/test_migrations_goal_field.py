@@ -8,7 +8,7 @@ from __future__ import annotations
 import asyncpg
 import pytest
 from alembic import command
-from tests.integration.test_migrations import ConfigFactory, MigrateTo, execute, scalar
+from tests.integration.helpers.migrations import ConfigFactory, MigrateTo, execute, scalar
 
 pytestmark = pytest.mark.db
 

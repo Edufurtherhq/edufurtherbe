@@ -7,43 +7,25 @@ referrer with two qualifying invitees, an invitee who finishes twice, and a
 claim replayed.
 """
 
-from typing import Any
 from uuid import UUID, uuid4
 
 import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
+from tests.integration.helpers.api_referrals import (
+    CLAIM,
+    COMPLETE,
+    REFERRALS,
+    balance_of,
+    invite,
+    seed,
+    unlocks_of,
+)
 
-from conftest import add_user, api_token, bearer, give_mentee_answers
+from conftest import api_token, bearer
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
-
-REFERRALS = "/api/v1/me/referrals"
-CLAIM = "/api/v1/me/referrals/claim"
-COMPLETE = "/api/v1/me/onboarding/completion"
-
-
-async def seed(engine: AsyncEngine, auth_id: UUID, *, complete: bool = True) -> UUID:
-    """A user who can finish onboarding, unless told otherwise."""
-    async with engine.begin() as conn:
-        user_id = await add_user(
-            conn,
-            f"{auth_id}@example.com",
-            auth_id=auth_id,
-            primary_role="mentee",
-            timezone="Africa/Lagos",
-        )
-        if complete:
-            await conn.execute(
-                text("INSERT INTO user_profiles (user_id, about_me) VALUES (:u, 'Hi')"),
-                {"u": user_id},
-            )
-            await conn.execute(
-                text("INSERT INTO mentee_goals (user_id) VALUES (:u)"), {"u": user_id}
-            )
-            await give_mentee_answers(conn, user_id)
-        return UUID(str(user_id))
 
 
 async def onboarded(engine: AsyncEngine, client: httpx.AsyncClient, auth_id: UUID) -> UUID:
@@ -57,21 +39,6 @@ async def onboarded(engine: AsyncEngine, client: httpx.AsyncClient, auth_id: UUI
     return user_id
 
 
-async def balance_of(engine: AsyncEngine, user_id: UUID) -> int:
-    async with engine.begin() as conn:
-        return int(
-            (
-                await conn.execute(
-                    text(
-                        "SELECT COALESCE(SUM(quantity_remaining), 0) "
-                        "FROM credit_lots WHERE user_id = :u"
-                    ),
-                    {"u": user_id},
-                )
-            ).scalar_one()
-        )
-
-
 async def sources_of(engine: AsyncEngine, user_id: UUID) -> list[str]:
     async with engine.begin() as conn:
         rows = await conn.execute(
@@ -79,23 +46,6 @@ async def sources_of(engine: AsyncEngine, user_id: UUID) -> list[str]:
             {"u": user_id},
         )
         return [row[0] for row in rows]
-
-
-async def unlocks_of(engine: AsyncEngine, user_id: UUID) -> int:
-    async with engine.begin() as conn:
-        return int(
-            (
-                await conn.execute(
-                    text("SELECT count(*) FROM referral_unlocks WHERE user_id = :u"),
-                    {"u": user_id},
-                )
-            ).scalar_one()
-        )
-
-
-async def invite(client: httpx.AsyncClient, auth_id: UUID, email: str | None = None) -> Any:
-    body = {"invitee_email": email} if email else {}
-    return await client.post(REFERRALS, json=body, headers=bearer(api_token(auth_id)))
 
 
 # --------------------------------------------------------------------------

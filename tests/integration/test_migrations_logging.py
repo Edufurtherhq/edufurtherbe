@@ -12,7 +12,7 @@ import logging
 
 import pytest
 from alembic import command
-from tests.integration.test_migrations import ConfigFactory
+from tests.integration.helpers.migrations import ConfigFactory
 
 pytestmark = pytest.mark.db
 

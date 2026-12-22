@@ -20,7 +20,7 @@ from types import ModuleType
 import asyncpg
 import pytest
 from alembic import command
-from tests.integration.test_migrations import ConfigFactory, MigrateTo, execute, scalar
+from tests.integration.helpers.migrations import ConfigFactory, MigrateTo, execute, scalar
 
 from app.domain.guide_countries import MAX_GUIDE_COUNTRIES
 from app.domain.social_links import MAX_LENGTH, SocialNetwork, canonical_social

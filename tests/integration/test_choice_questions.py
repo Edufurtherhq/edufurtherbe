@@ -15,7 +15,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.factories import add_session_type
-from tests.integration.test_api_me_intake import as_mentor, url
+from tests.integration.helpers.api_me_intake import as_mentor, url
 
 from conftest import add_user, api_token, bearer
 

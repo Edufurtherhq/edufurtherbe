@@ -17,6 +17,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.factories import token_for
 from tests.integration.helpers.api_booking import a_mentee, body, key
+from tests.integration.helpers.api_credit_refunds import balance_of
 from tests.integration.helpers.api_meeting_provisioning import (  # noqa: F401 - fakes is a fixture
     a_mentor_on,
     fakes,
@@ -25,7 +26,6 @@ from tests.integration.helpers.api_meeting_provisioning import (  # noqa: F401 -
 from tests.integration.helpers.api_meeting_provisioning import book as book_on
 from tests.integration.helpers.api_session_move import a_booking, later_slots, move
 from tests.integration.meeting_fakes import FakeCalendar, FakeRooms
-from tests.integration.test_api_credit_refunds import balance_of
 
 from app.core.config import Settings
 from app.domain.credits import credit_ladder

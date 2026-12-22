@@ -19,7 +19,7 @@ import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
-from tests.integration.test_api_referrals import (
+from tests.integration.helpers.api_referrals import (
     CLAIM,
     COMPLETE,
     REFERRALS,

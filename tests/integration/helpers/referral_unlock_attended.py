@@ -7,7 +7,7 @@ from uuid import UUID, uuid4
 import httpx
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.factories import add_session, make_public_mentor
-from tests.integration.test_api_referrals import (
+from tests.integration.helpers.api_referrals import (
     CLAIM,
     COMPLETE,
     balance_of,

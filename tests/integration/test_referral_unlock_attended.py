@@ -29,6 +29,14 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 from tests.integration.factories import until_blocked
 from tests.integration.helpers.api_attendance import settle
+from tests.integration.helpers.api_referrals import (
+    CLAIM,
+    COMPLETE,
+    balance_of,
+    invite,
+    seed,
+    unlocks_of,
+)
 from tests.integration.helpers.referral_unlock_attended import (
     ATTENDED,
     LADDER,
@@ -37,14 +45,6 @@ from tests.integration.helpers.referral_unlock_attended import (
     a_session_attended_by,
     an_onboarded_referrer,
     qualify_an_invitee,
-)
-from tests.integration.test_api_referrals import (
-    CLAIM,
-    COMPLETE,
-    balance_of,
-    invite,
-    seed,
-    unlocks_of,
 )
 
 from app.domain.credits import LevelFacts, level_allowance
