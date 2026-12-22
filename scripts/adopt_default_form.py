@@ -18,16 +18,15 @@ offering with the new name, which needs a person to decide.
 
 from __future__ import annotations
 
-import argparse
-import asyncio
 from collections import Counter
+from functools import partial
 
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from app.core.config import get_settings
 from app.infra.db.default_form import adopt_default_form, untouched_defaults
-from app.infra.db.engine import create_database_engine, create_session_factory
-from app.infra.etl.cli import EXIT_OK, EXIT_REFUSED, configure_streams
+from app.infra.db.engine import create_session_factory
+from app.infra.etl.cli import EXIT_OK, EXIT_REFUSED
+from app.infra.jobs.cli import apply_parser, run_apply_cli
 
 
 async def run(*, apply: bool, engine: AsyncEngine) -> int:
@@ -52,20 +51,11 @@ async def run(*, apply: bool, engine: AsyncEngine) -> int:
     return EXIT_REFUSED if outcomes["name_taken"] else EXIT_OK
 
 
-async def _main(*, apply: bool) -> int:
-    engine = create_database_engine(get_settings())
-    try:
-        return await run(apply=apply, engine=engine)
-    finally:
-        await engine.dispose()
-
-
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--apply", action="store_true", help="Write; default is a dry run.")
-    args = parser.parse_args()
-    configure_streams()
-    return asyncio.run(_main(apply=args.apply))
+    return run_apply_cli(
+        lambda args: partial(run, apply=args.apply),
+        apply_parser(__doc__, apply_help="Write; default is a dry run."),
+    )
 
 
 if __name__ == "__main__":

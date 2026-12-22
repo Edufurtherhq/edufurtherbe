@@ -25,8 +25,8 @@ callback then skips.
 from __future__ import annotations
 
 import argparse
-import asyncio
 import datetime as dt
+from functools import partial
 
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -42,8 +42,9 @@ from app.infra.clients.scheduler import (
     scheduler_for,
 )
 from app.infra.db.bio_draft_store import owed_bio_drafts
-from app.infra.db.engine import create_database_engine, create_session_factory
-from app.infra.etl.cli import EXIT_OK, EXIT_REFUSED, configure_streams
+from app.infra.db.engine import create_session_factory
+from app.infra.etl.cli import EXIT_OK, EXIT_REFUSED
+from app.infra.jobs.cli import EngineWork, apply_parser, run_apply_cli
 
 #: Between two deliveries: 100 drafts take about 17 minutes.
 SPACING = dt.timedelta(seconds=10)
@@ -92,31 +93,24 @@ async def run(
     return EXIT_REFUSED if failed else EXIT_OK
 
 
-async def _main(*, apply: bool, settings: Settings) -> int:
-    engine = create_database_engine(settings)
-    try:
-        return await run(
-            apply=apply,
-            engine=engine,
-            scheduler=scheduler_for(settings),
-            callback_url=callback_destination(settings.public_base_url, BIO_DRAFT_CALLBACK_PATH)
-            or "",
-            now=dt.datetime.now(dt.UTC),
-        )
-    finally:
-        await engine.dispose()
-
-
-def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--apply", action="store_true", help="Queue them; default is a dry run.")
-    args = parser.parse_args()
-    configure_streams()
+def start(args: argparse.Namespace) -> EngineWork | int:
     settings = get_settings()
     if args.apply and (gaps := missing(settings)):
         print(f"refusing: not configured: {', '.join(gaps)}")
         return EXIT_REFUSED
-    return asyncio.run(_main(apply=args.apply, settings=settings))
+    return partial(
+        run,
+        apply=args.apply,
+        scheduler=scheduler_for(settings),
+        callback_url=callback_destination(settings.public_base_url, BIO_DRAFT_CALLBACK_PATH) or "",
+        now=dt.datetime.now(dt.UTC),
+    )
+
+
+def main() -> int:
+    return run_apply_cli(
+        start, apply_parser(__doc__, apply_help="Queue them; default is a dry run.")
+    )
 
 
 if __name__ == "__main__":

@@ -24,6 +24,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 from tests.emailit_fakes import FakeAudiences
 from tests.integration.factories import add_session
+from tests.script_fakes import FakeEngine
 
 from app.core.config import Settings
 from app.domain.thank_you_videos import (
@@ -706,14 +707,8 @@ def settings_with(
 
 
 def recorded_run(monkeypatch: pytest.MonkeyPatch, configured: Settings) -> dict[str, Any]:
-    """`_main` against ``configured``, with `run` replaced by a recorder."""
+    """`start` against ``configured``, with `run` replaced by a recorder."""
     monkeypatch.setattr(script, "get_settings", lambda: configured)
-
-    class Engine:
-        async def dispose(self) -> None:
-            return None
-
-    monkeypatch.setattr(script, "create_database_engine", lambda _s: Engine())
     given: dict[str, Any] = {}
 
     async def recorded(**kw: Any) -> int:
@@ -722,6 +717,12 @@ def recorded_run(monkeypatch: pytest.MonkeyPatch, configured: Settings) -> dict[
 
     monkeypatch.setattr(script, "run", recorded)
     return given
+
+
+async def started(given: argparse.Namespace) -> int:
+    """`start`, then the work it returns on a stand-in engine, as the shared CLI runs it."""
+    step = script.start(given)
+    return step if isinstance(step, int) else await step(engine=FakeEngine())
 
 
 @pytest.mark.parametrize(
@@ -737,12 +738,8 @@ async def test_apply_is_refused_without_what_it_needs(
 ) -> None:
     monkeypatch.setattr(script, "get_settings", lambda: settings_with(**settings))
 
-    def no_database(*_: Any) -> None:
-        raise AssertionError("a refused run must not reach the database")
-
-    monkeypatch.setattr(script, "create_database_engine", no_database)
-
-    assert await script._main(args(**given)) == EXIT_REFUSED
+    # An exit code, not work: a refused run never reaches the database.
+    assert script.start(args(**given)) == EXIT_REFUSED
     assert "--apply needs" in capsys.readouterr().out
 
 
@@ -763,7 +760,7 @@ async def test_the_links_expire_at_the_end_of_the_flag_s_day_else_the_setting_s(
 ) -> None:
     given = recorded_run(monkeypatch, settings_with(expires_on=setting))
 
-    assert await script._main(args(expires=flag)) == 0
+    assert await started(args(expires=flag)) == 0
     assert given["campaign"].expires_at == end_of_day(expected)
 
 
@@ -773,7 +770,7 @@ async def test_apply_is_refused_without_a_link_expiry(
     """No built-in default: a stale one would send live links that die early."""
     given = recorded_run(monkeypatch, settings_with(expires_on=None))
 
-    assert await script._main(args(expires=None)) == EXIT_REFUSED
+    assert script.start(args(expires=None)) == EXIT_REFUSED
     assert "--apply needs --expires or THANK_YOU_EXPIRES_ON" in capsys.readouterr().out
     assert given == {}
 
@@ -783,7 +780,7 @@ async def test_the_dry_run_needs_no_link_expiry(
 ) -> None:
     given = recorded_run(monkeypatch, settings_with(expires_on=None))
 
-    assert await script._main(args(apply=False, expires=None)) == 0
+    assert await started(args(apply=False, expires=None)) == 0
     assert given["campaign"].expires_at is None
     given["engine"] = db_engine
     await run(**given)
@@ -825,22 +822,9 @@ async def test_the_script_seeds_behind_this_environment_s_guard(
 ) -> None:
     """Outside production the run is given `recipient_guard` (decision 378)."""
     configured = settings_with().model_copy(update={"environment": environment})
-    monkeypatch.setattr(script, "get_settings", lambda: configured)
+    given = recorded_run(monkeypatch, configured)
 
-    class Engine:
-        async def dispose(self) -> None:
-            return None
-
-    monkeypatch.setattr(script, "create_database_engine", lambda _s: Engine())
-    given: dict[str, Any] = {}
-
-    async def recorded(**kw: Any) -> int:
-        given.update(kw)
-        return 0
-
-    monkeypatch.setattr(script, "run", recorded)
-
-    await script._main(args())
+    await started(args())
 
     reaches = given["reaches"]
     if environment == "production":
@@ -1027,7 +1011,7 @@ async def test_the_wave_flag_reaches_the_run(
 ) -> None:
     given = recorded_run(monkeypatch, settings_with())
 
-    assert await script._main(args(wave=wave)) == 0
+    assert await started(args(wave=wave)) == 0
     assert given["campaign"].wave == wave
 
 

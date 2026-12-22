@@ -26,8 +26,8 @@ behind: delete that event before any rerun. Run it once, from one terminal.
 from __future__ import annotations
 
 import argparse
-import asyncio
 import datetime as dt
+from functools import partial
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -36,7 +36,7 @@ from app.core.config import Settings, get_settings
 from app.domain.notifications import session_reminders_for
 from app.infra.clients.meetings import NullCalendar, NullRooms, calendar_for, rooms_for
 from app.infra.clients.scheduler import NullScheduler, callback_destination, scheduler_for
-from app.infra.db.engine import create_database_engine, create_session_factory
+from app.infra.db.engine import create_session_factory
 from app.infra.db.session_writer import (
     REMINDER_CALLBACK_PATH,
     FollowUps,
@@ -45,7 +45,8 @@ from app.infra.db.session_writer import (
     migrated_to_confirm,
     on_confirmed,
 )
-from app.infra.etl.cli import EXIT_OK, EXIT_REFUSED, configure_streams
+from app.infra.etl.cli import EXIT_OK, EXIT_REFUSED
+from app.infra.jobs.cli import EngineWork, apply_parser, run_apply_cli
 
 
 def follow_ups_for(settings: Settings) -> FollowUps:
@@ -104,25 +105,18 @@ async def run(*, apply: bool, engine: AsyncEngine, follow_ups: FollowUps) -> int
     return EXIT_REFUSED if gaps else EXIT_OK
 
 
-async def _main(*, apply: bool, settings: Settings, follow_ups: FollowUps) -> int:
-    engine = create_database_engine(settings)
-    try:
-        return await run(apply=apply, engine=engine, follow_ups=follow_ups)
-    finally:
-        await engine.dispose()
-
-
-def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--apply", action="store_true", help="Confirm them; default is a dry run.")
-    args = parser.parse_args()
-    configure_streams()
-    settings = get_settings()
-    follow_ups = follow_ups_for(settings)
+def start(args: argparse.Namespace) -> EngineWork | int:
+    follow_ups = follow_ups_for(get_settings())
     if args.apply and (gaps := missing(follow_ups)):
         print(f"refusing: not configured: {', '.join(gaps)}")
         return EXIT_REFUSED
-    return asyncio.run(_main(apply=args.apply, settings=settings, follow_ups=follow_ups))
+    return partial(run, apply=args.apply, follow_ups=follow_ups)
+
+
+def main() -> int:
+    return run_apply_cli(
+        start, apply_parser(__doc__, apply_help="Confirm them; default is a dry run.")
+    )
 
 
 if __name__ == "__main__":

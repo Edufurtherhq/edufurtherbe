@@ -26,6 +26,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import datetime as dt
+from functools import partial
 
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -37,13 +38,14 @@ from app.infra.clients.scheduler import (
     callback_destination,
     scheduler_for,
 )
-from app.infra.db.engine import create_database_engine, create_session_factory
+from app.infra.db.engine import create_session_factory
 from app.infra.db.session_writer import (
     REMINDER_CALLBACK_PATH,
     schedule_session_reminders,
     upcoming_confirmed,
 )
-from app.infra.etl.cli import EXIT_OK, EXIT_REFUSED, configure_streams
+from app.infra.etl.cli import EXIT_OK, EXIT_REFUSED
+from app.infra.jobs.cli import EngineWork, apply_parser, run_apply_cli
 
 
 async def run(
@@ -82,32 +84,24 @@ async def run(
     return EXIT_OK if published == planned else EXIT_REFUSED
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--apply", action="store_true", help="Publish; default is a dry run.")
-    args = parser.parse_args()
-    configure_streams()
+def start(args: argparse.Namespace) -> EngineWork | int:
     settings = get_settings()
     scheduler = scheduler_for(settings)
     callback_url = callback_destination(settings.public_base_url, REMINDER_CALLBACK_PATH)
     if args.apply and (isinstance(scheduler, NullScheduler) or not callback_url):
         print("refusing: not configured: QSTASH_TOKEN and PUBLIC_BASE_URL are both needed")
         return EXIT_REFUSED
+    return partial(
+        run,
+        apply=args.apply,
+        scheduler=scheduler,
+        callback_url=callback_url or "",
+        now=dt.datetime.now(dt.UTC),
+    )
 
-    async def _main() -> int:
-        engine = create_database_engine(settings)
-        try:
-            return await run(
-                apply=args.apply,
-                engine=engine,
-                scheduler=scheduler,
-                callback_url=callback_url or "",
-                now=dt.datetime.now(dt.UTC),
-            )
-        finally:
-            await engine.dispose()
 
-    return asyncio.run(_main())
+def main() -> int:
+    return run_apply_cli(start, apply_parser(__doc__, apply_help="Publish; default is a dry run."))
 
 
 if __name__ == "__main__":

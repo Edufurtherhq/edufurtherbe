@@ -33,9 +33,9 @@ invite needs a person (the ids are printed): a person looks.
 from __future__ import annotations
 
 import argparse
-import asyncio
 import datetime as dt
 from collections import Counter
+from functools import partial
 
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -53,14 +53,15 @@ from app.domain.thank_you_videos import (
 )
 from app.infra.clients.emailit_audiences import AudiencesPort, NullAudiences, audiences_for
 from app.infra.clients.shared_platforms import Reach, recipient_guard
-from app.infra.db.engine import create_database_engine, create_session_factory
+from app.infra.db.engine import create_session_factory
 from app.infra.db.thank_you_invites import (
     SeedCampaign,
     campaign_invites,
     create_and_push_invites,
     invite_candidates,
 )
-from app.infra.etl.cli import EXIT_OK, EXIT_REFUSED, EXIT_UNRESOLVED, configure_streams
+from app.infra.etl.cli import EXIT_OK, EXIT_REFUSED, EXIT_UNRESOLVED
+from app.infra.jobs.cli import EngineWork, apply_parser, run_apply_cli
 
 NO_NAME = "(no first name: held back)"
 RESTORE_BY_HAND = "restore the opt-out by hand in Emailit; do not re-run for this person"
@@ -135,7 +136,7 @@ async def run(
     return EXIT_UNRESOLVED if needs_a_person else EXIT_OK
 
 
-async def _main(args: argparse.Namespace) -> int:
+def start(args: argparse.Namespace) -> EngineWork | int:
     settings = get_settings()
     audiences = audiences_for(settings)
     # One audience for the seed and the reminders: the setting, unless named here.
@@ -163,25 +164,20 @@ async def _main(args: argparse.Namespace) -> int:
         app_base_url=settings.app_base_url or "",
         wave=args.wave,
     )
-    engine = create_database_engine(settings)
-    try:
-        return await run(
-            engine=engine,
-            audiences=audiences,
-            apply=args.apply,
-            campaign=campaign,
-            window_months=args.window_months,
-            top=args.top,
-            now=dt.datetime.now(dt.UTC),
-            reaches=recipient_guard(settings),
-        )
-    finally:
-        await engine.dispose()
+    return partial(
+        run,
+        audiences=audiences,
+        apply=args.apply,
+        campaign=campaign,
+        window_months=args.window_months,
+        top=args.top,
+        now=dt.datetime.now(dt.UTC),
+        reaches=recipient_guard(settings),
+    )
 
 
 def parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--apply", action="store_true", help="Write and push; default dry run.")
+    parser = apply_parser(__doc__, apply_help="Write and push; default dry run.")
     parser.add_argument("--campaign", default=DEFAULT_CAMPAIGN)
     parser.add_argument(
         "--audience-id",
@@ -210,9 +206,7 @@ def parser() -> argparse.ArgumentParser:
 
 
 def main() -> int:
-    args = parser().parse_args()
-    configure_streams()
-    return asyncio.run(_main(args))
+    return run_apply_cli(start, parser())
 
 
 if __name__ == "__main__":

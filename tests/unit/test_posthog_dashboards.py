@@ -16,6 +16,7 @@ from uuid import UUID, uuid4
 import httpx
 import pytest
 from tests.posthog_fakes import HOST, KEY, PREFIX, FakePostHog, FakeSession, stub_reads
+from tests.script_fakes import FakeEngine, patch_engine
 
 from app.core.errors import UpstreamError
 from app.domain.analytics_behaviour import EVERYONE, FUNNELS
@@ -535,16 +536,11 @@ def _script() -> ModuleType:
     return module
 
 
-class _Engine:
-    async def dispose(self) -> None:
-        return None
-
-
 def _reading(
     monkeypatch: pytest.MonkeyPatch, script: ModuleType, internal: list[UUID], *, free: bool = True
 ) -> None:
     """The script's own engine, stubbed: its reads return ``internal``."""
-    monkeypatch.setattr(script, "create_database_engine", lambda _settings: _Engine())
+    patch_engine(monkeypatch, FakeEngine())
     monkeypatch.setattr(script, "create_session_factory", lambda _engine: FakeSession)
     stub_reads(monkeypatch, internal, free=free)
 
