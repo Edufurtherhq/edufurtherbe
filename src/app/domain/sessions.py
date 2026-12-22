@@ -33,11 +33,16 @@ from app.core.config import Settings
 from app.domain.enums import ApplicationStage, SessionParty, SessionReasonCode, SessionStatus
 
 __all__ = [
+    "BOOKED_NOT_CANCELLED_STATUSES",
+    "BOOKED_STATUSES",
     "CANCELLATION_CUTOFF",
     "EXPIRY_GRACE",
     "EXPIRY_KIND",
+    "LIVE_SESSION_STATUSES",
     "MAX_SESSION_TYPE_OFFERINGS",
+    "NEVER_AGREED",
     "OTHER_SIDE",
+    "SETTLED_STATUSES",
     "TRANSITIONS",
     "Transition",
     "first_stage",
@@ -69,6 +74,34 @@ CANCELLATION_CUTOFF = dt.timedelta(minutes=10)
 #: migration, and `test_models` fails until one restates it. Ordered, so the SQL
 #: text is stable.
 LIVE_SESSION_STATUSES = (SessionStatus.PENDING_MENTOR_APPROVAL, SessionStatus.CONFIRMED)
+
+#: **The session-status groupings, each declared once.** Every other grouping in
+#: the codebase is built from these, and `test_session_status_groupings` pins
+#: both the members and each derivation. Ordered tuples, so SQL text is stable.
+#:
+#: Sessions that have happened, or should have: settlement's two outcomes. Not
+#: `cancelled` (nobody was expected) and not `confirmed` (not happened yet).
+SETTLED_STATUSES = (SessionStatus.COMPLETED, SessionStatus.NO_SHOW)
+
+#: Terminal statuses for a request that never became a session.
+NEVER_AGREED = (SessionStatus.DECLINED, SessionStatus.WITHDRAWN, SessionStatus.EXPIRED)
+
+#: Sessions that were booked: every status but a request still waiting and one
+#: that ended without being agreed (`NEVER_AGREED`); the groupings test holds
+#: the three as a partition, so a new status must land on one side. **Keeps
+#: `cancelled`**: only a confirmed session can be cancelled, so a cancelled one
+#: was agreed first. The admin drawer counts these, and a chat's M0 connection
+#: is one of them (`domain.chats.CONNECTING_STATUSES`).
+BOOKED_STATUSES = (
+    SessionStatus.CONFIRMED,
+    SessionStatus.COMPLETED,
+    SessionStatus.CANCELLED,
+    SessionStatus.NO_SHOW,
+)
+
+#: Booked and not called off: confirmed, or settled since. What a room's door
+#: opens for, a chat's session window counts, and a first booking means.
+BOOKED_NOT_CANCELLED_STATUSES = (SessionStatus.CONFIRMED, *SETTLED_STATUSES)
 
 
 #: **What expires a request at its deadline** (owner, 2026-10-13): booking

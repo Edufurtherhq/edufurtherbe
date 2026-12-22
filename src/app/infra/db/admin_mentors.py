@@ -28,7 +28,7 @@ from app.domain.admin_mentors import (
 )
 from app.domain.analytics import whole
 from app.domain.enums import MentorStatusType, SessionParty
-from app.domain.refunds import BOOKED_STATUSES
+from app.domain.sessions import BOOKED_STATUSES
 from app.infra.db.analytics_reliability import mentor_reliability
 from app.infra.db.availability_store import list_rules
 from app.infra.db.mentor_listing import newest_unlisting, own_pause, paused_by_mentor

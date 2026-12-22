@@ -6,32 +6,20 @@ from uuid import uuid4
 import pytest
 
 from app.domain.chats import (
-    CONNECTING_STATUSES,
     ELLIPSIS,
     PREVIEW_LENGTH,
     SESSION_WINDOW,
-    SESSION_WINDOW_STATUSES,
     ChatLock,
     chat_lock,
     file_storage_key,
     preview,
 )
-from app.domain.enums import SessionStatus
 from app.infra.db.chat_writer import can_message
 
 
-def test_m0_is_every_booked_session_and_nothing_never_agreed() -> None:
-    assert set(CONNECTING_STATUSES) == {
-        SessionStatus.CONFIRMED,
-        SessionStatus.COMPLETED,
-        SessionStatus.NO_SHOW,
-        SessionStatus.CANCELLED,
-    }
-
-
-def test_the_window_is_fifteen_minutes_and_never_a_cancelled_session() -> None:
+def test_the_window_is_fifteen_minutes() -> None:
+    """The window's statuses are pinned in `test_session_status_groupings`."""
     assert dt.timedelta(minutes=15) == SESSION_WINDOW
-    assert set(SESSION_WINDOW_STATUSES) == set(CONNECTING_STATUSES) - {SessionStatus.CANCELLED}
 
 
 @pytest.mark.parametrize(

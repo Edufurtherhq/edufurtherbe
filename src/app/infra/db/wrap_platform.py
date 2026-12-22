@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.enums import SessionStatus, WrapKind
 from app.domain.mentor_stats import Window
+from app.domain.sessions import NEVER_AGREED
 from app.domain.wrap_figures import rating
 from app.domain.wrap_platform import (
     CountryCount,
@@ -60,13 +61,8 @@ __all__ = [
 
 #: For the team's report only: a request that went ahead or still may, set
 #: beside every request so the owner can compare the two "booked" counts.
-BOOKED_WENT_AHEAD = (
-    SessionStatus.COMPLETED,
-    SessionStatus.NO_SHOW,
-    SessionStatus.CANCELLED,
-    SessionStatus.CONFIRMED,
-    SessionStatus.PENDING_MENTOR_APPROVAL,
-)
+#: Every status but `NEVER_AGREED`.
+BOOKED_WENT_AHEAD = tuple(status for status in SessionStatus if status not in NEVER_AGREED)
 
 
 async def _by_year(session: AsyncSession) -> list[YearCount]:

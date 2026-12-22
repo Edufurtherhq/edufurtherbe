@@ -21,7 +21,8 @@ from sqlalchemy import TIMESTAMP, and_, case, func, literal, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.domain.attendance import DOOR_STATUSES, IN_ROOM_CALL_PROBLEMS
+from app.domain.attendance import IN_ROOM_CALL_PROBLEMS
+from app.domain.sessions import BOOKED_NOT_CANCELLED_STATUSES
 from app.infra.db.models.sessions import Session, SessionParticipant, SessionRoomStay
 from app.infra.db.predicates import presence_decides_sql, session_ends
 
@@ -149,7 +150,7 @@ def in_room(side: Any, label: str, *, party_left: Any) -> Any:
         (
             presence_decides_sql(),
             and_(
-                Session.status.in_([str(s) for s in DOOR_STATUSES]),
+                Session.status.in_([str(s) for s in BOOKED_NOT_CANCELLED_STATUSES]),
                 func.now() < session_ends(),
                 open_stay_exists,
             ),

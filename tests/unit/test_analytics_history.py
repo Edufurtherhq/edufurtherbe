@@ -19,6 +19,7 @@ from scripts.backfill_analytics import parser, preamble
 from app.core.config import Settings
 from app.core.errors import UpstreamError
 from app.domain.analytics_events import (
+    EVENT_STATUSES,
     HISTORY_NAMESPACE,
     MENTOR_COUNTERPARTS,
     AnalyticsEvent,
@@ -128,6 +129,19 @@ def test_session_event_names(
         session_event_names(from_status, to_status, moved_from=moved_from, moved_on=moved_on)
         == names
     )
+
+
+def test_event_statuses_are_exactly_the_transitions_that_report_an_event() -> None:
+    """The backfill reads rows into `EVENT_STATUSES`, so it must be every
+    status a (non-creation) transition reports, and no other."""
+    reported = {
+        to
+        for to in SessionStatus
+        if session_event_names(S.PENDING_MENTOR_APPROVAL, to, moved_from=None, moved_on=False)
+    }
+
+    assert set(EVENT_STATUSES) == reported
+    assert reported == {S.CONFIRMED, S.CANCELLED, S.COMPLETED, S.NO_SHOW}
 
 
 # --------------------------------------------------------------------------
