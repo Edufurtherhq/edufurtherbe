@@ -40,6 +40,7 @@ from app.domain.enums import (
     CreditSource,
     MissedReason,
     PrimaryRole,
+    SessionStatus,
     UnlistedReason,
 )
 from app.domain.mentor_stats import Window
@@ -669,6 +670,17 @@ class OverviewTab:
 class TopReason:
     reason: MissedReason
     share: float
+
+
+#: How requests end, as the Sessions tab draws them (still pending or upcoming:
+#: not drawn). `OutcomesRead` carries one count per member, after `requests`.
+OUTCOMES = (
+    SessionStatus.COMPLETED,
+    SessionStatus.CANCELLED,
+    SessionStatus.EXPIRED,
+    SessionStatus.NO_SHOW,
+    SessionStatus.DECLINED,
+)
 
 
 @dataclass(frozen=True, slots=True)
