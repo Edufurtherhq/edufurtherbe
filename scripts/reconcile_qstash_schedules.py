@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import argparse
 import json
 from dataclasses import asdict
 from pathlib import Path
 
 from app.core.config import get_settings
 from app.core.errors import ConfigurationError
+from app.infra.jobs.cli import apply_parser, parse_cli
 from app.infra.jobs.manifest import load_manifest, resolve_manifest
 from app.infra.jobs.reconcile import QStashSchedules, apply_reconciliation, plan_reconciliation
 
@@ -17,12 +17,9 @@ MANIFEST = ROOT / "config" / "runtime-schedules.json"
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = apply_parser(__doc__, apply_help="Apply the printed diff; default is dry-run.")
     parser.add_argument("environment", choices=("staging", "production"))
-    parser.add_argument(
-        "--apply", action="store_true", help="Apply the printed diff; default is dry-run."
-    )
-    args = parser.parse_args()
+    args = parse_cli(parser)
     settings = get_settings()
     if settings.environment != args.environment:
         raise ConfigurationError(

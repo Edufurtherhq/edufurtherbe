@@ -4,20 +4,15 @@ queued, and the run would report success."""
 
 from __future__ import annotations
 
-from typing import Any
-
 import pytest
 from scripts import reschedule_session_reminders as cli
+from tests.script_fakes import no_database, patch_engine
 
 from app.infra.clients.scheduler import NullScheduler
 
 
 class Settings:
     public_base_url = "https://api.example.test"
-
-
-def no_database(**_: Any) -> None:
-    raise AssertionError("the database was reached")
 
 
 @pytest.mark.parametrize(
@@ -35,7 +30,7 @@ def test_apply_with_a_gap_refuses_before_touching_the_database(
     settings.public_base_url = base_url  # type: ignore[assignment]
     monkeypatch.setattr(cli, "get_settings", lambda: settings)
     monkeypatch.setattr(cli, "scheduler_for", lambda _: scheduler)
-    monkeypatch.setattr(cli, "create_database_engine", no_database)
+    patch_engine(monkeypatch, factory=no_database)
     monkeypatch.setattr("sys.argv", ["reschedule_session_reminders.py", "--apply"])
 
     assert cli.main() == 1

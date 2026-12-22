@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 from scripts import confirm_migrated_sessions as cli
+from tests.script_fakes import no_database, patch_engine
 
 from app.core.config import Settings
 from app.infra.clients.meetings import NullCalendar, NullRooms
@@ -56,11 +57,7 @@ def test_apply_with_a_gap_refuses_before_touching_the_database(
     monkeypatch.setattr(cli, "get_settings", lambda: object())
     monkeypatch.setattr(cli, "follow_ups_for", lambda _: wired(rooms=NullRooms()))
     monkeypatch.setattr("sys.argv", ["confirm_migrated_sessions.py", "--apply"])
-
-    def no_database(**_: Any) -> None:
-        raise AssertionError("the database was reached")
-
-    monkeypatch.setattr(cli, "_main", no_database)
+    patch_engine(monkeypatch, factory=no_database)
 
     assert cli.main() == 1
     assert "refusing: not configured: DAILY_API_KEY" in capsys.readouterr().out

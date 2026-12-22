@@ -17,11 +17,10 @@ Silent, as the top-up at a settlement is. One transaction.
 
 from __future__ import annotations
 
-import argparse
-import asyncio
 import datetime as dt
 from collections import Counter
 from collections.abc import Mapping
+from functools import partial
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -29,8 +28,9 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from app.core.config import Settings, get_settings
 from app.domain.credits import credit_ladder, lifted_by_attending
 from app.infra.db.credit_grants import owed_top_ups, top_up_everyone
-from app.infra.db.engine import create_database_engine, create_session_factory
-from app.infra.etl.cli import EXIT_OK, configure_streams
+from app.infra.db.engine import create_session_factory
+from app.infra.etl.cli import EXIT_OK
+from app.infra.jobs.cli import apply_parser, run_apply_cli
 
 
 def _summary(paid: Mapping[UUID, int]) -> str:
@@ -53,20 +53,13 @@ async def run(*, apply: bool, engine: AsyncEngine, settings: Settings, now: dt.d
     return EXIT_OK
 
 
-async def _main(*, apply: bool, settings: Settings) -> int:
-    engine = create_database_engine(settings)
-    try:
-        return await run(apply=apply, engine=engine, settings=settings, now=dt.datetime.now(dt.UTC))
-    finally:
-        await engine.dispose()
-
-
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--apply", action="store_true", help="Pay it; default is a dry run.")
-    args = parser.parse_args()
-    configure_streams()
-    return asyncio.run(_main(apply=args.apply, settings=get_settings()))
+    return run_apply_cli(
+        lambda args: partial(
+            run, apply=args.apply, settings=get_settings(), now=dt.datetime.now(dt.UTC)
+        ),
+        apply_parser(__doc__, apply_help="Pay it; default is a dry run."),
+    )
 
 
 if __name__ == "__main__":
