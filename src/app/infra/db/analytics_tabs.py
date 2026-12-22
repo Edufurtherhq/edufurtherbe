@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.analytics import (
     FEATURES,
+    OUTCOMES,
     ActiveMembers,
     Feature,
     FeatureKey,
@@ -298,7 +299,7 @@ async def sessions_tab(
         kpis=kpis,
         outcomes={
             "requests": int(asked[0]),
-            **{str(status): outcomes.get(str(status), 0) for status in s.OUTCOMES},
+            **{str(status): outcomes.get(str(status), 0) for status in OUTCOMES},
         },
         top_no_show_reason=top,
         guardrails=guardrails,

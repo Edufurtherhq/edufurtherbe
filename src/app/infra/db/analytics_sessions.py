@@ -39,14 +39,6 @@ from app.infra.db.session_stats import completed, minutes_total
 #: The statuses a request can be decided into, from waiting on the mentor.
 ACCEPTED = SessionStatus.CONFIRMED
 DECIDED = (SessionStatus.CONFIRMED, SessionStatus.DECLINED, SessionStatus.EXPIRED)
-#: How requests end, as the tab draws them (still pending or upcoming: not drawn).
-OUTCOMES = (
-    SessionStatus.COMPLETED,
-    SessionStatus.CANCELLED,
-    SessionStatus.EXPIRED,
-    SessionStatus.NO_SHOW,
-    SessionStatus.DECLINED,
-)
 
 
 def _count(where: Any, *, of: Any = None) -> Any:
