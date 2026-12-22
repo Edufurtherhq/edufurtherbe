@@ -63,8 +63,13 @@ jobs:
       - name: Export the locked dependencies
         run: uv export --format requirements-txt --no-emit-project --all-extras --no-hashes -o requirements-audit.txt
 
+      # One time-boxed exception (owner, 2026-12-22): GHSA-rr9w-vmjp-9cg9 is in
+      # Pillow's ImageMath (INT32_MIN / -1), published with no fixed release.
+      # Nothing here uses ImageMath, and tests/unit/test_pillow_surface.py fails
+      # if anything starts to. Remove the flag in the PR that takes Pillow's fix
+      # (Dependabot opens it); every other advisory still fails this step.
       - name: pip-audit
-        run: uv run pip-audit --strict -r requirements-audit.txt
+        run: uv run pip-audit --strict -r requirements-audit.txt --ignore-vuln GHSA-rr9w-vmjp-9cg9
 
   secrets:
     name: Secret scan
