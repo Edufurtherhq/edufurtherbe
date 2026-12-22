@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel
 
+from app.api.deps.core import PRIVATE_NO_STORE
 from app.api.schemas.common import PersonCardRead
 from app.api.schemas.reviews import ReviewBaseRead
 
@@ -72,4 +73,41 @@ def test_private_no_store_is_set_by_its_helper_alone() -> None:
     assert any(s.startswith("deps/core.py:") for s in setters), "the helper is gone"
     assert [s for s in setters if not s.startswith("deps/core.py:")] == [], (
         "call private_no_store(response)"
+    )
+
+
+def _docstrings(tree: ast.Module) -> set[int]:
+    """The ids of every docstring node: prose, never a value."""
+    owners = [
+        n
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Module | ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef)
+    ]
+    return {
+        id(owner.body[0].value)
+        for owner in owners
+        if owner.body
+        and isinstance(owner.body[0], ast.Expr)
+        and isinstance(owner.body[0].value, ast.Constant)
+    }
+
+
+def test_the_private_no_store_value_is_written_once() -> None:
+    # An exact string, so a description that quotes the header
+    # ("`Cache-Control: private, no-store`.") is not a copy; the dict form in
+    # deps/files.py names PRIVATE_NO_STORE and is not one either.
+    copies = []
+    for path in sorted(API.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        prose = _docstrings(tree)
+        copies += [
+            f"{path.relative_to(API).as_posix()}:{node.lineno}"
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Constant)
+            and node.value == PRIVATE_NO_STORE
+            and id(node) not in prose
+        ]
+    assert len([c for c in copies if c.startswith("deps/core.py:")]) == 1, copies
+    assert [c for c in copies if not c.startswith("deps/core.py:")] == [], (
+        "use PRIVATE_NO_STORE or private_no_store(response)"
     )

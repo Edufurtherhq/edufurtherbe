@@ -491,10 +491,10 @@ class ReviewBaseRead(BaseModel):
             "id": row["id"],
             "created_at": row["created_at"],
             "public_review": row["public_review"],
-            "author_first_name": row.get("author_first_name"),
-            "author_last_initial": row.get("author_last_initial"),
-            "author_institution": row.get("author_institution"),
-            "author_deleted": bool(row.get("author_deleted")),
+            "author_first_name": row["author_first_name"],
+            "author_last_initial": row["author_last_initial"],
+            "author_institution": row["author_institution"],
+            "author_deleted": bool(row["author_deleted"]),
         }
 
 

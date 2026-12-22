@@ -40,6 +40,11 @@ from app.domain.social_links import MAX_LENGTH, SocialNetwork, canonical_social
 MAX_PAGE_SIZE = 50
 DEFAULT_PAGE_SIZE = 10
 
+#: The offset-paged admin queues' bound and default, wider than a cursor page:
+#: a reviewer clears a queue in one screen.
+QUEUE_PAGE_SIZE = 200
+QUEUE_DEFAULT_SIZE = 50
+
 #: The longest term an admin's person search accepts (mentees, mentors, the
 #: user picker); a name or an email is far shorter.
 MAX_QUERY_LENGTH = 200
