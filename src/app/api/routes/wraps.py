@@ -8,7 +8,7 @@ from typing import Any
 
 from fastapi import APIRouter, Response, status
 
-from app.api.deps.core import PRIVATE_NO_STORE
+from app.api.deps.core import private_no_store
 from app.api.deps.wraps import (
     CurrentWrapsDep,
     LetterDep,
@@ -64,7 +64,7 @@ SEALED: dict[int | str, dict[str, Any]] = {
     responses=UNAUTHORISED,
 )
 async def read_current_wraps(wraps: CurrentWrapsDep, response: Response) -> WrapsCurrentRead:
-    response.headers["Cache-Control"] = PRIVATE_NO_STORE
+    private_no_store(response)
     return wraps
 
 
@@ -84,7 +84,7 @@ async def read_current_wraps(wraps: CurrentWrapsDep, response: Response) -> Wrap
     responses=UNAUTHORISED | NO_LETTER,
 )
 async def read_own_wrap_letter(letter: LetterDep, response: Response) -> WrapLetterRead:
-    response.headers["Cache-Control"] = PRIVATE_NO_STORE
+    private_no_store(response)
     return letter
 
 
@@ -169,7 +169,7 @@ NO_PLATFORM: dict[int | str, dict[str, Any]] = {
     responses=UNAUTHORISED | NO_PLATFORM,
 )
 async def read_platform_wrap(wrap: PlatformWrapDep, response: Response) -> PlatformWrapRead:
-    response.headers["Cache-Control"] = PRIVATE_NO_STORE
+    private_no_store(response)
     return wrap
 
 

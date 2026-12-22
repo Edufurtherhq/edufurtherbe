@@ -16,7 +16,7 @@ from app.api.deps.admin_thank_you_videos import (
     RejectedThankYouVideoDep,
     WithdrawnThankYouVideoDep,
 )
-from app.api.deps.core import PRIVATE_NO_STORE
+from app.api.deps.core import private_no_store
 from app.api.routes.admin import ADMIN_RESPONSES
 from app.api.schemas.common import MAX_PAGE_SIZE, Page
 from app.api.schemas.thank_you_videos import (
@@ -77,7 +77,7 @@ _REVIEW = (
 async def list_thank_you_videos(
     page: AdminThankYouVideosDep, response: Response
 ) -> Page[AdminThankYouVideoRead]:
-    response.headers["Cache-Control"] = PRIVATE_NO_STORE
+    private_no_store(response)
     return page
 
 
@@ -94,7 +94,7 @@ async def list_thank_you_videos(
 async def read_thank_you_video(
     invite: AdminThankYouVideoDep, response: Response
 ) -> AdminThankYouVideoRead:
-    response.headers["Cache-Control"] = PRIVATE_NO_STORE
+    private_no_store(response)
     return invite
 
 
@@ -116,7 +116,7 @@ async def read_thank_you_video(
 async def watch_thank_you_video(
     playback: AdminThankYouPlaybackDep, response: Response
 ) -> AdminThankYouPlaybackRead:
-    response.headers["Cache-Control"] = PRIVATE_NO_STORE
+    private_no_store(response)
     return playback
 
 
@@ -130,7 +130,7 @@ async def watch_thank_you_video(
 async def approve_thank_you_video(
     invite: ApprovedThankYouVideoDep, response: Response
 ) -> AdminThankYouVideoRead:
-    response.headers["Cache-Control"] = PRIVATE_NO_STORE
+    private_no_store(response)
     return invite
 
 
@@ -144,7 +144,7 @@ async def approve_thank_you_video(
 async def reject_thank_you_video(
     invite: RejectedThankYouVideoDep, response: Response
 ) -> AdminThankYouVideoRead:
-    response.headers["Cache-Control"] = PRIVATE_NO_STORE
+    private_no_store(response)
     return invite
 
 
@@ -169,7 +169,7 @@ async def reject_thank_you_video(
 async def withdraw_thank_you_video(
     invite: WithdrawnThankYouVideoDep, response: Response
 ) -> AdminThankYouVideoRead:
-    response.headers["Cache-Control"] = PRIVATE_NO_STORE
+    private_no_store(response)
     return invite
 
 
@@ -205,5 +205,5 @@ async def withdraw_thank_you_video(
 async def remind_thank_you_videos(
     reminded: RemindedThankYouVideosDep, response: Response
 ) -> ThankYouRemindRead:
-    response.headers["Cache-Control"] = PRIVATE_NO_STORE
+    private_no_store(response)
     return reminded

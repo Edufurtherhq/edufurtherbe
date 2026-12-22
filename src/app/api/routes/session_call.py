@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Response, status
 
-from app.api.deps.core import PRIVATE_NO_STORE
+from app.api.deps.core import private_no_store
 from app.api.deps.session_call import CallReportedDep, CallTokenDep
 from app.api.routes.sessions import DOOR_RESPONSES
 from app.api.schemas.session_call import CallTokenRead, problems_named
@@ -75,7 +75,7 @@ CALL_REPORT_RESPONSES: dict[int | str, dict[str, str]] = {
     responses=CALL_TOKEN_RESPONSES,
 )
 async def read_call_token(token: CallTokenDep, response: Response) -> CallTokenRead:
-    response.headers["Cache-Control"] = PRIVATE_NO_STORE
+    private_no_store(response)
     return token
 
 

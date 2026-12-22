@@ -9,9 +9,9 @@ from fastapi import Depends, Query
 
 from app.api.deps.core import BookingWindowDep, CurrentUserDep, OptionalViewerDep, SessionDep
 from app.api.deps.offerings import MAX_OFFERING_FILTERS, OfferingSlugs, live_slugs
+from app.api.deps.pagination import PageCursor, PageLimit
 from app.api.deps.session_types import _with_forms
 from app.api.schemas.common import (
-    MAX_PAGE_SIZE,
     StorableText,
     clamp_limit,
     decode_browse_cursor,
@@ -163,8 +163,8 @@ async def mentor_page(
         ),
         StorableText,
     ] = None,
-    cursor: Annotated[str | None, Query()] = None,
-    limit: Annotated[int | None, Query(ge=1, le=MAX_PAGE_SIZE)] = None,
+    cursor: PageCursor = None,
+    limit: PageLimit = None,
     offering: Annotated[
         OfferingSlugs,
         Query(
@@ -472,8 +472,8 @@ async def met_mentors_page(
     user: CurrentUserDep,
     session: SessionDep,
     window: BookingWindowDep,
-    cursor: Annotated[str | None, Query()] = None,
-    limit: Annotated[int | None, Query(ge=1, le=MAX_PAGE_SIZE)] = None,
+    cursor: PageCursor = None,
+    limit: PageLimit = None,
 ) -> tuple[list[dict[str, Any]], str | None]:
     """One page of the mentors the caller has met (decision 248). The caller is
     the only subject, so there is nothing to authorize; somebody who has met

@@ -14,7 +14,7 @@ from typing import Any
 
 from pydantic import Field
 
-from app.api.schemas.common import AvatarFocusRead, CoverRead
+from app.api.schemas.common import AvatarFocusRead, CoverRead, PersonCardRead
 from app.domain.met_mentors import (
     Bookability,
     UnavailableReason,
@@ -23,7 +23,7 @@ from app.domain.met_mentors import (
 )
 
 
-class MetMentorRead(CoverRead):
+class MetMentorRead(CoverRead, PersonCardRead):
     """One mentor you have had at least one completed session with."""
 
     id: str = Field(
@@ -41,11 +41,6 @@ class MetMentorRead(CoverRead):
             "card is not linkable."
         ),
     )
-    first_name: str | None = None
-    last_name: str | None = None
-    avatar_url: str | None = None
-    #: Where to centre `avatar_url`; `null` means the client's default crop.
-    avatar_focus: AvatarFocusRead | None = None
     degree: str | None = Field(
         default=None,
         description=(

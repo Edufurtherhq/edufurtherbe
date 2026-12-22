@@ -29,6 +29,11 @@ __all__ = [
 ]
 
 
+#: Descriptions more than one field carries, written once.
+_EVERY_LETTER = "True on every letter."
+_SYMBOL_NAME = "A Material Symbols name."
+
+
 class _Attrs(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -231,8 +236,8 @@ class WrapRulesRead(_Attrs):
         description="Calendar at 4 active months or fewer."
     )
     mentees_view: Literal["icons", "cards"] = Field(description="Cards at 6 mentees or fewer.")
-    show_all_time_mentees: bool = Field(description="True on every letter.")
-    show_all_time_sessions: bool = Field(description="True on every letter.")
+    show_all_time_mentees: bool = Field(description=_EVERY_LETTER)
+    show_all_time_sessions: bool = Field(description=_EVERY_LETTER)
     travel: WrapTravelRead | None = Field(description="Null under 120 minutes.")
 
 
@@ -263,7 +268,7 @@ class WrapArchetypeRead(BaseModel):
     )
     name: str
     line: str
-    icon: str = Field(description="A Material Symbols name.")
+    icon: str = Field(description=_SYMBOL_NAME)
 
 
 class WrapStampRead(BaseModel):
@@ -285,7 +290,7 @@ class WrapStampRead(BaseModel):
     )
     caption_1: str
     caption_2: str | None
-    icon: str | None = Field(description="A Material Symbols name.")
+    icon: str | None = Field(description=_SYMBOL_NAME)
 
 
 class WrapComparisonRead(BaseModel):

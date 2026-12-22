@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Response, status
 
-from app.api.deps.core import PRIVATE_NO_STORE
+from app.api.deps.core import private_no_store
 from app.api.deps.thank_you_videos import OpenInviteDep, StartedUploadDep
 from app.api.schemas.thank_you_videos import ThankYouInviteRead, ThankYouUploadRead
 from app.domain.thank_you_videos import (
@@ -48,7 +48,7 @@ _NOT_FOUND = {
     responses={status.HTTP_404_NOT_FOUND: _NOT_FOUND},
 )
 async def read_invite(invite: OpenInviteDep, response: Response) -> ThankYouInviteRead:
-    response.headers["Cache-Control"] = PRIVATE_NO_STORE
+    private_no_store(response)
     return ThankYouInviteRead(
         mentee_first_name=invite.mentee_first_name,
         mentor_first_name=invite.mentor_first_name,
@@ -95,5 +95,5 @@ async def read_invite(invite: OpenInviteDep, response: Response) -> ThankYouInvi
 async def start_invite_upload(
     upload_url: StartedUploadDep, response: Response
 ) -> ThankYouUploadRead:
-    response.headers["Cache-Control"] = PRIVATE_NO_STORE
+    private_no_store(response)
     return ThankYouUploadRead(upload_url=upload_url)

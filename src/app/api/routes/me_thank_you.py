@@ -7,7 +7,7 @@ one `404` before the token is read (`require_reveal_ready`).
 
 from fastapi import APIRouter, Depends, Response, status
 
-from app.api.deps.core import PRIVATE_NO_STORE
+from app.api.deps.core import private_no_store
 from app.api.deps.thank_you_reveal import OwnThankYouDep, require_reveal_ready
 from app.api.schemas.me_thank_you import ThankYouRevealRead
 
@@ -49,5 +49,5 @@ router = APIRouter(
     },
 )
 async def read_own_thank_you(reveal: OwnThankYouDep, response: Response) -> ThankYouRevealRead:
-    response.headers["Cache-Control"] = PRIVATE_NO_STORE
+    private_no_store(response)
     return reveal

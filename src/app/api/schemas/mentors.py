@@ -39,6 +39,7 @@ from app.api.schemas.common import (
     LinkedInRead,
     NextAvailableState,
     Page,
+    PersonCardRead,
     ServiceOfferingRead,
     next_available,
 )
@@ -51,7 +52,7 @@ from app.domain.profile_strength import COMPLETENESS_ORDER, ProfileFacts, comple
 from app.domain.social_links import Link
 
 
-class MentorSummaryRead(CoverRead):
+class MentorSummaryRead(CoverRead, PersonCardRead):
     """One mentor as a search result — a card, not a profile.
 
     **Deliberately smaller than `MentorPublicRead`.** Twenty of these render a
@@ -69,12 +70,7 @@ class MentorSummaryRead(CoverRead):
 
     id: str
     slug: Handle
-    first_name: str | None = None
-    last_name: str | None = None
     headline: str | None = None
-    avatar_url: str | None = None
-    #: Where a card should centre `avatar_url`; `null` means use the default.
-    avatar_focus: AvatarFocusRead | None = None
     primary_study_country: str | None = None
     #: Where the mentor is *from*. The search document has always indexed it,
     #: so a mentee could find a mentor by a fact the card could not show them.
@@ -342,13 +338,11 @@ class CompletenessRead(BaseModel):
     )
 
 
-class MentorPublicRead(BaseModel):
+class MentorPublicRead(PersonCardRead):
     """Everything the public may read about one mentor."""
 
     id: str
     slug: Handle
-    first_name: str | None = None
-    last_name: str | None = None
     timezone: str = Field(
         description=(
             "The mentor's IANA zone. Returned so a client can show *their* local "
@@ -357,9 +351,6 @@ class MentorPublicRead(BaseModel):
     )
     headline: str | None = None
     about_me: str | None = None
-    avatar_url: str | None = None
-    #: Where a card should centre `avatar_url`; `null` means use the default.
-    avatar_focus: AvatarFocusRead | None = None
     banner_url: str | None = None
     cover_color: CoverColor | None = Field(
         default=None,

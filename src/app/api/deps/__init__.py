@@ -75,6 +75,7 @@ from app.api.deps.core import (
     SettingsDep,
     _configured,
     get_storage,
+    private_no_store,
 )
 from app.api.deps.files import MAX_FILE_MB
 from app.api.deps.intake import (
@@ -414,5 +415,6 @@ __all__ = [
     "_rooms",
     "_scheduler",
     "get_storage",
+    "private_no_store",
     "require_preview_on",
 ]

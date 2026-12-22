@@ -16,7 +16,6 @@ from uuid import UUID
 from fastapi import APIRouter, Response, status
 
 from app.api.deps import (
-    PRIVATE_NO_STORE,
     OwnChatsDep,
     OwnMessageSettingsDep,
     OwnPeopleDep,
@@ -25,6 +24,7 @@ from app.api.deps import (
     ReadMarkedDep,
     SentMessageDep,
     UpdatedMessageSettingsDep,
+    private_no_store,
 )
 from app.api.errors import UNAUTHORISED
 from app.api.schemas.common import Page
@@ -62,7 +62,7 @@ NOT_CONNECTED_READ: dict[int | str, dict[str, str]] = {
     responses=UNAUTHORISED,
 )
 async def list_chats(chats: OwnChatsDep, response: Response) -> ChatPage:
-    response.headers["Cache-Control"] = PRIVATE_NO_STORE
+    private_no_store(response)
     return chats
 
 
@@ -78,7 +78,7 @@ async def list_chats(chats: OwnChatsDep, response: Response) -> ChatPage:
     responses=UNAUTHORISED,
 )
 async def unread(totals: OwnUnreadDep, response: Response) -> UnreadRead:
-    response.headers["Cache-Control"] = PRIVATE_NO_STORE
+    private_no_store(response)
     return UnreadRead(total=totals.total, chats=totals.chats)
 
 
@@ -97,7 +97,7 @@ async def unread(totals: OwnUnreadDep, response: Response) -> UnreadRead:
     },
 )
 async def list_people(found: OwnPeopleDep, response: Response) -> Page[PersonRead]:
-    response.headers["Cache-Control"] = PRIVATE_NO_STORE
+    private_no_store(response)
     return Page[PersonRead](data=found)
 
 
@@ -114,7 +114,7 @@ async def list_people(found: OwnPeopleDep, response: Response) -> Page[PersonRea
 async def message_settings(
     settings: OwnMessageSettingsDep, response: Response
 ) -> MessageSettingsRead:
-    response.headers["Cache-Control"] = PRIVATE_NO_STORE
+    private_no_store(response)
     return settings
 
 
@@ -167,7 +167,7 @@ async def update_message_settings(settings: UpdatedMessageSettingsDep) -> Messag
     },
 )
 async def get_thread(thread: OwnThreadDep, response: Response) -> ThreadRead:
-    response.headers["Cache-Control"] = PRIVATE_NO_STORE
+    private_no_store(response)
     return thread
 
 

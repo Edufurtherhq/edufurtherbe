@@ -7,10 +7,10 @@ from __future__ import annotations
 from fastapi import APIRouter, Response, status
 
 from app.api.deps import (
-    PRIVATE_NO_STORE,
     OwnLinkStatsDep,
     OwnMentorMonthlyStatsDep,
     OwnMentorStatsDep,
+    private_no_store,
 )
 from app.api.schemas.mentor_stats import (
     MentorLinkStatsRead,
@@ -61,7 +61,7 @@ RESPONSES: dict[int | str, dict[str, str]] = {
     responses=RESPONSES,
 )
 async def read_own_mentor_stats(stats: OwnMentorStatsDep, response: Response) -> MentorStatsRead:
-    response.headers["Cache-Control"] = PRIVATE_NO_STORE
+    private_no_store(response)
     return MentorStatsRead(
         window_days=stats["window_days"],
         current_streak=int(stats["current_streak"]),
@@ -94,7 +94,7 @@ async def read_own_mentor_stats(stats: OwnMentorStatsDep, response: Response) ->
 async def read_own_mentor_monthly_stats(
     stats: OwnMentorMonthlyStatsDep, response: Response
 ) -> MentorMonthlyStatsRead:
-    response.headers["Cache-Control"] = PRIVATE_NO_STORE
+    private_no_store(response)
     return MentorMonthlyStatsRead(
         months=stats["months"], series=[MentorMonthRead.of(row) for row in stats["series"]]
     )
@@ -126,7 +126,7 @@ async def read_own_mentor_monthly_stats(
     responses=RESPONSES,
 )
 async def read_own_link_stats(stats: OwnLinkStatsDep, response: Response) -> MentorLinkStatsRead:
-    response.headers["Cache-Control"] = PRIVATE_NO_STORE
+    private_no_store(response)
     return MentorLinkStatsRead(
         window_days=stats["window_days"],
         current=MentorLinkStatsWindowRead(**stats["current"]),
