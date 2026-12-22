@@ -16,11 +16,11 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from uuid import UUID
 
-from sqlalchemy import bindparam, insert, select, text, update
+from sqlalchemy import bindparam, insert, select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
-from app.core.errors import NotFoundError
+from app.core.errors import NO_SUCH_USER, NotFoundError
 from app.domain.assets import (
     AssetKind,
     is_legacy_default_banner,
@@ -30,6 +30,7 @@ from app.domain.assets import (
 )
 from app.domain.images import process
 from app.infra.db.avatar_focus_store import focus_columns
+from app.infra.db.locks import LockNamespace, xact_lock
 from app.infra.db.models.user import User
 from app.infra.db.models.user import UserProfile as Profile
 from app.infra.db.predicates import LIVE
@@ -38,10 +39,6 @@ from app.infra.images.faces import FaceDetectionError, avatar_focus
 from app.infra.storage.supabase import SupabaseStorage
 
 logger = logging.getLogger(__name__)
-
-#: ``'IMAG'`` as four ASCII bytes. Its own namespace in the one global keyspace
-#: `pg_advisory_xact_lock` shares with the credit, slot and limit locks.
-IMAGE_LOCK_NAMESPACE = 0x494D4147
 
 #: Users with a profile row, and whatever images they hold. A LEFT JOIN because
 #: only 19 of 43 dev users have a profile at all, and the avatar lives on
@@ -201,7 +198,7 @@ async def clear_image(session: AsyncSession, user_id: UUID, kind: AssetKind) -> 
         await session.execute(select(User.id).where(User.id == user_id, LIVE).with_for_update())
     ).scalar_one_or_none()
     if owner is None:
-        raise NotFoundError("no such user")
+        raise NotFoundError(NO_SUCH_USER)
     found = await session.execute(select(column).where(Profile.user_id == owner).with_for_update())
     previous = found.scalar_one_or_none()
     if previous is None:
@@ -259,10 +256,7 @@ async def lock_image(session: AsyncSession, user_id: UUID, kind: AssetKind) -> N
     interleave. Per user and kind, because a path is only ever referenced by
     that user's column of that kind.
     """
-    await session.execute(
-        text("SELECT pg_advisory_xact_lock(:ns, hashtext(:key))"),
-        {"ns": IMAGE_LOCK_NAMESPACE, "key": f"{user_id}:{kind}"},
-    )
+    await xact_lock(session, LockNamespace.IMAGE, f"{user_id}:{kind}")
 
 
 async def _finish_in_thread(call: Callable[[str], bool], argument: str) -> bool:

@@ -42,6 +42,9 @@ from app.infra.etl.reset import (
 from app.infra.storage.supabase import StorageError
 from conftest import PLATFORM_WINDOW, WRAP_ROWS, add_lot, add_user, add_wrap_edition
 
+#: Reset reads no setting it is given: the DSN is the confirmed one.
+SETTINGS = Settings(_env_file=None)
+
 pytestmark = [pytest.mark.db, pytest.mark.asyncio, pytest.mark.isolated_db]
 
 NOW = dt.datetime.now(dt.UTC)
@@ -440,13 +443,28 @@ async def test_the_database_must_be_named(db_engine: AsyncEngine) -> None:
     assert name
 
     assert (
-        await run(dsn, confirm="someone-else", apply=True, real_data_from=LATER, remove_file=_gone)
+        await run(
+            dsn,
+            settings=SETTINGS,
+            confirm="someone-else",
+            apply=True,
+            real_data_from=LATER,
+            remove_file=_gone,
+        )
         == EXIT_REFUSED
     )
     assert (await _counts(db_engine, {"users"}))["users"] > 0
 
     assert (
-        await run(dsn, confirm=name, apply=True, real_data_from=LATER, remove_file=_gone) == EXIT_OK
+        await run(
+            dsn,
+            settings=SETTINGS,
+            confirm=name,
+            apply=True,
+            real_data_from=LATER,
+            remove_file=_gone,
+        )
+        == EXIT_OK
     )
     assert (await _counts(db_engine, {"users"}))["users"] == 0
 
@@ -457,6 +475,7 @@ async def test_a_naive_cutoff_is_refused(db_engine: AsyncEngine) -> None:
     assert (
         await run(
             dsn,
+            settings=SETTINGS,
             confirm=str(db_engine.url.database),
             apply=False,
             real_data_from=naive,
@@ -508,7 +527,14 @@ async def test_a_server_on_another_database_refuses(
     await _migrated(db_engine)
 
     assert (
-        await run(dsn, confirm="elsewhere", apply=True, real_data_from=LATER, remove_file=_gone)
+        await run(
+            dsn,
+            settings=SETTINGS,
+            confirm="elsewhere",
+            apply=True,
+            real_data_from=LATER,
+            remove_file=_gone,
+        )
         == EXIT_REFUSED
     )
     assert (await _counts(db_engine, {"users"}))["users"] == 1
@@ -542,6 +568,7 @@ async def test_a_file_storage_refused_is_listed_and_the_reset_stands(
     dsn = db_engine.url.render_as_string(hide_password=False)
     code = await run(
         dsn,
+        settings=SETTINGS,
         confirm=str(db_engine.url.database),
         apply=True,
         real_data_from=LATER,
@@ -570,7 +597,13 @@ async def test_a_later_cutoff_than_the_default_is_refused(db_engine: AsyncEngine
     dsn = db_engine.url.render_as_string(hide_password=False)
     later = CAP + dt.timedelta(seconds=1)
 
-    code = await run(dsn, confirm=str(db_engine.url.database), apply=True, real_data_from=later)
+    code = await run(
+        dsn,
+        settings=SETTINGS,
+        confirm=str(db_engine.url.database),
+        apply=True,
+        real_data_from=later,
+    )
 
     assert code == EXIT_REFUSED
     assert (await _counts(db_engine, {"users"}))["users"] == 1
@@ -587,7 +620,13 @@ async def test_a_lock_it_cannot_take_refuses_and_writes_nothing(
 
     async with db_engine.connect() as holder, holder.begin():
         await holder.execute(text("LOCK TABLE users IN ROW EXCLUSIVE MODE"))
-        code = await run(dsn, confirm=str(db_engine.url.database), apply=True, real_data_from=LATER)
+        code = await run(
+            dsn,
+            settings=SETTINGS,
+            confirm=str(db_engine.url.database),
+            apply=True,
+            real_data_from=LATER,
+        )
 
     assert code == EXIT_REFUSED
     assert (await _counts(db_engine, {"users"}))["users"] == 1

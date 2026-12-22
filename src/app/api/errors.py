@@ -78,6 +78,7 @@ from app.core.errors import (
     RequestNotPendingError,
     ReviewIntervalError,
     RoomNotOpenError,
+    ServiceUnavailableError,
     SessionNotMissedError,
     SessionTypeLimitReachedError,
     UpstreamError,
@@ -132,16 +133,9 @@ STATUS_BY_ERROR: dict[type[AppError], int] = {
     # service is unavailable and invite a retry against a request that will fail
     # the same way.
     UpstreamError: status.HTTP_502_BAD_GATEWAY,
-    # 503: the assistant may be switched off here, which is ours (decision 267).
-    WritingAssistUnavailableError: status.HTTP_503_SERVICE_UNAVAILABLE,
-    # 503 likewise: push is unconfigured here, which is ours (decision 312).
-    PushUnavailableError: status.HTTP_503_SERVICE_UNAVAILABLE,
-    # 503 likewise: product analytics unconfigured or unreachable (decision 331).
-    AnalyticsUpstreamError: status.HTTP_503_SERVICE_UNAVAILABLE,
-    # 503 likewise: no video host is configured here (decision 372).
-    VideoUploadUnavailableError: status.HTTP_503_SERVICE_UNAVAILABLE,
-    # 503 likewise: no marketing provider is configured here (decision 372).
-    RemindersUnavailableError: status.HTTP_503_SERVICE_UNAVAILABLE,
+    # 503: a feature switched off, unconfigured or out of reach here, which is
+    # ours (decisions 267, 312, 331, 372). Each subclass keeps its own type.
+    ServiceUnavailableError: status.HTTP_503_SERVICE_UNAVAILABLE,
     # 423: the email exists, but its lines are locked until its template is
     # the shared one (PRD 28).
     EmailNotSetUpError: status.HTTP_423_LOCKED,

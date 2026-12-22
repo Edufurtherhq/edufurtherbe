@@ -44,6 +44,8 @@ from app.api.schemas.common import (
 )
 from app.api.schemas.profile import PauseRequest
 from app.core.errors import (
+    NO_SUCH_MENTOR,
+    NO_SUCH_SESSION,
     ConflictError,
     NotFoundError,
     ValidationError,
@@ -420,7 +422,7 @@ async def set_mentor_session_type_limit(
     """
     result = await set_session_type_limit(session, user_id, payload.limit)
     if result is None:
-        raise NotFoundError("no such mentor")
+        raise NotFoundError(NO_SUCH_MENTOR)
     await session.commit()
     # Who changed an entitlement, and to what: the record support asks for.
     logger.info(
@@ -436,7 +438,7 @@ async def session_missed_reasons(
     other admin reads; a party reads none, theirs included."""
     rows = await missed_reasons_of(session, session_id)
     if rows is None:
-        raise NotFoundError("no such session")
+        raise NotFoundError(NO_SUCH_SESSION)
     return rows
 
 
@@ -446,7 +448,7 @@ async def mentor_notes(
     """One mentor's internal notes, oldest first. Every live grant may read."""
     rows = await list_notes(session, user_id)
     if rows is None:
-        raise NotFoundError("no such mentor")
+        raise NotFoundError(NO_SUCH_MENTOR)
     return rows
 
 
@@ -457,7 +459,7 @@ async def added_note(
     the decisions it sits beside: `limited_access` looks and does not act."""
     row = await add_note(session, mentor=user_id, author=admin_id, body=payload.body)
     if row is None:
-        raise NotFoundError("no such mentor")
+        raise NotFoundError(NO_SUCH_MENTOR)
     await session.commit()
     return row
 

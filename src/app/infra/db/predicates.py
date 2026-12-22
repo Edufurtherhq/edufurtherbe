@@ -16,15 +16,16 @@ from __future__ import annotations
 
 from typing import Any, Protocol
 
-from sqlalchemy import and_, exists, func, not_, or_, select, true
+from sqlalchemy import ColumnElement, and_, exists, func, not_, or_, select, true
 from sqlalchemy.orm import aliased
 
 from app.domain.attendance import PRESENCE_REPORTING
 from app.domain.enums import ApprovalStatus, ListingStatus, PrimaryRole, SignupSource
 from app.infra.db.catalogue_store import LIKE_ESCAPE, escape_like
 from app.infra.db.models.admin import AdminUser
+from app.infra.db.models.education import EducationEntry
 from app.infra.db.models.mentoring import MenteeGoal, MentorProfile
-from app.infra.db.models.sessions import Session
+from app.infra.db.models.sessions import Session, SessionType
 from app.infra.db.models.user import User, UserOnboarding
 
 
@@ -34,6 +35,12 @@ def session_ends() -> Any:
     has one definition. Read by the calendar retries, the offering retirement,
     met-mentors and measured minutes."""
     return func.upper(func.session_window(Session.starts_at, Session.duration_minutes))
+
+
+def user_local(at: Any) -> ColumnElement[Any]:
+    """``at`` on the wall clock of the user's own zone (naive), in SQL: the one
+    way "their today" and "their morning" are read. Needs `User`."""
+    return func.timezone(User.timezone, at)
 
 
 def moved_on(session: Any = Session) -> Any:
@@ -115,6 +122,36 @@ def live_grant() -> Any:
     return AdminUser.revoked_at.is_(None)
 
 
+def profile_live() -> Any:
+    """A mentor profile that is not soft-deleted: **the one statement of it**.
+    Every read and write of a mentor's profile composes this or `own_profile`."""
+    return MentorProfile.deleted_at.is_(None)
+
+
+def own_profile(user_id: Any) -> list[Any]:
+    """``user_id``'s own live mentor profile (`profile_live`): the object-level
+    scope, in the query, of every read and write of one mentor's profile."""
+    return [MentorProfile.user_id == user_id, profile_live()]
+
+
+def session_type_live() -> Any:
+    """A session type that is not deleted, hidden and scheduled ones included:
+    **the one statement of it**. `public_visibility.session_type_of` adds the
+    owner; the deletion sweep and the default-form adoption read it alone."""
+    return SessionType.deleted_at.is_(None)
+
+
+def education_live() -> Any:
+    """An education entry that is not soft-deleted: **the one statement of it**."""
+    return EducationEntry.deleted_at.is_(None)
+
+
+def education_of(user_id: Any) -> list[Any]:
+    """``user_id``'s live education entries (`education_live`). ``user_id`` is
+    an id or a column of the outer query, such as `MentorProfile.user_id`."""
+    return [EducationEntry.user_id == user_id, education_live()]
+
+
 def has_mentor_profile(user_id: Any) -> Any:
     """Whether `user_id` has a mentor profile at all, soft-deleted or not: the
     fact `finishes_as_mentee` reads, so onboarding and the bio draft agree."""
@@ -158,7 +195,7 @@ def application_in_review() -> list[Any]:
     return [
         MentorProfile.approval_status == ApprovalStatus.PENDING,
         application_submitted(),
-        MentorProfile.deleted_at.is_(None),
+        profile_live(),
     ]
 
 
@@ -175,7 +212,7 @@ def mentor_listed() -> Any:
 
 def application_approved() -> list[Any]:
     """An approved mentor, on a live profile, listed or not."""
-    return [mentor_approved(), MentorProfile.deleted_at.is_(None)]
+    return [mentor_approved(), profile_live()]
 
 
 def mentor_paused() -> list[Any]:
@@ -214,7 +251,7 @@ def application_declined() -> list[Any]:
     setup is locked (owner, 2026-10-20)."""
     return [
         MentorProfile.approval_status == ApprovalStatus.DECLINED,
-        MentorProfile.deleted_at.is_(None),
+        profile_live(),
     ]
 
 

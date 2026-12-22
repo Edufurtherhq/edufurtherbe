@@ -13,6 +13,7 @@ from sqlalchemy import RowMapping, and_, insert, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import (
+    NO_SUCH_SESSION,
     ConflictError,
     MoveTooLateError,
     NotFoundError,
@@ -130,7 +131,7 @@ async def transition(
         now=now,
     )
     if row is None:
-        raise NotFoundError("no such session")
+        raise NotFoundError(NO_SUCH_SESSION)
 
     role = role_of(mentor_id=row["mentor_id"], actor_id=actor_id)
     _refuse_out_of_turn(row, action, role, now=now, verb=_past(action))
@@ -363,7 +364,7 @@ async def end_for_move(
         select(Session.mentor_id).where(Session.id == session_id, mine)
     )
     if mentor_id is None:
-        raise NotFoundError("no such session")
+        raise NotFoundError(NO_SUCH_SESSION)
     await session.execute(
         select(User.id)
         .where(User.id.in_((mentor_id, mentee_id)))
@@ -372,7 +373,7 @@ async def end_for_move(
     )
     row = await _locked_session(session, session_id, mine, now=now)
     if row is None:  # pragma: no cover - read above, and sessions are never deleted
-        raise NotFoundError("no such session")
+        raise NotFoundError(NO_SUCH_SESSION)
     try:
         action = ending_for(SessionStatus(row["status"]), SessionParty.MENTEE)
     except LookupError:

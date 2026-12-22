@@ -36,7 +36,8 @@ from sqlalchemy import (
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.enums import LinkVia, ShareMethod
-from app.domain.link_tracking import TOP_REFERRERS, DaySpan
+from app.domain.link_tracking import TOP_REFERRERS
+from app.domain.mentor_stats import DaySpan
 from app.infra.db.models.platform import MentorProfileShare, MentorProfileVisit
 from app.infra.db.predicates import during
 

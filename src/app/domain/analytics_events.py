@@ -21,6 +21,7 @@ from typing import Any
 from uuid import UUID, uuid5
 
 from app.domain.enums import ApprovalStatus, ListingStatus, SessionStatus
+from app.domain.instants import require_aware
 
 __all__ = [
     "ENTRY_POINT",
@@ -126,8 +127,7 @@ def analytics_event(
     short code (`str` matching `PLAIN_VALUE`), or `None`. Anything else, or a
     personal key, is a `ValueError`: the caller is sending what must not leave.
     """
-    if at.tzinfo is None:
-        raise ValueError("an analytics event's time must carry its zone")
+    require_aware(at, "an analytics event's time must carry its zone")
     return {
         "event": event.value,
         "distinct_id": str(user_id),
@@ -196,8 +196,7 @@ def person_properties(
     `$set_once` (https://posthog.com/docs/product-analytics/person-properties).
     The names are the frontend's on identify. ``mentor_status`` only for a
     mentor, one with a live `mentor_profiles` row (``approval_status`` set)."""
-    if created_at.tzinfo is None:
-        raise ValueError("an account's creation time must carry its zone")
+    require_aware(created_at, "an account's creation time must carry its zone")
     current: dict[str, object] = {
         "user_id": user_id,
         "role": role,

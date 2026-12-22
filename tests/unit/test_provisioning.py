@@ -158,7 +158,7 @@ def test_a_missing_account_is_an_answer_rather_than_an_error() -> None:
 
 
 def test_a_lookup_failure_is_not_reported_as_a_missing_account() -> None:
-    """A 500 read as "no such user" would create a duplicate account."""
+    """A 500 read as a missing user would create a duplicate account."""
     recorder = Recorder(ok({}, status=500))
 
     with pytest.raises(AdminApiError):

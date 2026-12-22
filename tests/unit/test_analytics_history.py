@@ -6,7 +6,6 @@ import asyncio
 import datetime as dt
 import hashlib
 import json
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
@@ -15,6 +14,7 @@ import httpx
 import pytest
 from scripts import backfill_analytics as script
 from scripts.backfill_analytics import parser, preamble
+from tests.script_fakes import FakeEngine, patch_engine
 
 from app.core.config import Settings
 from app.core.errors import UpstreamError
@@ -403,12 +403,6 @@ def test_a_run_from_a_cursor_says_where_it_resumes(tmp_path: Path, send: bool) -
     assert lines[-1] == f"resuming from reviews {AT.isoformat()}"
 
 
-@dataclass
-class _Engine:
-    async def dispose(self) -> None:
-        return None
-
-
 @pytest.mark.parametrize(
     ("raised", "code"),
     [
@@ -428,7 +422,7 @@ def test_a_failed_run_exits_non_zero_with_one_line(
         raise raised
 
     monkeypatch.setattr(script, "get_settings", lambda: settings(**ON))
-    monkeypatch.setattr(script, "create_database_engine", lambda _: _Engine())
+    patch_engine(monkeypatch, FakeEngine())
     monkeypatch.setattr(script, "backfill_analytics", fails)
     args = parser().parse_args(
         ["--until", UNTIL.isoformat(), "--send", "--cursor", str(tmp_path / "c.json")]

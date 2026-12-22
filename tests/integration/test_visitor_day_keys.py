@@ -9,12 +9,12 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
-from typing import Any
 
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.factories import make_public_mentor, token_for
+from tests.script_fakes import BorrowedEngine, patch_engine
 
 from app.core.config import Settings
 from app.domain.activity import activity_day
@@ -129,16 +129,7 @@ async def test_the_daily_retention_job_deletes_yesterdays_key(
     from app.core.config import get_settings
     from app.infra.jobs import runner
 
-    class Borrowed:
-        """The test engine, lent to the job without letting it dispose it."""
-
-        def __getattr__(self, name: str) -> Any:
-            return getattr(db_engine, name)
-
-        async def dispose(self) -> None:
-            return None
-
-    monkeypatch.setattr(runner, "create_database_engine", lambda _s: Borrowed())
+    patch_engine(monkeypatch, BorrowedEngine(db_engine))
     monkeypatch.setattr(
         runner, "create_session_factory", lambda _e: create_session_factory(db_engine)
     )

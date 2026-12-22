@@ -64,7 +64,7 @@ from app.infra.db.demo_seed import (
     remove_demo,
     seed_e2e_accounts,
 )
-from app.infra.db.engine import create_database_engine
+from app.infra.db.engine import database_engine
 from app.infra.etl.cli import EXIT_OK, EXIT_REFUSED, configure_streams
 
 DAY = 1440
@@ -329,8 +329,7 @@ async def run(args: argparse.Namespace) -> int:
         print(why)
         return EXIT_REFUSED
 
-    engine = create_database_engine(settings)
-    try:
+    async with database_engine(settings) as engine:
         if args.session_types:
             return await _upgrade_session_types(engine)
         if args.e2e:
@@ -365,8 +364,6 @@ async def run(args: argparse.Namespace) -> int:
             # No next-free-time refresh here: it would recompute real mentors
             # too, without their calendars. The scheduled job fills these cards
             # within one run.
-    finally:
-        await engine.dispose()
     return EXIT_OK
 
 

@@ -21,6 +21,7 @@ from app.domain.transform.sessions import GENERAL_MENTORSHIP
 from app.infra.db.intake_store import insert_question
 from app.infra.db.models.intake import SessionTypeQuestion
 from app.infra.db.models.sessions import SessionType
+from app.infra.db.predicates import session_type_live
 from app.infra.db.session_type_store import NAME_INDEX
 
 
@@ -58,7 +59,7 @@ async def give_default_form(
 
 def _untouched() -> list[ColumnElement[bool]]:
     return [
-        SessionType.deleted_at.is_(None),
+        session_type_live(),
         SessionType.name == GENERAL_MENTORSHIP,
         or_(SessionType.description.is_(None), func.btrim(SessionType.description) == ""),
         _never_asked(SessionType.id),

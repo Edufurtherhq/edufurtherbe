@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 from pydantic import SecretStr
+from tests.script_fakes import FakeEngine, patch_engine
 
 from app.core.config import Settings
 from app.infra.jobs import runner
@@ -50,11 +51,6 @@ async def test_a_reconcile_that_queued_someone_did_work() -> None:
     assert result.status == "completed"
 
 
-class Engine:
-    async def dispose(self) -> None:
-        return None
-
-
 class Session:
     def __init__(self) -> None:
         self.commits = 0
@@ -81,7 +77,7 @@ def drained(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         seen["kwargs"] = kwargs
         return {"synced": 2, "removed": 1, "skipped": 0, "opted_out": 0, "failed": 1}
 
-    monkeypatch.setattr(runner, "create_database_engine", lambda _s: Engine())
+    patch_engine(monkeypatch, FakeEngine())
     monkeypatch.setattr(runner, "create_session_factory", lambda _e: lambda: seen["session"])
     monkeypatch.setattr(runner, "drain_member_sync", fake_drain)
     return seen

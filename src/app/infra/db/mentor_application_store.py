@@ -20,6 +20,7 @@ from sqlalchemy import exists, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import (
+    NO_MENTOR_PROFILE,
     ConflictError,
     MentorApplicationDecidedError,
     MentorApplicationIncompleteError,
@@ -35,7 +36,7 @@ from app.infra.db.models.mentoring import MentorProfile
 from app.infra.db.models.user import UserProfile
 from app.infra.db.offerings import claims_a_live_help_area
 from app.infra.db.outbox import enqueue
-from app.infra.db.predicates import blank, mentor_approved
+from app.infra.db.predicates import blank, education_of, mentor_approved, own_profile
 from app.infra.db.public_visibility import has_live_offering, has_weekly_hours
 
 __all__ = [
@@ -58,8 +59,7 @@ def _filled(column: Any) -> Any:
 
 def _has_education() -> Any:
     return exists().where(
-        EducationEntry.user_id == MentorProfile.user_id,
-        EducationEntry.deleted_at.is_(None),
+        *education_of(MentorProfile.user_id),
         EducationEntry.degree_level_id.is_not(None),
         _filled(EducationEntry.study_course),
         EducationEntry.date_start.is_not(None),
@@ -93,7 +93,7 @@ async def application_evidence(
                     MentorProfile.submitted_at,
                 )
                 .outerjoin(UserProfile, UserProfile.user_id == MentorProfile.user_id)
-                .where(MentorProfile.user_id == user_id, MentorProfile.deleted_at.is_(None))
+                .where(*own_profile(user_id))
             )
         )
         .mappings()
@@ -118,10 +118,10 @@ async def submit_application(session: AsyncSession, user_id: UUID) -> SubmittedA
     after the other and exactly one submit sends the alert.
     """
     if not await lock_mentor(session, user_id):
-        raise NotFoundError("you have no mentor profile")
+        raise NotFoundError(NO_MENTOR_PROFILE)
     state = await application_evidence(session, user_id)
     if state is None:  # pragma: no cover - the lock found the same row
-        raise NotFoundError("you have no mentor profile")
+        raise NotFoundError(NO_MENTOR_PROFILE)
     evidence, approval, submitted_at = state
 
     if approval != ApprovalStatus.PENDING.value:
@@ -175,7 +175,7 @@ async def mark_approved_seen(session: AsyncSession, user_id: UUID) -> datetime:
     `lock_mentor`, so it cannot interleave with a decision.
     """
     if not await lock_mentor(session, user_id):
-        raise NotFoundError("you have no mentor profile")
+        raise NotFoundError(NO_MENTOR_PROFILE)
     seen = (
         await session.execute(
             update(MentorProfile)

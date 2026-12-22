@@ -286,7 +286,7 @@ async def platform_payload(
 ) -> dict[str, Any]:
     """The Platform wrap (contract ``WirePlatformWrap``). ``public``: no
     reviewer's first name, and only mentors whose profile is public."""
-    window = Window(edition.window_start, edition.window_end)
+    window = edition.window
     figures, mentor_ids = await platform_year(session, window)
     people = await platform_mentors(session, mentor_ids)
     words = await platform_words(session, edition.year)

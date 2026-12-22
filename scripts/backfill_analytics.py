@@ -36,7 +36,7 @@ from app.infra.analytics_backfill import (
     read_cursor,
     target_fingerprint,
 )
-from app.infra.db.engine import create_database_engine
+from app.infra.db.engine import database_engine
 from app.infra.etl.cli import EXIT_OK, EXIT_REFUSED, configure_streams
 
 #: In the working directory, and ignored by git.
@@ -67,26 +67,24 @@ def preamble(args: argparse.Namespace, settings: Settings) -> list[str]:
 
 async def run(args: argparse.Namespace) -> int:
     settings = get_settings()
-    engine = create_database_engine(settings)
-    try:
-        sink = historical_sink(settings) if args.send else None
-        for line in preamble(args, settings):
-            print(line)
-        report = await backfill_analytics(
-            engine,
-            sink=sink,
-            cursor=args.cursor,
-            until=args.until,
-            target=target_fingerprint(settings),
-        )
-    except BackfillRefusedError as exc:
-        print(f"refused: {exc}")
-        return EXIT_REFUSED
-    except (UpstreamError, OSError) as exc:
-        print(f"stopped, rerun with the same --until and --cursor to resume: {exc}")
-        return EXIT_STOPPED
-    finally:
-        await engine.dispose()
+    async with database_engine(settings) as engine:
+        try:
+            sink = historical_sink(settings) if args.send else None
+            for line in preamble(args, settings):
+                print(line)
+            report = await backfill_analytics(
+                engine,
+                sink=sink,
+                cursor=args.cursor,
+                until=args.until,
+                target=target_fingerprint(settings),
+            )
+        except BackfillRefusedError as exc:
+            print(f"refused: {exc}")
+            return EXIT_REFUSED
+        except (UpstreamError, OSError) as exc:
+            print(f"stopped, rerun with the same --until and --cursor to resume: {exc}")
+            return EXIT_STOPPED
     if not args.send:
         print(f"cutoff: {report.cutoff.isoformat()}")
     for event, count in report.counts.items():

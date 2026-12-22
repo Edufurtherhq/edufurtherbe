@@ -26,7 +26,7 @@ from app.domain.analytics_events import person_properties, with_person
 from app.infra.db.analytics_scope import sendable
 from app.infra.db.models.mentoring import MentorProfile
 from app.infra.db.models.user import User
-from app.infra.db.predicates import migrated
+from app.infra.db.predicates import migrated, own_profile
 
 __all__ = ["sendable_persons", "with_person_properties"]
 
@@ -48,7 +48,7 @@ async def _persons(
         )
         .outerjoin(
             MentorProfile,
-            and_(MentorProfile.user_id == User.id, MentorProfile.deleted_at.is_(None)),
+            and_(*own_profile(User.id)),
         )
         .where(sendable(User), *criteria)
         .order_by(User.id)

@@ -55,7 +55,8 @@ from app.domain.assets import (
 )
 from app.domain.images import MIGRATION_ACCEPTED, process
 from app.infra.db.asset_store import AssetStore, ProfileAssets
-from app.infra.db.engine import resolve_async_dsn
+from app.infra.db.engine import database_engine
+from app.infra.etl.cli import configure_streams
 from app.infra.storage.source import AssetSource
 from app.infra.storage.supabase import SupabaseStorage
 
@@ -219,11 +220,8 @@ def exit_code(report: AssetReport) -> int:
 
 
 async def run(args: argparse.Namespace) -> int:
-    from sqlalchemy.ext.asyncio import create_async_engine
-
     settings = get_settings()
-    engine = create_async_engine(resolve_async_dsn(settings))
-    try:
+    async with database_engine(settings, statement_timeout=None) as engine:
         # Separate clients: the source is anonymous and points at Bubble, and
         # the storage client carries the service-role key. Sharing one would put
         # that key one misconfigured base URL away from a third party.
@@ -239,8 +237,6 @@ async def run(args: argparse.Namespace) -> int:
                     dry_run=args.dry_run,
                 )
             )
-    finally:
-        await engine.dispose()
 
 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
@@ -261,8 +257,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
 
 
 def main() -> int:
-    for stream in (sys.stdout, sys.stderr):
-        stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+    configure_streams()
     return asyncio.run(run(parse_args()))
 
 

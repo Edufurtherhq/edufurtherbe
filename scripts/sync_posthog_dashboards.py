@@ -16,7 +16,6 @@ The rules are in `app.infra.posthog_dashboards`; this only wires them up.
 
 from __future__ import annotations
 
-import argparse
 import asyncio
 
 from sqlalchemy.exc import SQLAlchemyError
@@ -24,8 +23,9 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.core.config import Settings, get_settings
 from app.core.errors import ConfigurationError, UpstreamError
 from app.infra.clients.posthog_admin import PostHogAdmin, posthog_admin_for
-from app.infra.db.engine import create_database_engine, create_session_factory
-from app.infra.etl.cli import EXIT_OK, EXIT_REFUSED, configure_streams
+from app.infra.db.engine import create_session_factory, database_engine
+from app.infra.etl.cli import EXIT_OK, EXIT_REFUSED
+from app.infra.jobs.cli import apply_parser, parse_cli
 from app.infra.posthog_dashboards.run import Plan, sync_dashboards
 
 BUSY = "another PostHog dashboard sync is running: nothing written"
@@ -53,11 +53,8 @@ FAILURES = (ConfigurationError, UpstreamError, SQLAlchemyError, OSError)
 
 async def run_once(settings: Settings, admin: PostHogAdmin, apply: bool) -> Plan | None:
     """One sync on an engine of the script's own."""
-    engine = create_database_engine(settings)
-    try:
+    async with database_engine(settings) as engine:
         return await sync_dashboards(create_session_factory(engine), admin, apply=apply)
-    finally:
-        await engine.dispose()
 
 
 def run(apply: bool, admin: PostHogAdmin | None = None) -> int:
@@ -81,10 +78,10 @@ def run(apply: bool, admin: PostHogAdmin | None = None) -> int:
 
 
 def main() -> int:
-    configure_streams()
-    parsed = argparse.ArgumentParser(description=__doc__)
-    parsed.add_argument("--apply", action="store_true", help="Write; without it, a dry run.")
-    return run(parsed.parse_args().apply)
+    # The shared parsing only: `run` opens its own engine, inside the handler
+    # that reports a database failure as one line after what was already written.
+    args = parse_cli(apply_parser(__doc__, apply_help="Write; without it, a dry run."))
+    return run(args.apply)
 
 
 if __name__ == "__main__":

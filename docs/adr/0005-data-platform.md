@@ -144,6 +144,10 @@ belongs in the database holding bookings and sessions.
   (`DATABASE_STATEMENT_TIMEOUT_SECONDS`, default 60s) and migrations
   `lock_timeout = 10s`, both as a plain `SET` once connected — effective on a
   direct connection or a session-mode pooler, not the transaction pooler. The
-  one-off loaders build their own engines and carry neither.
+  one-off loaders and batch scripts open the same shared engine
+  (`database_engine`) and opt out of the request-path limit with
+  `statement_timeout=None`, so a long load is never cut off mid-way; the app
+  reset does the same on its operator-confirmed DSN (`url=`) and sets its own
+  `SET LOCAL` timeouts. Both are guarded by `tests/unit/test_apply_script_parity.py`.
 - **Whether Supabase Auth's magic-link flow satisfies decision #7 exactly**, in
   particular for the 1,200 migrated users matching on email. Not yet tested.

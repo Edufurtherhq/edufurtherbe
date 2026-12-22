@@ -26,9 +26,7 @@ from app.api.schemas.availability import (
 )
 from app.api.schemas.intake import QuestionOrderWrite, QuestionPatch, QuestionWrite
 from app.api.schemas.session_types import MentorSessionTypePatch, MentorSessionTypeWrite
-from app.core.errors import (
-    NotFoundError,
-)
+from app.core.errors import NO_MENTOR_PROFILE, NO_SUCH_MENTOR, NO_SUCH_SESSION_TYPE, NotFoundError
 from app.infra.db.application_guards import refuse_while_declined
 from app.infra.db.idempotency import Replayed, record_response
 from app.infra.db.intake_store import (
@@ -70,7 +68,7 @@ async def own_session_type_windows(
     """An offering's own weekly windows; 404 when it is not the caller's (#199)."""
     windows = await list_windows(session, user["id"], session_type_id)
     if windows is None:
-        raise NotFoundError("no such session type")
+        raise NotFoundError(NO_SUCH_SESSION_TYPE)
     return windows
 
 
@@ -80,7 +78,7 @@ async def created_session_type_window(
     await refuse_while_declined(session, user["id"])
     window_id = await create_window(session, user["id"], session_type_id, payload.model_dump())
     if window_id is None:
-        raise NotFoundError("no such session type")
+        raise NotFoundError(NO_SUCH_SESSION_TYPE)
     await session.commit()
     return window_id
 
@@ -129,7 +127,7 @@ async def mentor_session_types(
     """
     rows = await list_session_types(session, user_id, window=window)
     if rows is None:
-        raise NotFoundError("no such mentor")
+        raise NotFoundError(NO_SUCH_MENTOR)
     return await _with_forms(session, rows)
 
 
@@ -220,14 +218,14 @@ async def created_own_session_type(
 
     session_type_id = await create_session_type(session, user["id"], payload.model_dump())
     if session_type_id is None:
-        raise NotFoundError("this user has no mentor profile")
+        raise NotFoundError(NO_MENTOR_PROFILE)
     question_ids = []
     for question in payload.questions:
         question_id = await create_question(
             session, user["id"], session_type_id, question.model_dump()
         )
         if question_id is None:  # pragma: no cover - the offering was just written here
-            raise NotFoundError("no such session type")
+            raise NotFoundError(NO_SUCH_SESSION_TYPE)
         question_ids.append(str(question_id))
     body = {"id": str(session_type_id), "question_ids": question_ids}
     if reservation is not None:
@@ -276,11 +274,11 @@ async def restored_own_session_type(
     """Cancel a scheduled deletion and answer the offering as the list shows it."""
     await refuse_while_declined(session, user["id"])
     if not await restore_session_type(session, user["id"], session_type_id):
-        raise NotFoundError("no such session type")
+        raise NotFoundError(NO_SUCH_SESSION_TYPE)
     await session.commit()
     row = await get_own_session_type(session, user["id"], session_type_id, window=window)
     if row is None:  # pragma: no cover - found and restored in this request
-        raise NotFoundError("no such session type")
+        raise NotFoundError(NO_SUCH_SESSION_TYPE)
     return row
 
 
@@ -303,7 +301,7 @@ async def own_questions(
     """
     rows = await list_questions(session, user["id"], session_type_id)
     if rows is None:
-        raise NotFoundError("no such session type")
+        raise NotFoundError(NO_SUCH_SESSION_TYPE)
     return rows
 
 
@@ -338,7 +336,7 @@ async def created_own_question(
 
     question_id = await create_question(session, user["id"], session_type_id, payload.model_dump())
     if question_id is None:
-        raise NotFoundError("no such session type")
+        raise NotFoundError(NO_SUCH_SESSION_TYPE)
     body = {"id": str(question_id)}
     if reservation is not None:
         await record_response(session, reservation, status_code=CREATED, body=body)

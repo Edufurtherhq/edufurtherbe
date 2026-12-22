@@ -25,6 +25,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import (
+    NO_SUCH_SESSION,
     MissedReasonAlreadySentError,
     MissedReasonNotYoursError,
     NotFoundError,
@@ -77,7 +78,7 @@ async def send_missed_reason(
         )
     ).one_or_none()
     if target is None:
-        raise NotFoundError("no such session")
+        raise NotFoundError(NO_SUCH_SESSION)
     if not target.anyone:
         raise SessionNotMissedError("nobody missed this session, or it is not settled yet")
     if not target.missed:

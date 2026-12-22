@@ -82,6 +82,7 @@ import yaml
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.core.config import Settings, get_settings
+from app.domain.availability import utc_midnight
 from app.domain.enums import WrapAudience, WrapKind, WrapStatus
 from app.domain.mentor_stats import Window
 from app.domain.spreadsheets import safe_cell
@@ -97,7 +98,7 @@ from app.domain.wraps import (
     parse_flag,
     scene_key,
 )
-from app.infra.db.engine import create_database_engine, create_session_factory
+from app.infra.db.engine import create_session_factory, database_engine
 from app.infra.db.models.wraps import MentorWrapState, WrapEdition
 from app.infra.db.wrap_content import letter_rows, load_content
 from app.infra.db.wrap_editions import (
@@ -132,7 +133,7 @@ def _argument[T](check: Callable[[str], T]) -> Callable[[str], T]:
 
 def _utc_day(value: str) -> dt.datetime:
     """``YYYY-MM-DD`` as the start of that day in UTC."""
-    return dt.datetime.combine(dt.date.fromisoformat(value), dt.time(), tzinfo=dt.UTC)
+    return utc_midnight(dt.date.fromisoformat(value))
 
 
 def describe(edition: WrapEdition) -> list[str]:
@@ -248,7 +249,7 @@ async def report(
         if edition is None:
             print(f"refused: no edition {key!r}")
             return EXIT_REFUSED
-        window = Window(edition.window_start, edition.window_end)
+        window = edition.window
         if edition.kind == WrapKind.PLATFORM:
             if quotes:
                 print("refused: --quotes is for a mentor letter edition; platform quotes are")
@@ -553,14 +554,11 @@ def parser() -> argparse.ArgumentParser:
 
 
 async def _main(args: argparse.Namespace) -> int:
-    engine = create_database_engine(get_settings())
-    try:
+    async with database_engine(get_settings()) as engine:
         settings = get_settings()
         return await run(
             engine, args, now=dt.datetime.now(dt.UTC), app_base_url=settings.app_base_url
         )
-    finally:
-        await engine.dispose()
 
 
 def main(argv: Sequence[str] | None = None) -> int:

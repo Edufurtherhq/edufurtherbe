@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 from pydantic import SecretStr
 from scripts import queue_bio_drafts as cli
+from tests.script_fakes import no_database, patch_engine
 
 from app.core.config import Settings
 
@@ -58,11 +59,7 @@ def test_apply_with_a_gap_refuses_before_touching_the_database(
 ) -> None:
     monkeypatch.setattr(cli, "get_settings", lambda: settings())
     monkeypatch.setattr("sys.argv", ["queue_bio_drafts.py", "--apply"])
-
-    def no_database(**_: Any) -> None:
-        raise AssertionError("the database was reached")
-
-    monkeypatch.setattr(cli, "_main", no_database)
+    patch_engine(monkeypatch, factory=no_database)
 
     assert cli.main() == 1
     assert "refusing: not configured: MENTEE_BIO_DRAFT_ENABLED" in capsys.readouterr().out

@@ -74,7 +74,6 @@ from app.infra.db.models.availability import MentorNextAvailability
 from app.infra.db.models.education import EducationEntry, Institution
 from app.infra.db.models.mentoring import MentorProfile
 from app.infra.db.models.reference import Country
-from app.infra.db.models.sessions import Session
 from app.infra.db.models.user import User, UserProfile
 from app.infra.db.next_available_state import free_within, public_next_available_state, vouched
 from app.infra.db.offerings import (
@@ -83,11 +82,12 @@ from app.infra.db.offerings import (
     offers_any,
     shared_offering_count,
 )
+from app.infra.db.predicates import education_of
 from app.infra.db.profile_store import top_award
 from app.infra.db.public_visibility import mentor_is_live, taking_bookings
 from app.infra.db.qualifications import top_qualification
 from app.infra.db.review_stats import card_summary
-from app.infra.db.session_stats import delivered
+from app.infra.db.session_stats import held_count
 
 __all__ = [
     "bookable_cards",
@@ -143,11 +143,9 @@ def _education_text() -> Any:
         .select_from(EducationEntry)
         .outerjoin(Institution, Institution.id == EducationEntry.institution_id)
         .where(
-            EducationEntry.user_id == MentorProfile.user_id,
-            # Without this a mentor stays findable by a school they deleted. It
-            # is the sixth soft-delete of this milestone and the only one in a
-            # subquery, where nothing else in the diff would show it.
-            EducationEntry.deleted_at.is_(None),
+            # Live entries only: without that a mentor stays findable by a
+            # school they deleted.
+            *education_of(MentorProfile.user_id),
         )
         .correlate(MentorProfile)
         .scalar_subquery()
@@ -404,16 +402,7 @@ def completed_sessions() -> Any:
     `ix_sessions_mentor_completed`, a partial index that has existed since the M4
     schema and until now had no reader.
     """
-    return (
-        select(func.count())
-        .select_from(Session)
-        # `delivered()` rather than the predicate inline: the profile shows this
-        # same number, and two copies of "what counts as delivered" is the defect
-        # #8 describes rather than a style question.
-        .where(delivered(MentorProfile.user_id))
-        .correlate(MentorProfile)
-        .scalar_subquery()
-    )
+    return held_count(MentorProfile.user_id, None, correlate=MentorProfile)
 
 
 def _who(

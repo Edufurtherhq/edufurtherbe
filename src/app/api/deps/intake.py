@@ -10,7 +10,7 @@ from fastapi.responses import StreamingResponse
 
 from app.api.deps.core import CurrentUserDep, SessionDep, _configured
 from app.api.deps.files import UploadField, checked_file, private_storage, streamed_file
-from app.core.errors import NotFoundError
+from app.core.errors import NO_SUCH_FILE, NO_SUCH_SESSION, NotFoundError
 from app.infra.db.intake_file_store import (
     delete_pending_upload,
     readable_file,
@@ -64,7 +64,7 @@ async def intake_file_download(
         session, file_id=file_id, caller_id=user["id"], caller_is_admin=bool(user["is_admin"])
     )
     if row is None:
-        raise NotFoundError("no such file")
+        raise NotFoundError(NO_SUCH_FILE)
     return await streamed_file(
         request,
         storage_key=row["storage_key"],
@@ -84,7 +84,7 @@ async def session_intake_answers(
         session, session_id, caller_id=user["id"], caller_is_admin=bool(user["is_admin"])
     )
     if rows is None:
-        raise NotFoundError("no such session")
+        raise NotFoundError(NO_SUCH_SESSION)
     return rows
 
 

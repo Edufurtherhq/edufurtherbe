@@ -10,6 +10,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from tests.posthog_fakes import HOST, KEY, FakePostHog, FakeSession, stub_reads
+from tests.script_fakes import patch_engine
 
 from app.core.config import Settings
 from app.core.errors import ConfigurationError
@@ -36,7 +37,7 @@ class Engines:
         self.built: list[Settings] = []
         self.disposed = 0
 
-    def __call__(self, given: Settings) -> Engines:
+    def __call__(self, given: Settings, **_options: object) -> Engines:
         self.built.append(given)
         return self
 
@@ -47,7 +48,7 @@ class Engines:
 @pytest.fixture
 def engines(monkeypatch: pytest.MonkeyPatch) -> Engines:
     made = Engines()
-    monkeypatch.setattr(runner, "create_database_engine", made)
+    patch_engine(monkeypatch, factory=made)
     monkeypatch.setattr(runner, "create_session_factory", lambda _engine: FakeSession)
     return made
 

@@ -15,28 +15,22 @@ a person decides what to do about it.
 
 from __future__ import annotations
 
-import argparse
-import asyncio
+from functools import partial
 
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
-from app.core.config import get_settings
-from app.infra.db.engine import create_database_engine
 from app.infra.db.slugs import backfill_slugs
-from app.infra.etl.cli import EXIT_OK, EXIT_UNRESOLVED, configure_streams
+from app.infra.etl.cli import EXIT_OK, EXIT_UNRESOLVED
+from app.infra.jobs.cli import apply_parser, run_apply_cli
 
 
-async def run(apply: bool) -> int:
-    engine = create_database_engine(get_settings())
-    try:
-        async with AsyncSession(engine) as session:
-            result = await backfill_slugs(session, apply=apply)
-            if apply:
-                await session.commit()
-            else:
-                await session.rollback()
-    finally:
-        await engine.dispose()
+async def run(*, apply: bool, engine: AsyncEngine) -> int:
+    async with AsyncSession(engine) as session:
+        result = await backfill_slugs(session, apply=apply)
+        if apply:
+            await session.commit()
+        else:
+            await session.rollback()
     print(f"handles from names   {result.from_name}")
     print(f"placeholder handles  {result.placeholders}")
     print(f"existing handles the profile route cannot reach: {len(result.unservable)}")
@@ -47,10 +41,10 @@ async def run(apply: bool) -> int:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--apply", action="store_true", help="Write; without it, a dry run.")
-    configure_streams()
-    return asyncio.run(run(parser.parse_args().apply))
+    return run_apply_cli(
+        lambda args: partial(run, apply=args.apply),
+        apply_parser(__doc__, apply_help="Write; without it, a dry run."),
+    )
 
 
 if __name__ == "__main__":

@@ -38,7 +38,7 @@ from app.api.deps import (
 from app.api.errors import with_declined
 from app.api.schemas.acks import CreatedRead, DeletedRead, UpdatedRead
 from app.api.schemas.availability import AvailabilityExceptionRead, AvailabilityRuleRead
-from app.core.errors import NotFoundError
+from app.core.errors import NO_SUCH_AVAILABILITY_RULE, NotFoundError
 
 router = APIRouter(prefix="/api/v1/users/{user_id}/availability", tags=["availability"])
 
@@ -135,7 +135,7 @@ async def add_availability_rule(
 )
 async def edit_availability_rule(changed: UpdatedAvailabilityRuleDep) -> UpdatedRead:
     if not changed:
-        raise NotFoundError("no such availability rule")
+        raise NotFoundError(NO_SUCH_AVAILABILITY_RULE)
     return UpdatedRead(updated=True)
 
 
@@ -152,7 +152,7 @@ async def edit_availability_rule(changed: UpdatedAvailabilityRuleDep) -> Updated
 )
 async def remove_availability_rule(removed: DeletedAvailabilityRuleDep) -> DeletedRead:
     if not removed:
-        raise NotFoundError("no such availability rule")
+        raise NotFoundError(NO_SUCH_AVAILABILITY_RULE)
     return DeletedRead(deleted=True)
 
 

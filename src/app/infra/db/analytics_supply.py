@@ -63,7 +63,7 @@ from app.infra.db.models.mentoring import (
 from app.infra.db.models.reference import Country
 from app.infra.db.models.sessions import Session
 from app.infra.db.models.user import User
-from app.infra.db.predicates import LIVE, during, mentor_approved
+from app.infra.db.predicates import LIVE, during, education_live, mentor_approved
 from app.infra.db.public_visibility import (
     bookable_mentors,
     mentor_exists,
@@ -276,7 +276,7 @@ def _schools() -> tuple[Any, Any, Any]:
             EducationEntry.institution_id.label("place"),
             func.count(func.distinct(EducationEntry.user_id)).label("n"),
         )
-        .where(EducationEntry.deleted_at.is_(None), *_taking_bookings(EducationEntry.user_id))
+        .where(education_live(), *_taking_bookings(EducationEntry.user_id))
         .group_by(EducationEntry.institution_id)
         .subquery()
     )

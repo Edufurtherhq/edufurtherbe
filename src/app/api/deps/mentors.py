@@ -24,10 +24,7 @@ from app.api.schemas.common import (
     next_goal_cursor,
     next_offset_cursor,
 )
-from app.core.errors import (
-    NotFoundError,
-    ValidationError,
-)
+from app.core.errors import NO_SUCH_MENTOR, NotFoundError, ValidationError
 from app.domain.link_tracking import day_span
 from app.domain.mentee_stats import dashboard_windows
 from app.domain.mentor_stats import (
@@ -113,7 +110,7 @@ async def public_mentor(
     """
     row = await get_public_mentor(session, handle, viewer, window=window)
     if row is None:
-        raise NotFoundError("no such mentor")
+        raise NotFoundError(NO_SUCH_MENTOR)
 
     user_id = row["user_id"]
     # A statement per list for one profile, and that is a decision rather than an
@@ -345,7 +342,7 @@ async def similar_to_mentor(
     offers mentors with the same expertise instead. The suggestions themselves
     stay live-only, which `similar_mentors` already guarantees.
 
-    **Nobody is an empty list, not a 404.** Answering "no such mentor" for an
+    **Nobody is an empty list, not a 404.** Answering `NO_SUCH_MENTOR` for an
     unknown handle while answering a hidden one would tell anyone which hidden
     mentors exist; an empty list is also the "see other mentors" state a
     mistyped link should get. The same answer for every viewer, so it stays

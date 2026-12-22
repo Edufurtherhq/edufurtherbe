@@ -42,6 +42,7 @@ from app.infra.db.models.sessions import Session
 from app.infra.db.models.user import User, UserProfile
 from app.infra.db.next_available_state import OPEN
 from app.infra.db.offerings import live_goal_offering_ids, offerings_for
+from app.infra.db.predicates import education_of
 from app.infra.db.session_stats import received
 
 __all__ = ["Candidate", "field_scores", "match_candidates", "mentee_answers", "mentee_of"]
@@ -96,8 +97,7 @@ def _education_texts(column: Any) -> Any:
         select(func.array_agg(column))
         .select_from(EducationEntry)
         .where(
-            EducationEntry.user_id == MentorProfile.user_id,
-            EducationEntry.deleted_at.is_(None),
+            *education_of(MentorProfile.user_id),
             column.is_not(None),
         )
         .correlate(MentorProfile)

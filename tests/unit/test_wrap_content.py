@@ -467,3 +467,28 @@ def test_the_goal_nouns_belong_to_the_ps_alone() -> None:
     raw["defaults"]["banner_body"] = "{goals.students_noun}"
 
     assert "goals" in " ".join(refused(raw))
+
+
+def test_an_editions_window_is_its_two_columns() -> None:
+    """`WrapEdition.window`: the one place the figures' `[start, end)` is read."""
+    import datetime as dt
+
+    from app.domain.mentor_stats import Window
+    from app.infra.db.models.wraps import WrapEdition
+
+    start = dt.datetime(2026, 1, 1, tzinfo=dt.UTC)
+    end = dt.datetime(2027, 1, 1, tzinfo=dt.UTC)
+    edition = WrapEdition(window_start=start, window_end=end)
+
+    assert edition.window == Window(since=start, until=end)
+
+
+def test_no_module_rebuilds_an_editions_window() -> None:
+    root = Path(__file__).parents[2]
+    copies = [
+        path.relative_to(root).as_posix()
+        for folder in ("src", "scripts")
+        for path in (root / folder).rglob("*.py")
+        if "edition.window_start, edition.window_end" in path.read_text("utf-8")
+    ]
+    assert copies == []

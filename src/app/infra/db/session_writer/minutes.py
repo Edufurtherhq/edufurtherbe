@@ -26,7 +26,7 @@ from sqlalchemy import literal, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.attendance import PRESENCE_RECORDS_LAG, PRESENCE_RECORDS_PATIENCE
-from app.domain.availability import SESSION_DURATION_MINUTES
+from app.domain.availability import LONGEST_SESSION
 from app.domain.enums import SessionStatus
 from app.domain.session_minutes import Interval, co_present_minutes
 from app.infra.clients.daily_presence import Stay
@@ -50,7 +50,6 @@ async def _to_measure(
     **The one statement of when to ask.** Past the patience a session keeps its
     booked length rather than being read on every run for ever."""
     ends = session_ends()
-    longest = dt.timedelta(minutes=SESSION_DURATION_MINUTES[1])
     rows = await session.execute(
         select(Session.id, Session.external_room_id, Session.mentor_id, Session.mentee_id)
         .where(
@@ -58,7 +57,7 @@ async def _to_measure(
             presence_decides_sql(),
             Session.measured_minutes.is_(None),
             # Only bounds the scan to `ix_sessions_starts_at`; `ends` decides.
-            Session.starts_at > now - PRESENCE_RECORDS_PATIENCE - longest,
+            Session.starts_at > now - PRESENCE_RECORDS_PATIENCE - LONGEST_SESSION,
             ends <= literal(now - PRESENCE_RECORDS_LAG),
             ends > literal(now - PRESENCE_RECORDS_PATIENCE),
         )

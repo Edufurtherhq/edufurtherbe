@@ -32,7 +32,7 @@ from app.api.schemas.messages import (
     ReadWrite,
     ThreadRead,
 )
-from app.core.errors import NotFoundError, ValidationError
+from app.core.errors import NO_SUCH_FILE, NotFoundError, ValidationError
 from app.domain.chats import DEFAULT_PAGE, MAX_PAGE, UnreadTotals
 from app.domain.message_emails import UNREAD_EMAIL_DELAY
 from app.domain.push import MESSAGE_PUSH_DELAY
@@ -52,15 +52,14 @@ from app.infra.db.message_file_store import readable_message_file, store_message
 PEOPLE_QUERY_MAX_LENGTH = 100
 
 
-def _now() -> dt.datetime:
-    return dt.datetime.now(dt.UTC)
-
-
 async def own_chats(
     user: CurrentUserDep, session: SessionDep, hidden: MessagesHiddenDep
 ) -> ChatPage:
     me: UUID = user["id"]
-    rows = [ChatRead.of(row, me, hidden=hidden) for row in await chat_rows(session, me, _now())]
+    rows = [
+        ChatRead.of(row, me, hidden=hidden)
+        for row in await chat_rows(session, me, dt.datetime.now(dt.UTC))
+    ]
     totals = await unread_totals(session, me)
     return ChatPage(data=rows, total_unread=totals.total, unread_chats=totals.chats)
 
@@ -79,7 +78,7 @@ async def own_people(
         StorableText,
     ] = None,
 ) -> list[PersonRead]:
-    rows = await people(session, user["id"], _now(), (q or "").strip() or None)
+    rows = await people(session, user["id"], dt.datetime.now(dt.UTC), (q or "").strip() or None)
     return [PersonRead.of(row) for row in rows]
 
 
@@ -101,7 +100,7 @@ async def own_thread(
     if before is not None and after is not None:
         raise ValidationError("send before or after, not both")
     me: UUID = user["id"]
-    chat = await chat_of(session, me, user_id, _now())
+    chat = await chat_of(session, me, user_id, dt.datetime.now(dt.UTC))
     if chat is None:
         raise not_connected()
     items, has_more = await thread_page(
@@ -132,7 +131,7 @@ async def sent_message(
             "send text, a file or both", field_errors=(("/body", "text or a file is required"),)
         )
     me: UUID = user["id"]
-    now = _now()
+    now = dt.datetime.now(dt.UTC)
     row, created = await send_message(
         session,
         me,
@@ -155,7 +154,7 @@ async def sent_message(
 async def read_marked(
     user_id: UUID, payload: ReadWrite, user: CurrentUserDep, session: SessionDep
 ) -> None:
-    await mark_read(session, user["id"], user_id, payload.up_to, _now())
+    await mark_read(session, user["id"], user_id, payload.up_to, dt.datetime.now(dt.UTC))
     await session.commit()
 
 
@@ -175,7 +174,7 @@ async def uploaded_message_file(
         kind=checked.kind,
         uploads_per_hour=settings.intake_uploads_per_hour,
         unused_hours=settings.intake_file_unused_hours,
-        now=_now(),
+        now=dt.datetime.now(dt.UTC),
     )
 
 
@@ -189,10 +188,10 @@ async def message_file_download(
     """The file as an attachment, for its readers only (`readable_message_file`);
     none while a preview hides messages: a `404` as plain as anybody else's."""
     if hidden:
-        raise NotFoundError("no such file")
+        raise NotFoundError(NO_SUCH_FILE)
     row = await readable_message_file(session, file_id=file_id, caller_id=user["id"])
     if row is None:
-        raise NotFoundError("no such file")
+        raise NotFoundError(NO_SUCH_FILE)
     return await streamed_file(
         request,
         storage_key=row["storage_key"],

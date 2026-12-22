@@ -56,7 +56,13 @@ from app.api.schemas.profile import (
     ListingResumedRead,
     MentorProfileRead,
 )
-from app.core.errors import NotFoundError
+from app.core.errors import (
+    NO_GOAL,
+    NO_MENTOR_PROFILE,
+    NO_SUCH_AWARD,
+    NO_SUCH_EDUCATION_ENTRY,
+    NotFoundError,
+)
 from app.domain.goals import MAX_GOAL_COUNTRIES, MAX_GOAL_NEEDS
 
 router = APIRouter(prefix="/api/v1/users/{user_id}", tags=["users"])
@@ -111,7 +117,7 @@ async def education(rows: EducationDep) -> Page[EducationRead]:
 )
 async def goal(row: GoalDep) -> GoalRead:
     if row is None:
-        raise NotFoundError("this user has no goal")
+        raise NotFoundError(NO_GOAL)
     return GoalRead.from_row(row)
 
 
@@ -148,7 +154,7 @@ async def mentor_profile(
     row: MentorProfileDep, window: BookingWindowDep, response_hours: ResponseWindowHoursDep
 ) -> MentorProfileRead:
     if row is None:
-        raise NotFoundError("this user has no mentor profile")
+        raise NotFoundError(NO_MENTOR_PROFILE)
     return MentorProfileRead.from_row(
         row, window, owner=row["owner"], response_window_hours=response_hours
     )
@@ -225,7 +231,7 @@ async def add_education(created: CreatedEducationDep, response: Response) -> Edu
 )
 async def edit_education(changed: UpdatedEducationDep) -> UpdatedRead:
     if not changed:
-        raise NotFoundError("no such education entry")
+        raise NotFoundError(NO_SUCH_EDUCATION_ENTRY)
     return UpdatedRead(updated=True)
 
 
@@ -242,7 +248,7 @@ async def edit_education(changed: UpdatedEducationDep) -> UpdatedRead:
 )
 async def remove_education(removed: DeletedEducationDep) -> None:
     if not removed:
-        raise NotFoundError("no such education entry")
+        raise NotFoundError(NO_SUCH_EDUCATION_ENTRY)
 
 
 @router.put(
@@ -283,7 +289,7 @@ async def set_goal(goal_id: UpsertedGoalDep) -> CreatedRead:
 )
 async def clear_goal(removed: DeletedGoalDep) -> None:
     if not removed:
-        raise NotFoundError("this user has no goal")
+        raise NotFoundError(NO_GOAL)
 
 
 @router.post(
@@ -310,7 +316,7 @@ async def add_award(award_id: CreatedAwardDep, response: Response) -> CreatedRea
 )
 async def edit_award(changed: UpdatedAwardDep) -> UpdatedRead:
     if not changed:
-        raise NotFoundError("no such award")
+        raise NotFoundError(NO_SUCH_AWARD)
     return UpdatedRead(updated=True)
 
 
@@ -323,7 +329,7 @@ async def edit_award(changed: UpdatedAwardDep) -> UpdatedRead:
 )
 async def remove_award(removed: DeletedAwardDep) -> None:
     if not removed:
-        raise NotFoundError("no such award")
+        raise NotFoundError(NO_SUCH_AWARD)
 
 
 @router.post(
@@ -369,7 +375,7 @@ async def apply_as_mentor(profile_id: CreatedMentorProfileDep, response: Respons
 )
 async def edit_mentor_profile(changed: UpdatedMentorProfileDep) -> UpdatedRead:
     if not changed:
-        raise NotFoundError("this user has no mentor profile")
+        raise NotFoundError(NO_MENTOR_PROFILE)
     return UpdatedRead(updated=True)
 
 
@@ -439,7 +445,7 @@ async def set_languages(_: ReplacedLanguagesDep) -> None:
 )
 async def pause_listing(paused: PausedSelfDep) -> ListingPausedRead:
     if not paused:
-        raise NotFoundError("this user has no mentor profile")
+        raise NotFoundError(NO_MENTOR_PROFILE)
     return ListingPausedRead(paused=True)
 
 

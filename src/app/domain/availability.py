@@ -42,6 +42,7 @@ from dataclasses import dataclass
 from zoneinfo import ZoneInfo, available_timezones
 
 from app.core.config import NOTICE_CEILING_MINUTES, NOTICE_FLOOR_MINUTES, Settings
+from app.domain.attendance import session_ends_at
 from app.domain.enums import AvailabilityExceptionType
 
 __all__ = [
@@ -50,6 +51,7 @@ __all__ = [
     "DEFAULT_DURATION_MINUTES",
     "DEFAULT_MIN_NOTICE_MINUTES",
     "DEFAULT_PROJECTION_DAYS",
+    "LONGEST_SESSION",
     "MIN_NOTICE_MINUTES",
     "SESSION_DURATION_MINUTES",
     "BlockedWindow",
@@ -60,11 +62,13 @@ __all__ = [
     "WeeklyWindow",
     "bookable",
     "booking_window",
+    "in_zone",
     "local_date",
     "local_day_start",
     "normalise_timezone",
     "project",
     "unavailable_windows",
+    "utc_midnight",
 ]
 
 
@@ -146,6 +150,9 @@ DEFAULT_BREAK_MINUTES = 0
 #: default may set. The same bounds as the `duration_minutes_valid` CHECK on
 #: both tables that carry a duration, and pinned to it by a test (#8).
 SESSION_DURATION_MINUTES = (5, 480)
+
+#: The longest a session may run, as a span: the upper duration bound.
+LONGEST_SESSION = dt.timedelta(minutes=SESSION_DURATION_MINUTES[1])
 
 #: How long a session runs when neither the offering nor its mentor says (#216).
 DEFAULT_DURATION_MINUTES = 60
@@ -428,9 +435,19 @@ def local_day_start(day: dt.date, timezone: str) -> dt.datetime:
     return _resolve(day, dt.time(0), ZoneInfo(timezone))
 
 
+def utc_midnight(day: dt.date) -> dt.datetime:
+    """The instant ``day`` begins in UTC."""
+    return dt.datetime.combine(day, dt.time.min, tzinfo=dt.UTC)
+
+
+def in_zone(timezone: str, moment: dt.datetime) -> dt.datetime:
+    """``moment``, the same instant, on the wall clock of a zone."""
+    return moment.astimezone(ZoneInfo(timezone))
+
+
 def local_date(timezone: str, moment: dt.datetime) -> dt.date:
     """The calendar date ``moment`` falls on in a zone: `local_day_start`'s inverse."""
-    return moment.astimezone(ZoneInfo(timezone)).date()
+    return in_zone(timezone, moment).date()
 
 
 @dataclass(frozen=True, slots=True)
@@ -474,7 +491,7 @@ def unavailable_windows(
     """
     zone = ZoneInfo(timezone)
     local_start = starts_at.astimezone(zone)
-    local_end = (starts_at + dt.timedelta(minutes=duration_minutes)).astimezone(zone)
+    local_end = session_ends_at(starts_at, duration_minutes).astimezone(zone)
 
     windows: list[BlockedWindow] = []
     day = local_start.date()

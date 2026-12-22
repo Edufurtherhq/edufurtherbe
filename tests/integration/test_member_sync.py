@@ -726,16 +726,6 @@ async def test_provisioning_queues_nothing_while_off(db_engine: AsyncEngine) -> 
 # --------------------------------------------------------------------------
 
 
-class _Kept:
-    """The test's engine, which the script must not dispose."""
-
-    def __init__(self, engine: AsyncEngine) -> None:
-        self.engine = engine
-
-    async def dispose(self) -> None:
-        return None
-
-
 async def test_the_backfill_applies_and_counts_an_opt_out(
     db_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -755,10 +745,11 @@ async def test_the_backfill_applies_and_counts_an_opt_out(
         "audiences_for",
         lambda _s: FakeAudiences(outcome=AudienceOutcome.SKIPPED_UNSUBSCRIBED),
     )
-    monkeypatch.setattr(script, "create_database_engine", lambda _s: _Kept(db_engine))
-    monkeypatch.setattr(script, "create_session_factory", lambda kept: factory(kept.engine))
+    monkeypatch.setattr(script, "create_session_factory", factory)
+    work = script.start(argparse.Namespace(apply=True))
+    assert not isinstance(work, int)
 
-    code = await script.run(argparse.Namespace(apply=True))
+    code = await work(engine=db_engine)
 
     assert code == script.EXIT_OK
     assert "opted_out" in capsys.readouterr().out

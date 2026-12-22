@@ -76,6 +76,7 @@ from sqlalchemy import ColumnElement, RowMapping, func, insert, not_, select, up
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.enums import CreditReason
+from app.domain.instants import require_aware
 from app.infra.db.credit_store import spendable_now
 from app.infra.db.models.credits import CreditLot, CreditTransaction
 
@@ -107,8 +108,7 @@ def _dead(moment: dt.datetime) -> tuple[ColumnElement[bool], ...]:
     refuses the same input for the same reason; this is the other entry point
     into the same rule, and it was the one still guessing.
     """
-    if moment.tzinfo is None:
-        raise ValueError("the expiry sweep needs an aware datetime; a naive one hides its offset")
+    require_aware(moment, "the expiry sweep needs an aware datetime; a naive one hides its offset")
     return (not_(spendable_now(moment)), CreditLot.quantity_remaining > 0)
 
 

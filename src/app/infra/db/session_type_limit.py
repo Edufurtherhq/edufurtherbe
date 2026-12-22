@@ -16,25 +16,23 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from sqlalchemy import func, literal, select, text, update
+from sqlalchemy import func, literal, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
-from app.core.errors import NotFoundError, SessionTypeLimitReachedError
+from app.core.errors import NO_MENTOR_PROFILE, NotFoundError, SessionTypeLimitReachedError
 from app.domain.session_type_limit import DEFAULT_SESSION_TYPE_LIMIT
+from app.infra.db.locks import LockNamespace, xact_lock
 from app.infra.db.models.mentoring import MentorProfile
 from app.infra.db.models.sessions import SessionType
+from app.infra.db.predicates import own_profile
+from app.infra.db.public_visibility import session_type_of
 
 __all__ = [
-    "SESSION_TYPE_LIMIT_LOCK_NAMESPACE",
     "effective_limit",
-    "live_profile",
     "refuse_if_full",
     "set_session_type_limit",
 ]
-
-#: Namespace for this module's advisory lock: `'STYP'` as four ASCII bytes.
-SESSION_TYPE_LIMIT_LOCK_NAMESPACE = 0x53545950
 
 
 def effective_limit() -> ColumnElement[int]:
@@ -44,10 +42,7 @@ def effective_limit() -> ColumnElement[int]:
 
 async def _lock(session: AsyncSession, mentor_user_id: UUID) -> None:
     """Serialise one mentor's creates and limit changes. Held to transaction end."""
-    await session.execute(
-        text("SELECT pg_advisory_xact_lock(:ns, hashtext(:key))"),
-        {"ns": SESSION_TYPE_LIMIT_LOCK_NAMESPACE, "key": str(mentor_user_id)},
-    )
+    await xact_lock(session, LockNamespace.SESSION_TYPE_LIMIT, str(mentor_user_id))
 
 
 def _held() -> ColumnElement[int]:
@@ -55,19 +50,10 @@ def _held() -> ColumnElement[int]:
     return (
         select(func.count())
         .select_from(SessionType)
-        .where(
-            SessionType.mentor_user_id == MentorProfile.user_id,
-            SessionType.deleted_at.is_(None),
-        )
+        .where(*session_type_of(MentorProfile.user_id))
         .correlate(MentorProfile)
         .scalar_subquery()
     )
-
-
-def live_profile(user_id: UUID) -> list[ColumnElement[bool]]:
-    """The user's mentor profile, not deleted: the one test of "is a mentor"
-    the create, its guard and the admin write share."""
-    return [MentorProfile.user_id == user_id, MentorProfile.deleted_at.is_(None)]
 
 
 async def refuse_if_full(session: AsyncSession, mentor_user_id: UUID) -> None:
@@ -78,11 +64,11 @@ async def refuse_if_full(session: AsyncSession, mentor_user_id: UUID) -> None:
     await _lock(session, mentor_user_id)
     row = (
         await session.execute(
-            select(effective_limit(), _held()).where(*live_profile(mentor_user_id))
+            select(effective_limit(), _held()).where(*own_profile(mentor_user_id))
         )
     ).first()
     if row is None:  # pragma: no cover - the caller found it in this transaction
-        raise NotFoundError("this user has no mentor profile")
+        raise NotFoundError(NO_MENTOR_PROFILE)
     limit, held = row
     if held >= limit:
         raise SessionTypeLimitReachedError(
@@ -107,7 +93,7 @@ async def set_session_type_limit(
     row = (
         await session.execute(
             update(MentorProfile)
-            .where(*live_profile(user_id))
+            .where(*own_profile(user_id))
             .values(session_type_limit=limit)
             .returning(effective_limit(), MentorProfile.session_type_limit.is_(None))
         )

@@ -27,7 +27,6 @@ Wiring only. The rules are ``app/domain/app_reset.py`` and the SQL is
 
 from __future__ import annotations
 
-import argparse
 import asyncio
 import datetime as dt
 
@@ -36,32 +35,30 @@ import httpx
 from app.core.config import get_settings
 from app.domain.app_reset import DEFAULT_REAL_DATA_FROM
 from app.infra.db.engine import resolve_async_dsn
-from app.infra.etl.cli import configure_streams
 from app.infra.etl.reset import run
+from app.infra.jobs.cli import apply_parser, parse_cli
 from app.infra.storage.supabase import intake_storage_for
 
 STORAGE_TIMEOUT = httpx.Timeout(60.0, connect=15.0)
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = apply_parser(__doc__, apply_help=None)
     parser.add_argument("--confirm-database", required=True)
-    parser.add_argument("--apply", action="store_true")
     parser.add_argument(
         "--real-data-from",
         type=dt.datetime.fromisoformat,
         default=DEFAULT_REAL_DATA_FROM,
         help="rows created at or after this zoned instant are real data (earlier only)",
     )
-    args = parser.parse_args()
-
-    configure_streams()
+    args = parse_cli(parser)
     settings = get_settings()
     with httpx.Client(timeout=STORAGE_TIMEOUT) as client:
         storage = intake_storage_for(settings, client)
         return asyncio.run(
             run(
                 resolve_async_dsn(settings),
+                settings=settings,
                 confirm=args.confirm_database,
                 apply=args.apply,
                 real_data_from=args.real_data_from,

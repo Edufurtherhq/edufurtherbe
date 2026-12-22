@@ -40,11 +40,7 @@ from app.api.schemas.sessions import (
     SessionRead,
     SessionTransitionWrite,
 )
-from app.core.errors import (
-    NotFoundError,
-    UpstreamError,
-    ValidationError,
-)
+from app.core.errors import NO_SUCH_SESSION, NotFoundError, UpstreamError, ValidationError
 from app.domain.attendance import call_grace, door_window, join_opens, presence_decides
 from app.domain.availability import booking_window, local_day_start
 from app.domain.enums import SessionParty, SessionStatus
@@ -197,7 +193,7 @@ async def viewer_session(
     """One session, or a 404 that does not say which kind of 404 it is."""
     row = await get_session_row(session, session_id, user["id"])
     if row is None:
-        raise NotFoundError("no such session")
+        raise NotFoundError(NO_SUCH_SESSION)
     return row
 
 
@@ -211,7 +207,7 @@ async def viewer_legacy_session(
     """
     found = await legacy_session_id(session, legacy_id, user["id"])
     if found is None:
-        raise NotFoundError("no such session")
+        raise NotFoundError(NO_SUCH_SESSION)
     return found
 
 
@@ -226,7 +222,7 @@ async def viewer_session_events(
     """
     rows = await list_session_events(session, session_id, user["id"])
     if rows is None:
-        raise NotFoundError("no such session")
+        raise NotFoundError(NO_SUCH_SESSION)
     return rows
 
 
@@ -377,7 +373,7 @@ async def booked_session(
     await on_confirmed(session, session_id, _follow_ups(request), now=now)
     row = await get_session_row(session, session_id, user["id"])
     if row is None:  # pragma: no cover - the row was just written in this transaction
-        raise NotFoundError("no such session")
+        raise NotFoundError(NO_SUCH_SESSION)
 
     body = SessionRead.from_row(
         row,
@@ -458,7 +454,7 @@ async def moved_session(
     await on_ended(session, session_id, calendar=_calendar(request))
     row = await get_session_row(session, new_id, user["id"])
     if row is None:  # pragma: no cover - the row was just written in this transaction
-        raise NotFoundError("no such session")
+        raise NotFoundError(NO_SUCH_SESSION)
     body = SessionRead.from_row(
         row,
         opens_before=_join_lead(request),
@@ -855,7 +851,7 @@ async def reminded_session(
     await session.commit()
     row = await get_session_row(session, session_id, user["id"])
     if row is None:  # pragma: no cover - the caller is its mentee, just written
-        raise NotFoundError("no such session")
+        raise NotFoundError(NO_SUCH_SESSION)
     return row
 
 

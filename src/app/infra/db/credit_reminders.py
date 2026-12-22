@@ -61,6 +61,7 @@ from uuid import UUID
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.domain.instants import require_aware
 from app.domain.notifications import CREDIT_REMINDERS, CreditReminder, Notification
 from app.domain.notifications import credit_reminder_kind as kind_for
 from app.infra.db.credit_store import held
@@ -87,8 +88,7 @@ async def expiring_soon(
     with different expiries and each is its own thing to be told about — the
     dedup key carries the period for exactly that reason.
     """
-    if now.tzinfo is None:
-        raise ValueError("the credit reminder sweep needs an aware datetime")
+    require_aware(now, "the credit reminder sweep needs an aware datetime")
 
     target = now + reminder.before
 

@@ -31,6 +31,7 @@ from app.core.errors import (
     BookingWithMentorExistsError,
     ConflictError,
 )
+from app.domain.attendance import session_ends_at
 
 __all__ = ["MAX_LIVE_MENTEE_SESSIONS", "OVERLAP_MESSAGE", "LiveBooking", "limit_breached"]
 
@@ -55,8 +56,7 @@ class LiveBooking:
 def _overlaps(a_start: dt.datetime, a_minutes: int, b_start: dt.datetime, b_minutes: int) -> bool:
     """Half-open, ``[start, end)``, as ``session_window`` builds its range: two
     sessions that merely touch do not overlap."""
-    a_end = a_start + dt.timedelta(minutes=a_minutes)
-    b_end = b_start + dt.timedelta(minutes=b_minutes)
+    a_end, b_end = session_ends_at(a_start, a_minutes), session_ends_at(b_start, b_minutes)
     return a_start < b_end and b_start < a_end
 
 

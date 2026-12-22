@@ -91,7 +91,8 @@ from operator import attrgetter
 from typing import Any
 from urllib.parse import urlparse
 
-from app.domain.attendance import outcome
+from app.domain.attendance import outcome, session_ends_at
+from app.domain.availability import SESSION_DURATION_MINUTES
 from app.domain.bubble import CREATED_AT, MODIFIED_AT, legacy_anchor, parse_timestamp
 from app.domain.enums import (
     ActorType,
@@ -253,11 +254,6 @@ PROVIDER_HOSTS: dict[str, MeetingProvider] = {
 }
 
 TRUE_VALUES = {"yes", "true"}
-
-#: The column CHECK. Stated here so the transform refuses a row the loader would
-#: abort on — two dev trackers carry `1` and `4`.
-MIN_DURATION_MINUTES = 5
-MAX_DURATION_MINUTES = 480
 
 
 # --------------------------------------------------------------------------
@@ -644,7 +640,10 @@ def _duration(raw: Any) -> int | None:
     if not text.isdigit():
         return None
     minutes = int(text)
-    if not MIN_DURATION_MINUTES <= minutes <= MAX_DURATION_MINUTES:
+    # The column CHECK, so the transform refuses a row the loader would abort
+    # on: two dev trackers carry `1` and `4`.
+    low, high = SESSION_DURATION_MINUTES
+    if not low <= minutes <= high:
         return None
     return minutes
 
@@ -884,7 +883,7 @@ def _overlaps_for(sessions: list[SessionRow], side: str) -> list[Disagreement]:
         for other in live[index + 1 :]:
             if party(other) != party(row):
                 break
-            if other.starts_at >= row.starts_at + dt.timedelta(minutes=row.duration_minutes):
+            if other.starts_at >= session_ends_at(row.starts_at, row.duration_minutes):
                 break
             found.append(
                 Disagreement(

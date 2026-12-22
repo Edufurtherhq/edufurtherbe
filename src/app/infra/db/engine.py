@@ -4,8 +4,9 @@ The only place the database URL is read. Nothing else calls
 ``settings.database_url.get_secret_value()``.
 """
 
-from collections.abc import Awaitable, Callable
-from typing import Any
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
+from typing import Any, Final, Literal
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from sqlalchemy import event
@@ -116,13 +117,30 @@ def resolve_async_dsn(settings: Settings) -> str:
     return to_async_dsn(dsn)
 
 
+#: `create_database_engine`'s default: the statement timeout comes from
+#: ``DATABASE_STATEMENT_TIMEOUT_SECONDS``.
+FROM_SETTINGS: Final = "settings"
+
+#: Seconds, the setting's, or ``None`` for no ``SET statement_timeout`` at all.
+StatementTimeout = int | None | Literal["settings"]
+
+
 def create_database_engine(
     settings: Settings,
     *,
     poolclass: type[Pool] | None = None,
     async_creator: Callable[[], Awaitable[Any]] | None = None,
+    statement_timeout: StatementTimeout = FROM_SETTINGS,
+    url: str | None = None,
 ) -> AsyncEngine:
     """Build the engine.
+
+    ``url`` replaces ``DATABASE_URL``, for a command whose operator named and
+    confirmed the target database (`infra/etl/reset.py`).
+
+    ``statement_timeout`` is the setting's unless given: the request path and
+    the scheduled jobs keep it. ``None`` sets none, for batch work (a loader,
+    a backfill) that must not be cut off at the request path's limit.
 
     ``poolclass`` and ``async_creator`` are for the test suite's rolled-back
     engine (one connection it opens itself, with its own connect timeout);
@@ -142,16 +160,39 @@ def create_database_engine(
     statement cache. Not configured here because it has not been tested against
     a real project, and guessing would produce a setting nobody can justify.
     """
+    if isinstance(statement_timeout, int) and statement_timeout < 0:
+        raise ValueError(f"statement_timeout must not be negative: {statement_timeout}")
     engine = create_async_engine(
-        resolve_async_dsn(settings),
+        to_async_dsn(url) if url is not None else resolve_async_dsn(settings),
         pool_pre_ping=True,
         echo=False,
         connect_args={"timeout": CONNECT_TIMEOUT},
         poolclass=poolclass,
         async_creator=async_creator,
     )
-    apply_on_connect(engine, statement_timeout=f"{settings.database_statement_timeout_seconds}s")
+    seconds = (
+        settings.database_statement_timeout_seconds
+        if statement_timeout == FROM_SETTINGS
+        else statement_timeout
+    )
+    if seconds is not None:
+        apply_on_connect(engine, statement_timeout=f"{seconds}s")
     return engine
+
+
+@asynccontextmanager
+async def database_engine(
+    settings: Settings,
+    *,
+    statement_timeout: StatementTimeout = FROM_SETTINGS,
+    url: str | None = None,
+) -> AsyncIterator[AsyncEngine]:
+    """An engine for one unit of work (a job, a script), disposed however it ends."""
+    engine = create_database_engine(settings, statement_timeout=statement_timeout, url=url)
+    try:
+        yield engine
+    finally:
+        await engine.dispose()
 
 
 def apply_on_connect(engine: AsyncEngine, **parameters: str) -> None:

@@ -26,9 +26,7 @@ from app.api.schemas.common import (
 )
 from app.api.schemas.review_reports import ReportDecisionWrite, ReviewReportWrite
 from app.api.schemas.reviews import ReviewEdit, ReviewWrite
-from app.core.errors import (
-    NotFoundError,
-)
+from app.core.errors import NO_SUCH_MENTOR, NO_SUCH_REVIEW_OF_YOURS, NotFoundError
 from app.domain.reviews import edit_window, editable_until
 from app.infra.db.mentor_public_store import (
     get_public_mentor_id,
@@ -92,7 +90,7 @@ async def written_review(
     review_id = await write_review(session, user["id"], payload.to_columns(), now=now)
     row = await _own_review(session, review_id, user["id"], now, edit_window(_configured(request)))
     if row is None:  # pragma: no cover - written in this transaction
-        raise NotFoundError("no such review of yours")
+        raise NotFoundError(NO_SUCH_REVIEW_OF_YOURS)
     await session.commit()
     return row
 
@@ -110,7 +108,7 @@ async def edited_review(
     await edit_review(session, user["id"], review_id, payload.to_columns(), now=now, window=window)
     row = await _own_review(session, review_id, user["id"], now, window)
     if row is None:  # pragma: no cover - `edit_review` already refused if absent
-        raise NotFoundError("no such review of yours")
+        raise NotFoundError(NO_SUCH_REVIEW_OF_YOURS)
     await session.commit()
     return row
 
@@ -123,7 +121,7 @@ async def authored_review(
         session, review_id, user["id"], dt.datetime.now(dt.UTC), edit_window(_configured(request))
     )
     if row is None:
-        raise NotFoundError("no such review of yours")
+        raise NotFoundError(NO_SUCH_REVIEW_OF_YOURS)
     return row
 
 
@@ -243,7 +241,7 @@ async def mentor_reviews_page(
     """
     mentor = await get_public_mentor_id(session, handle, viewer)
     if mentor is None:
-        raise NotFoundError("no such mentor")
+        raise NotFoundError(NO_SUCH_MENTOR)
     # The same reading of `?offering=` as Explore's (decision 283).
     slugs = await live_slugs(session, offering)
     # The **two-part** codec, because the list sorts on `created_at` rather than

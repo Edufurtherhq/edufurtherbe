@@ -71,6 +71,8 @@ from app.infra.db.predicates import (
     application_submitted,
     mentor_approved,
     mentor_listed,
+    own_profile,
+    user_local,
 )
 from app.infra.db.public_visibility import mentor_is_published
 
@@ -90,11 +92,7 @@ async def _approval_before(session: AsyncSession, user_id: UUID) -> str | None:
     double-clicks would cause.
     """
     return (
-        await session.execute(
-            select(MentorProfile.approval_status).where(
-                MentorProfile.user_id == user_id, MentorProfile.deleted_at.is_(None)
-            )
-        )
+        await session.execute(select(MentorProfile.approval_status).where(*own_profile(user_id)))
     ).scalar_one_or_none()
 
 
@@ -157,7 +155,7 @@ async def lock_mentor(session: AsyncSession, user_id: UUID) -> bool:
     found = await session.execute(
         select(MentorProfile.user_id)
         .join(User, User.id == MentorProfile.user_id)
-        .where(MentorProfile.user_id == user_id, MentorProfile.deleted_at.is_(None), LIVE)
+        .where(*own_profile(user_id), LIVE)
         .with_for_update()
     )
     return found.first() is not None
@@ -175,7 +173,7 @@ async def _set_return(
     note (decision 390). ``False`` if gone."""
     changed = await session.execute(
         update(MentorProfile)
-        .where(MentorProfile.user_id == user_id, MentorProfile.deleted_at.is_(None))
+        .where(*own_profile(user_id))
         .values(
             return_on=return_on, return_reminder_stage=stage, pause_reason=reason, pause_note=note
         )
@@ -364,11 +362,7 @@ def _unlisted_by_someone_else() -> ColumnElement[bool]:
 
 async def _profile_flag(session: AsyncSession, user_id: UUID, flag: Any) -> bool | None:
     """One flag about this mentor's live profile, or ``None`` with no profile."""
-    row = (
-        await session.execute(
-            select(flag).where(MentorProfile.user_id == user_id, MentorProfile.deleted_at.is_(None))
-        )
-    ).first()
+    row = (await session.execute(select(flag).where(*own_profile(user_id)))).first()
     return None if row is None else bool(row[0])
 
 
@@ -452,11 +446,7 @@ async def local_time(session: AsyncSession, user_id: UUID, now: dt.datetime) -> 
     their today — UTC's would refuse a mentor in Auckland their own tomorrow —
     and which reminder stages are still ahead is measured on the same clock.
     """
-    row = (
-        await session.execute(
-            select(func.timezone(User.timezone, now)).where(User.id == user_id, LIVE)
-        )
-    ).first()
+    row = (await session.execute(select(user_local(now)).where(User.id == user_id, LIVE))).first()
     return None if row is None else row[0]
 
 
@@ -493,7 +483,7 @@ async def remind_returning_mentors(session: AsyncSession, *, now: dt.datetime) -
                 MentorProfile.return_on,
                 MentorProfile.return_reminder_stage,
                 paused_on(),
-                func.timezone(User.timezone, now),
+                user_local(now),
             )
         )
     ).all()
