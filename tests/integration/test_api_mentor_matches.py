@@ -20,7 +20,7 @@ from tests.integration.helpers.api_mentors import give_offering, set_study_count
 
 from app.infra.db.mentor_match_store import mentee_answers
 from app.infra.db.offerings import goal_overlap_count
-from conftest import add_user, api_token, bearer
+from conftest import add_user, api_token, bearer, execute_sql
 
 pytestmark = [pytest.mark.db, pytest.mark.anyio]
 
@@ -29,13 +29,8 @@ INTERVIEW = "interview-preparation"
 TESTS = "test-preparation"
 
 
-async def _sql(engine: AsyncEngine, statement: str, **params: object) -> None:
-    async with engine.begin() as conn:
-        await conn.execute(text(statement), params)
-
-
 async def set_origin(engine: AsyncEngine, user: UUID, code: str) -> None:
-    await _sql(
+    await execute_sql(
         engine,
         "INSERT INTO user_profiles (user_id, origin_country_id) "
         "SELECT :u, id FROM countries WHERE code = :c "
@@ -266,7 +261,7 @@ async def test_for_mentor_not_bookable_returns_the_usual_list_without_them(
         await make_public_mentor(db_engine, f"fmn-{state}", slug=handle)
     caller, headers = await a_mentee(db_engine, f"fmn-{state}")
     if state == "self":
-        await _sql(db_engine, "UPDATE users SET slug = :s WHERE id = :u", s=handle, u=caller)
+        await execute_sql(db_engine, "UPDATE users SET slug = :s WHERE id = :u", s=handle, u=caller)
 
     body = (await matches(api_client, headers, f"?for_mentor={handle}")).json()
 
@@ -376,7 +371,9 @@ async def test_a_retired_goal_offering_matches_nobody(
     mentor = await make_bookable_mentor(db_engine, "retired")
     await give_offering(db_engine, mentor, TESTS)
     _, headers = await a_mentee(db_engine, "retired", goals=(TESTS,))
-    await _sql(db_engine, "UPDATE service_offerings SET is_active = false WHERE slug = :s", s=TESTS)
+    await execute_sql(
+        db_engine, "UPDATE service_offerings SET is_active = false WHERE slug = :s", s=TESTS
+    )
 
     body = (await matches(api_client, headers)).json()
 
@@ -400,7 +397,9 @@ async def test_the_mentees_goal_offerings_are_their_live_ones_only(db_engine: As
     """At its own level (decision 157): the card's offerings also drop a retired
     offering, so the API test above would pass without this guard."""
     caller, _ = await a_mentee(db_engine, "live-only", goals=(TESTS, INTERVIEW))
-    await _sql(db_engine, "UPDATE service_offerings SET is_active = false WHERE slug = :s", s=TESTS)
+    await execute_sql(
+        db_engine, "UPDATE service_offerings SET is_active = false WHERE slug = :s", s=TESTS
+    )
 
     async with AsyncSession(db_engine) as session:
         answers = await mentee_answers(session, caller)

@@ -58,11 +58,6 @@ async def user_id_of(engine: AsyncEngine, auth_id: UUID) -> UUID:
         )
 
 
-async def execute(engine: AsyncEngine, sql: str, **params: Any) -> None:
-    async with engine.begin() as conn:
-        await conn.execute(text(sql), params)
-
-
 async def scalar(engine: AsyncEngine, sql: str, **params: Any) -> Any:
     async with engine.begin() as conn:
         return (await conn.execute(text(sql), params)).scalar_one()

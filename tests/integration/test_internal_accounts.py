@@ -20,7 +20,7 @@ from app.infra.db.demo_seed import DEMO_DOMAIN, DEMO_EMAIL_LIKE
 from app.infra.db.models.sessions import Session
 from app.infra.db.models.user import User
 from app.infra.db.provisioning_store import ProvisioningStore
-from conftest import add_user, grant_admin
+from conftest import add_user, execute_sql, grant_admin
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
@@ -38,11 +38,6 @@ async def flag(engine: AsyncEngine, user: UUID) -> tuple[bool, dt.datetime]:
             )
         ).one()
     return row.is_internal, row.updated_at
-
-
-async def sql(engine: AsyncEngine, statement: str, **values: object) -> None:
-    async with engine.begin() as conn:
-        await conn.execute(text(statement), values)
 
 
 async def test_an_ordinary_account_is_not_internal(db_engine: AsyncEngine) -> None:
@@ -76,14 +71,16 @@ async def test_a_grant_marks_and_a_revoke_clears(
     # A second role changes nothing, so the row is not touched again.
     assert await store.grant_admin(admin, AdminRole.MENTOR_APPROVAL)
     _, at_second = await flag(db_engine, admin)
-    await sql(
+    await execute_sql(
         db_engine,
         "UPDATE admin_users SET revoked_at = now() "
         "WHERE user_id = :u AND admin_role = 'super_admin'",
         u=admin,
     )
     still, _ = await flag(db_engine, admin)
-    await sql(db_engine, "UPDATE admin_users SET revoked_at = now() WHERE user_id = :u", u=admin)
+    await execute_sql(
+        db_engine, "UPDATE admin_users SET revoked_at = now() WHERE user_id = :u", u=admin
+    )
     revoked, _ = await flag(db_engine, admin)
 
     assert granted is True
@@ -99,8 +96,10 @@ async def test_a_revoke_leaves_a_demo_account_internal(
     demo = await a_user(db_engine, f"d-{uuid4()}@{DEMO_DOMAIN}")
     await store.grant_admin(demo, AdminRole.SUPER_ADMIN)
 
-    await sql(db_engine, "UPDATE admin_users SET revoked_at = now() WHERE user_id = :u", u=demo)
-    await sql(db_engine, "DELETE FROM admin_users WHERE user_id = :u", u=demo)
+    await execute_sql(
+        db_engine, "UPDATE admin_users SET revoked_at = now() WHERE user_id = :u", u=demo
+    )
+    await execute_sql(db_engine, "DELETE FROM admin_users WHERE user_id = :u", u=demo)
 
     assert (await flag(db_engine, demo))[0] is True
 
@@ -108,7 +107,7 @@ async def test_a_revoke_leaves_a_demo_account_internal(
 async def test_the_flag_cannot_be_written_by_hand(db_engine: AsyncEngine) -> None:
     user = await a_user(db_engine)
 
-    await sql(db_engine, "UPDATE users SET is_internal = true WHERE id = :u", u=user)
+    await execute_sql(db_engine, "UPDATE users SET is_internal = true WHERE id = :u", u=user)
 
     assert (await flag(db_engine, user))[0] is False
 

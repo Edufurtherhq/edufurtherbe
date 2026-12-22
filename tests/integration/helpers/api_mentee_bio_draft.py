@@ -134,11 +134,6 @@ async def bio_of(engine: AsyncEngine, person: Person) -> dict[str, Any]:
     return dict(row._mapping)
 
 
-async def run_sql(engine: AsyncEngine, sql: str, **params: object) -> None:
-    async with engine.begin() as conn:
-        await conn.execute(text(sql), params)
-
-
 def signed(body: bytes, *, key: str = SIGNING_KEY, path: str = PATH) -> dict[str, str]:
     now = dt.datetime.now(dt.UTC)
     token = jwt.encode(

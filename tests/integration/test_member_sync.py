@@ -46,6 +46,7 @@ from conftest import (
     bearer,
     build_api_app,
     client_for,
+    execute_sql,
     finish_onboarding,
     give_mentee_answers,
     grant_admin,
@@ -66,11 +67,6 @@ OFF = Settings(_env_file=None, **READY)
 
 def factory(engine: AsyncEngine) -> async_sessionmaker[Any]:
     return async_sessionmaker(engine, expire_on_commit=False)
-
-
-async def sql(engine: AsyncEngine, statement: str, **params: Any) -> None:
-    async with engine.begin() as conn:
-        await conn.execute(text(statement), params)
 
 
 async def member(
@@ -98,7 +94,7 @@ async def member(
 
 
 async def approve(engine: AsyncEngine, user_id: UUID) -> None:
-    await sql(
+    await execute_sql(
         engine,
         "INSERT INTO mentor_profiles (user_id, headline, approval_status, listing_status) "
         "VALUES (:u, 'M', 'approved', 'listed')",
@@ -303,7 +299,7 @@ async def test_a_member_who_opted_out_is_never_moved_into_the_other_audience(
 async def test_the_contact_is_read_when_sent_not_when_queued(db_engine: AsyncEngine) -> None:
     user_id, email = await member(db_engine)
     await queue(db_engine, user_id)
-    await sql(db_engine, "UPDATE users SET first_name = 'Adaeze' WHERE id = :u", u=user_id)
+    await execute_sql(db_engine, "UPDATE users SET first_name = 'Adaeze' WHERE id = :u", u=user_id)
     audiences = FakeAudiences()
 
     await drain(db_engine, audiences)
@@ -315,7 +311,7 @@ async def test_a_deleted_member_leaves_both_audiences_and_keeps_the_contact(
     db_engine: AsyncEngine,
 ) -> None:
     user_id, email = await member(db_engine, onboarded=True)
-    await sql(
+    await execute_sql(
         db_engine,
         "UPDATE users SET deleted_at = now(), deletion_purge_at = now() + interval '30 days' "
         "WHERE id = :u",
@@ -350,7 +346,7 @@ async def test_an_admin_is_never_mirrored(db_engine: AsyncEngine) -> None:
 async def test_an_erased_account_is_skipped(db_engine: AsyncEngine) -> None:
     user_id, email = await member(db_engine)
     await queue(db_engine, user_id)
-    await sql(
+    await execute_sql(
         db_engine,
         "UPDATE users SET deleted_at = now(), deletion_purge_at = NULL WHERE id = :u",
         u=user_id,
@@ -367,7 +363,7 @@ async def test_a_deleted_account_never_touches_the_live_owner_of_its_address(
     db_engine: AsyncEngine,
 ) -> None:
     gone, email = await member(db_engine)
-    await sql(
+    await execute_sql(
         db_engine,
         "UPDATE users SET deleted_at = now(), deletion_purge_at = now() + interval '30 days' "
         "WHERE id = :u",
@@ -779,7 +775,7 @@ async def test_each_milestone_is_read_from_the_database(db_engine: AsyncEngine) 
     mentee, _ = await member(db_engine, onboarded=True)
     mentor, _ = await member(db_engine, role="mentor", goal=False)
     await approve(db_engine, mentor)
-    await sql(
+    await execute_sql(
         db_engine, "UPDATE mentor_profiles SET submitted_at = now() WHERE user_id = :u", u=mentor
     )
     await add_session(
@@ -881,7 +877,7 @@ async def test_a_request_never_confirmed_is_not_a_booking(db_engine: AsyncEngine
 async def test_a_withdrawn_application_is_not_applied(db_engine: AsyncEngine) -> None:
     mentor, _ = await member(db_engine, role="mentor", goal=False)
     await approve(db_engine, mentor)
-    await sql(
+    await execute_sql(
         db_engine,
         "UPDATE mentor_profiles SET submitted_at = now(), approval_status = 'pending', "
         "deleted_at = now() WHERE user_id = :u",
@@ -894,7 +890,7 @@ async def test_a_withdrawn_application_is_not_applied(db_engine: AsyncEngine) ->
 async def test_a_migrated_account_is_never_lifecycle(db_engine: AsyncEngine) -> None:
     """Whatever its date: a late-loaded legacy account is not a sign-up."""
     user_id, _ = await member(db_engine)
-    await sql(
+    await execute_sql(
         db_engine,
         "UPDATE users SET legacy_bubble_id = :b WHERE id = :u",
         b=f"b-{user_id}",
