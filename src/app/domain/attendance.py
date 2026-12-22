@@ -52,7 +52,7 @@ from app.domain.enums import (
     SessionParty,
     SessionStatus,
 )
-from app.domain.sessions import CANCELLATION_CUTOFF
+from app.domain.sessions import BOOKED_NOT_CANCELLED_STATUSES, CANCELLATION_CUTOFF
 
 __all__ = [
     "CALL_GRACE_CEILING",
@@ -212,7 +212,7 @@ def join_window(
 #:
 #: Excludes everything that never happened by agreement: a pending request, a
 #: declined or withdrawn one, an expired one, and a cancellation.
-DOOR_STATUSES = frozenset({SessionStatus.CONFIRMED, SessionStatus.COMPLETED, SessionStatus.NO_SHOW})
+DOOR_STATUSES = frozenset(BOOKED_NOT_CANCELLED_STATUSES)
 
 
 def door_window(

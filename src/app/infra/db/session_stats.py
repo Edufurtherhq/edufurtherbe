@@ -100,13 +100,12 @@ from sqlalchemy.orm import aliased
 
 from app.domain.enums import ActorType, AttendanceStatus, SessionParty, SessionStatus
 from app.domain.mentor_stats import Window
-from app.domain.sessions import OTHER_SIDE
+from app.domain.sessions import OTHER_SIDE, SETTLED_STATUSES
 from app.infra.db.models.sessions import Session, SessionEvent, SessionParticipant
 from app.infra.db.predicates import Bounds, during
 
 __all__ = [
     "ATTENDED",
-    "BOOKED",
     "BY_MENTEE",
     "BY_MENTOR",
     "BY_OTHER",
@@ -114,7 +113,6 @@ __all__ = [
     "MENTEE",
     "MENTOR",
     "MISSED",
-    "TERMINAL",
     "attendance_rate",
     "attendance_sessions",
     "attended_by",
@@ -152,13 +150,6 @@ MISSED = (AttendanceStatus.NO_SHOW,)
 #: The party was expected *and* it is known whether they came. Listing what
 #: counts is how `pending` and `left_early` stay out without either being named.
 EXPECTED = ATTENDED + MISSED
-
-#: Sessions that have happened, or should have. Not `cancelled` — nobody was
-#: expected — and not `confirmed`, which has not happened yet.
-TERMINAL = (SessionStatus.COMPLETED, SessionStatus.NO_SHOW)
-
-#: A session the mentor said yes to: confirmed, or settled since.
-BOOKED = (SessionStatus.CONFIRMED, *TERMINAL)
 
 #: Who made a cancellation, as `cancellations()` reads it off the event: the
 #: mentor, the mentee, or anybody else (the system, an admin, nobody recorded).
@@ -324,7 +315,7 @@ def _attendance_of(user: Any, side: Any, window: Window | None, column: Any) -> 
                 SessionParticipant.user_id == user,
             ),
         )
-        .where(side == user, _RATE.status.in_(TERMINAL), during(_RATE.starts_at, window))
+        .where(side == user, _RATE.status.in_(SETTLED_STATUSES), during(_RATE.starts_at, window))
         .scalar_subquery()
     )
 
@@ -426,7 +417,7 @@ def cancellations(mentor: Any, window: Bounds | None) -> Any:
 def missed_by(party: Any) -> Any:
     """The predicate for a settled session ``party`` was expected at and missed.
 
-    The rate's own terms, per session: `TERMINAL`, and the party's participant
+    The rate's own terms, per session: `SETTLED_STATUSES`, and the party's participant
     row in `MISSED`. So "missed 2" beside "attendance 80%" counts the sessions
     the rate's denominator holds and its numerator does not; a cancelled session
     is not missed, and `pending` or no row is unknown, not absent. Read from the
@@ -435,7 +426,7 @@ def missed_by(party: Any) -> Any:
 
     `party` is a column of the enclosing `sessions` (`Session.mentor_id`).
     """
-    return and_(Session.status.in_(TERMINAL), _recorded(party, MISSED))
+    return and_(Session.status.in_(SETTLED_STATUSES), _recorded(party, MISSED))
 
 
 def attended_by(party: Any) -> Any:
@@ -569,7 +560,7 @@ def _misses(mentor: Any, window: Bounds) -> Any:
     ).where(
         Session.mentor_id == mentor,
         during(Session.starts_at, window),
-        Session.status.in_(TERMINAL),
+        Session.status.in_(SETTLED_STATUSES),
     )
 
 

@@ -24,6 +24,7 @@ from app.domain.enums import ApprovalStatus, ListingStatus, SessionStatus
 
 __all__ = [
     "ENTRY_POINT",
+    "EVENT_STATUSES",
     "HISTORY_NAMESPACE",
     "LIVE_ONLY",
     "MENTOR_COUNTERPARTS",
@@ -287,6 +288,12 @@ SETTLED_EVENTS = {
     SessionStatus.COMPLETED: AnalyticsEvent.SESSION_COMPLETED,
     SessionStatus.NO_SHOW: AnalyticsEvent.SESSION_NO_SHOW,
 }
+
+
+#: The statuses a transition into reports an event, as `session_event_names`
+#: decides for a row that is not a creation: a confirmation, a cancellation,
+#: and `SETTLED_EVENTS`. The analytics backfill reads exactly these rows.
+EVENT_STATUSES = (SessionStatus.CONFIRMED, SessionStatus.CANCELLED, *SETTLED_EVENTS)
 
 
 def first_confirmation(moved_from: SessionStatus | None) -> bool:

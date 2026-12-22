@@ -13,8 +13,7 @@ from enum import StrEnum
 from typing import NamedTuple
 from uuid import UUID
 
-from app.domain.enums import SessionStatus
-from app.domain.refunds import BOOKED_STATUSES
+from app.domain.sessions import BOOKED_NOT_CANCELLED_STATUSES, BOOKED_STATUSES
 
 __all__ = [
     "BODY_MAX_LENGTH",
@@ -54,9 +53,7 @@ SESSION_WINDOW = dt.timedelta(minutes=15)
 #: A session counts for the window while it is on: confirmed, or already
 #: settled as held or missed (a short session can settle inside the window).
 #: Never a cancelled one.
-SESSION_WINDOW_STATUSES = tuple(
-    status for status in CONNECTING_STATUSES if status != SessionStatus.CANCELLED
-)
+SESSION_WINDOW_STATUSES = BOOKED_NOT_CANCELLED_STATUSES
 
 #: How much of a message a preview shows (the inbox row; the unread email).
 PREVIEW_LENGTH = 140
