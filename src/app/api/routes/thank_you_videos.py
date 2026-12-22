@@ -16,6 +16,7 @@ from fastapi import APIRouter, Response, status
 
 from app.api.deps.core import private_no_store
 from app.api.deps.thank_you_videos import OpenInviteDep, StartedUploadDep
+from app.api.errors import rate_limited
 from app.api.schemas.thank_you_videos import ThankYouInviteRead, ThankYouUploadRead
 from app.domain.thank_you_videos import (
     MAX_CLIP_SECONDS,
@@ -83,9 +84,10 @@ async def read_invite(invite: OpenInviteDep, response: Response) -> ThankYouInvi
                 "or reviewed, so no new upload."
             )
         },
-        status.HTTP_429_TOO_MANY_REQUESTS: {
-            "description": "`/problems/rate-limited`: wait `Retry-After` seconds."
-        },
+        **rate_limited(
+            f"more than {UPLOADS_PER_INVITE} uploads for this invite in "
+            f"{UPLOAD_WINDOW_SECONDS / 60:g} minutes."
+        ),
         status.HTTP_502_BAD_GATEWAY: {"description": "The video host refused or was unreachable."},
         status.HTTP_503_SERVICE_UNAVAILABLE: {
             "description": "`/problems/video-upload-unavailable`: uploads are not set up here."

@@ -222,6 +222,8 @@ async def test_pending_uploads_are_bounded_per_person(
     response = await upload(files_client, headers)
 
     assert response.status_code == 409, response.text
+    assert response.json()["type"] == "/problems/pending-upload-limit-reached"
+    assert response.json()["limit"] == MAX_PENDING_UPLOADS
 
 
 # --------------------------------------------------------------------------

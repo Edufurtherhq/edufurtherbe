@@ -11,7 +11,7 @@ from __future__ import annotations
 from fastapi import APIRouter, status
 
 from app.api.deps import AssistedTextDep
-from app.api.errors import retry_after_header
+from app.api.errors import rate_limited
 from app.api.schemas.writing_assist import WritingAssistRead
 from app.domain.profile_text import ABOUT_ME_MAX_LENGTH
 
@@ -52,13 +52,7 @@ router = APIRouter(prefix="/api/v1/me", tags=["writing-assist"])
                 "large for the assistant once encoded."
             )
         },
-        status.HTTP_429_TOO_MANY_REQUESTS: {
-            "description": (
-                "`/problems/rate-limited`: the daily limit for this field is reached. "
-                "`Retry-After` says how many seconds until the next is allowed."
-            ),
-            "headers": retry_after_header("Seconds until another request is allowed."),
-        },
+        **rate_limited("the daily limit for this field is reached."),
         status.HTTP_503_SERVICE_UNAVAILABLE: {
             "description": (
                 "`/problems/writing-assist-unavailable`: the assistant is off on this "

@@ -231,6 +231,7 @@ async def test_a_row_carries_the_card_credit_block(
         "email",
         "avatar_url",
         "cover_color",
+        "cover_art",
         "credits",
     }
 

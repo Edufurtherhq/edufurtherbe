@@ -161,6 +161,7 @@ async def test_notes_are_written_trimmed_and_read_oldest_first(
         "last_name": "Ade",
         "avatar_url": None,
         "cover_color": None,
+        "cover_art": "none",
     }
     assert listed.status_code == 200
     assert [note["body"] for note in listed.json()["data"]] == ["Checked LinkedIn", "Second look"]

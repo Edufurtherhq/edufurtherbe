@@ -113,6 +113,7 @@ def _row_statement(now: dt.datetime) -> Any:
             User.timezone,
             UserProfile.avatar_url,
             UserProfile.cover_color,
+            UserProfile.cover_art,
             UserProfile.about_me,
             UserProfile.social_linkedin,
             MentorProfile.headline,

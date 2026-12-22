@@ -7,7 +7,6 @@ caller answers as the previewed user; every write is refused `403` and logged.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -16,6 +15,7 @@ import pytest
 from fastapi.routing import APIRoute
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
+from tests.api_routes import api_routes
 from tests.integration.factories import make_public_mentor
 from tests.integration.test_api_admin import make_user
 from tests.integration.test_api_preview_sessions import (
@@ -385,14 +385,6 @@ async def test_a_request_within_the_minute_leaves_last_active_at(db_engine: Asyn
 # --------------------------------------------------------------------------
 
 
-def _routes(routes: list[Any]) -> Iterator[APIRoute]:
-    for route in routes:
-        if hasattr(route, "original_router"):
-            yield from _routes(route.original_router.routes)
-        elif isinstance(route, APIRoute):
-            yield route
-
-
 def _resolves_a_caller(route: APIRoute) -> bool:
     pending = list(route.dependant.dependencies)
     while pending:
@@ -409,7 +401,7 @@ def _writes() -> list[tuple[str, str, bool]]:
     app = create_app(Settings(_env_file=None, preview_as_user_enabled=True))
     return [
         (method, route.path, _resolves_a_caller(route))
-        for route in _routes(app.routes)
+        for route in api_routes(app.routes)
         for method in sorted(route.methods - {"GET", "HEAD", "OPTIONS"})
     ]
 

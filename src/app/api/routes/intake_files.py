@@ -18,7 +18,7 @@ from app.api.deps import (
     UploadedIntakeFileDep,
 )
 from app.api.deps.files import FILE_REFUSED, UNUSED_HOURS, UPLOADS_PER_HOUR
-from app.api.errors import UNAUTHORISED, retry_after_header
+from app.api.errors import LIMIT_MEMBER, UNAUTHORISED, rate_limited
 from app.api.limits import MAX_BODY_MB
 from app.api.schemas.intake import IntakeFileRead
 from app.domain.enums import IntakeFileType
@@ -53,19 +53,16 @@ router = APIRouter(prefix="/api/v1", tags=["intake-files"])
     responses={
         **UNAUTHORISED,
         status.HTTP_409_CONFLICT: {
-            "description": f"You already hold {MAX_PENDING_UPLOADS} unused uploads."
+            "description": (
+                "`/problems/pending-upload-limit-reached`: you already hold "
+                f"{MAX_PENDING_UPLOADS} unused uploads; {LIMIT_MEMBER}."
+            )
         },
         status.HTTP_413_CONTENT_TOO_LARGE: {
             "description": f"The request body exceeds {MAX_BODY_MB} MB."
         },
         status.HTTP_422_UNPROCESSABLE_CONTENT: {"description": FILE_REFUSED},
-        status.HTTP_429_TOO_MANY_REQUESTS: {
-            "description": (
-                f"More than {UPLOADS_PER_HOUR} uploads in the last hour. `Retry-After` "
-                "says how many seconds until the next is allowed."
-            ),
-            "headers": retry_after_header("Seconds until another upload is allowed."),
-        },
+        **rate_limited(f"more than {UPLOADS_PER_HOUR} uploads in the last hour."),
         status.HTTP_500_INTERNAL_SERVER_ERROR: {
             "description": "File uploads are not configured on this deployment."
         },

@@ -131,6 +131,8 @@ async def test_two_live_sessions_with_different_mentors_are_allowed_and_a_third_
     assert [r.status_code for r in responses[:2]] == [201, 201], [r.text for r in responses]
     assert responses[2].status_code == 409, responses[2].text
     assert responses[2].json()["type"] == LIMIT
+    # The cap rides as the problem's `limit`, not only in the detail.
+    assert responses[2].json()["limit"] == MAX_LIVE_MENTEE_SESSIONS
 
 
 async def test_a_session_that_ends_frees_a_place_under_the_cap(

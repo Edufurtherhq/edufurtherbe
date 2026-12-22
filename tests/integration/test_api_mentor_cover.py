@@ -15,7 +15,7 @@ import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.integration.factories import make_bookable_mentor, token_for
+from tests.integration.factories import admin_token, make_bookable_mentor, token_for
 from tests.integration.test_api_writes import make_user, url
 
 from app.domain.enums import CoverArt, CoverColor
@@ -144,3 +144,49 @@ async def test_a_mentor_with_no_profile_row_reads_the_defaults(
     public = (await api_client.get(f"/api/v1/mentors/{mentor}")).json()
 
     assert (public["cover_color"], public["cover_art"]) == (None, "none")
+
+
+async def test_the_admin_mentor_cards_carry_the_cover_art(
+    api_client: httpx.AsyncClient, db_engine: AsyncEngine
+) -> None:
+    """The admin list row and drawer send `cover_art` beside `cover_color`,
+    as every other card of the person does (audit PR 12)."""
+    mentor = await make_bookable_mentor(db_engine, "cover-admin")
+    async with db_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO user_profiles (user_id, cover_color, cover_art) "
+                "VALUES (:u, 'rose', 'pattern')"
+            ),
+            {"u": mentor},
+        )
+        await conn.execute(
+            text("UPDATE users SET email = 'cover-admin@example.com' WHERE id = :u"),
+            {"u": mentor},
+        )
+    headers = bearer(await admin_token(db_engine))
+
+    listed = await api_client.get(
+        "/api/v1/admin/mentors",
+        params={"tab": "approved", "q": "cover-admin@example.com"},
+        headers=headers,
+    )
+    drawer = await api_client.get(f"/api/v1/admin/mentors/{mentor}", headers=headers)
+
+    assert listed.status_code == 200, listed.text
+    (row,) = [r for r in listed.json()["data"] if r["user_id"] == str(mentor)]
+    assert (row["cover_color"], row["cover_art"]) == ("rose", "pattern")
+    assert drawer.status_code == 200, drawer.text
+    assert (drawer.json()["cover_color"], drawer.json()["cover_art"]) == ("rose", "pattern")
+
+
+async def test_an_admin_card_with_no_profile_row_reads_no_art(
+    api_client: httpx.AsyncClient, db_engine: AsyncEngine
+) -> None:
+    mentor = await make_bookable_mentor(db_engine, "cover-admin-none")
+    headers = bearer(await admin_token(db_engine))
+
+    drawer = await api_client.get(f"/api/v1/admin/mentors/{mentor}", headers=headers)
+
+    assert drawer.status_code == 200, drawer.text
+    assert (drawer.json()["cover_color"], drawer.json()["cover_art"]) == (None, "none")

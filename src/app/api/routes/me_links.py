@@ -16,6 +16,7 @@ from typing import Any
 from fastapi import APIRouter, Response, status
 
 from app.api.deps.links import ChangedLinkDep, CreatedLinkDep, DeletedLinkDep, OwnLinksDep
+from app.api.errors import LIMIT_MEMBER
 from app.api.schemas.common import Page
 from app.api.schemas.links import LinkRead
 from app.domain.enums import LinkPlatform
@@ -79,7 +80,7 @@ async def list_own_links(links: OwnLinksDep) -> Page[LinkRead]:
                 "`/problems/link-platform-taken`: you already have a link on this "
                 "platform; edit or delete it instead. "
                 "`/problems/website-limit-reached`: you already list "
-                f"{MAX_WEBSITES} websites; the problem's `limit` says how many."
+                f"{MAX_WEBSITES} websites; {LIMIT_MEMBER}."
             )
         }
     },

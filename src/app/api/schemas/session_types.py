@@ -40,7 +40,6 @@ from pydantic import BaseModel, BeforeValidator, Field, field_validator, model_v
 from pydantic.json_schema import SkipJsonSchema
 
 from app.api.schemas.common import (
-    NextAvailableState,
     Normalised,
     next_available,
     publish_window_minimum,
@@ -54,6 +53,7 @@ from app.domain.availability import (
     DEFAULT_DURATION_MINUTES,
     MIN_NOTICE_MINUTES,
     SESSION_DURATION_MINUTES,
+    NextAvailableState,
 )
 from app.domain.enums import ApplicationStage, ConferencingProvider, SessionTypeIcon
 from app.domain.intake import MAX_QUESTIONS
@@ -252,7 +252,7 @@ class SessionTypeRead(BaseModel):
         ),
     )
     next_available_state: NextAvailableState = Field(
-        default="refreshing",
+        default=NextAvailableState.REFRESHING,
         description=(
             "What a null `next_available_at` means, as the mentor-level field of the "
             "same name, for this offering alone. `open`: the time is shown. `none`: "

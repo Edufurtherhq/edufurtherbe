@@ -34,7 +34,7 @@ from app.api.deps import (
     UpdatedOwnSessionTypeDep,
     UpdatedSessionTypeWindowDep,
 )
-from app.api.errors import with_declined
+from app.api.errors import LIMIT_MEMBER, with_declined
 from app.api.routes.sessions import REPLAYED_HEADER
 from app.api.schemas.acks import CreatedRead, DeletedRead, UpdatedRead
 from app.api.schemas.availability import AvailabilityRuleRead
@@ -132,7 +132,7 @@ CREATE_CONFLICT: dict[int | str, dict[str, str]] = {
     status.HTTP_409_CONFLICT: {
         "description": NAME_CONFLICT[status.HTTP_409_CONFLICT]["description"]
         + "\n\n`/problems/session-type-limit-reached`: you already have as many "
-        "session types as you may (the problem's `limit` says how many). Every one "
+        f"session types as you may ({LIMIT_MEMBER}). Every one "
         "not deleted counts, hidden and scheduled for deletion included.\n\n"
         "`is_starter: true` while you already have a live starter: only one is "
         "created for you."

@@ -17,6 +17,8 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import Literal
 
+from app.domain.availability import NextAvailableState
+
 __all__ = ["Bookability", "UnavailableReason", "bookability", "unavailable_reason"]
 
 
@@ -48,7 +50,9 @@ def bookability(*, has_upcoming: bool, pending: bool, taking_bookings: bool) -> 
 UnavailableReason = Literal["not_taking", "no_open_times"]
 
 
-def unavailable_reason(state: Bookability, *, next_available: str) -> UnavailableReason | None:
+def unavailable_reason(
+    state: Bookability, *, next_available: NextAvailableState
+) -> UnavailableReason | None:
     """``not_taking`` exactly when ``state`` is `UNAVAILABLE`; ``no_open_times``
     for a mentor who is `OPEN` but whose card says nothing is free in their
     window (``next_available`` is the profile's `none`); otherwise none.
@@ -59,6 +63,6 @@ def unavailable_reason(state: Bookability, *, next_available: str) -> Unavailabl
     """
     if state is Bookability.UNAVAILABLE:
         return "not_taking"
-    if state is Bookability.OPEN and next_available == "none":
+    if state is Bookability.OPEN and next_available == NextAvailableState.NONE:
         return "no_open_times"
     return None

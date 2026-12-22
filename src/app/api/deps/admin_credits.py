@@ -18,6 +18,7 @@ from app.api.deps.pagination import NextCursor
 from app.api.schemas.admin_credits import AdminMenteeRead, CreditEntryRead
 from app.api.schemas.common import (
     MAX_QUERY_LENGTH,
+    CoverRead,
     StorableText,
     decode_cursor,
     encode_cursor,
@@ -40,7 +41,8 @@ async def _with_credits(
 ) -> AdminMenteeRead:
     """A mentee row with the card's credit block, from the card's own reader."""
     summary = await get_credit_summary(session, row["user_id"], ladder=ladder)
-    return AdminMenteeRead(**row, credits=CreditsRead.model_validate(summary))
+    cover = CoverRead.cover_of(row["cover_color"], row["cover_art"])
+    return AdminMenteeRead(**row | cover, credits=CreditsRead.model_validate(summary))
 
 
 async def _entries(

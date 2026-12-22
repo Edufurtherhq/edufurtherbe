@@ -39,6 +39,7 @@ import datetime as dt
 import functools
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
+from enum import StrEnum
 from zoneinfo import ZoneInfo, available_timezones
 
 from app.core.config import NOTICE_CEILING_MINUTES, NOTICE_FLOOR_MINUTES, Settings
@@ -57,6 +58,7 @@ __all__ = [
     "BlockedWindow",
     "BookingWindow",
     "DatedException",
+    "NextAvailableState",
     "UnknownTimezoneError",
     "UtcInterval",
     "WeeklyWindow",
@@ -188,6 +190,19 @@ DEFAULT_MIN_NOTICE_MINUTES = MIN_NOTICE_MINUTES[0]
 CALENDAR_REVOKED = "the grant was revoked or has expired"
 CALENDAR_CREDENTIAL_UNREADABLE = "the stored credential could not be opened"
 CALENDAR_FAILURE_REASONS = (CALENDAR_REVOKED, CALENDAR_CREDENTIAL_UNREADABLE)
+
+
+class NextAvailableState(StrEnum):
+    """What a stored next free time means (ADR 0029), for a mentor and for each
+    session type (decision 284). Computed in SQL (`infra.db.next_available_state`),
+    never stored."""
+
+    #: The stored time is vouched for: it is still free to book.
+    OPEN = "open"
+    #: Nothing is free inside the booking window, or strangers cannot book.
+    NONE = "none"
+    #: Not known yet: the refresh job has not looked since something changed.
+    REFRESHING = "refreshing"
 
 
 class UnknownTimezoneError(ValueError):
