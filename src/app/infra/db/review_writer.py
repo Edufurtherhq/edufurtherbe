@@ -34,6 +34,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import (
+    NO_SUCH_REVIEW_OF_YOURS,
     AlreadyReviewedError,
     ConflictError,
     NotFoundError,
@@ -174,7 +175,7 @@ async def edit_review(
         )
     ).one_or_none()
     if existing is None:
-        raise NotFoundError("no such review of yours")
+        raise NotFoundError(NO_SUCH_REVIEW_OF_YOURS)
 
     if not edit_window_open(existing.created_at, now, window):
         raise ConflictError("the edit window for this review has closed")

@@ -26,7 +26,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import and_, delete, exists, func, insert, literal, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.errors import ConflictError, NotFoundError, ValidationError
+from app.core.errors import NO_SUCH_FILE, ConflictError, NotFoundError, ValidationError
 from app.domain.enums import IntakeFileType
 from app.domain.intake_files import (
     MAX_PENDING_UPLOADS,
@@ -200,7 +200,7 @@ async def delete_pending_upload(session: AsyncSession, *, file_id: UUID, uploade
         )
     ).one_or_none()
     if row is None:
-        raise NotFoundError("no such file")
+        raise NotFoundError(NO_SUCH_FILE)
     if row.session_id is not None:
         raise ConflictError("this file answers a booking and cannot be deleted")
     await session.execute(

@@ -18,7 +18,7 @@ from fastapi import Depends, Request
 
 from app.api.deps.core import OptionalViewerDep, SessionDep
 from app.api.schemas.link_tracking import ShareWrite, VisitWrite
-from app.core.errors import NotFoundError
+from app.core.errors import NO_SUCH_MENTOR, NotFoundError
 from app.domain.activity import activity_day
 from app.domain.link_tracking import (
     guest_identity,
@@ -84,7 +84,7 @@ async def link_target(
     if mentor is None:
         if viewer is not None and await get_public_mentor_id(session, handle, viewer):
             return None
-        raise NotFoundError("no such mentor")
+        raise NotFoundError(NO_SUCH_MENTOR)
     day = activity_day(dt.datetime.now(dt.UTC))
     if viewer is not None:
         identity = member_identity(viewer)

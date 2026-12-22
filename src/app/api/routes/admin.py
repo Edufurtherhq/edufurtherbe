@@ -65,7 +65,7 @@ from app.api.schemas.admin_credits import AdminCreditGrantRead, AdminGrantHistor
 from app.api.schemas.common import TEAM_NOTE_MAX_LENGTH, Page
 from app.api.schemas.review_reports import ModeratedReportRead, ModeratedReviewRead
 from app.api.schemas.sessions import AdminMissedReasonRead
-from app.core.errors import NotFoundError
+from app.core.errors import NO_MENTOR_PROFILE, NotFoundError
 from app.domain.session_type_limit import DEFAULT_SESSION_TYPE_LIMIT, SESSION_TYPE_LIMIT_CEILING
 
 router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
@@ -252,7 +252,7 @@ async def decide(changed: DecidedMentorDep) -> MentorDecidedRead:
 )
 async def set_mentor_listing(changed: ListedMentorDep) -> MentorListingChangedRead:
     if not changed:
-        raise NotFoundError("no mentor profile for that user")
+        raise NotFoundError(NO_MENTOR_PROFILE)
     return MentorListingChangedRead(changed=True)
 
 

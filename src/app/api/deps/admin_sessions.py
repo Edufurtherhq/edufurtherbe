@@ -28,7 +28,7 @@ from app.api.schemas.common import (
     decode_cursor,
     encode_cursor,
 )
-from app.core.errors import NotFoundError, ValidationError
+from app.core.errors import NO_SUCH_SESSION, NotFoundError, ValidationError
 from app.domain.admin_sessions import AdminSessionSearch, AdminSessionSort
 from app.domain.enums import SessionStatus
 from app.infra.db.admin_sessions import session_detail, session_rows, sessions_summary
@@ -135,7 +135,7 @@ async def admin_session(
     admin, of that latest session."""
     detail = await session_detail(session, session_id)
     if detail is None:
-        raise NotFoundError("no such session")
+        raise NotFoundError(NO_SUCH_SESSION)
     answers = await session_answers(session, detail["id"], caller_id=admin, caller_is_admin=True)
     return AdminSessionRead.from_detail(detail, answers or [])
 

@@ -22,7 +22,12 @@ from fastapi import Depends, Request
 
 from app.api.deps.core import CurrentUserDep, SessionDep, _configured
 from app.api.schemas.writing_assist import WritingAssistRead, WritingAssistWrite
-from app.core.errors import NotFoundError, ValidationError, WritingAssistUnavailableError
+from app.core.errors import (
+    NO_MENTOR_PROFILE,
+    NotFoundError,
+    ValidationError,
+    WritingAssistUnavailableError,
+)
 from app.domain.enums import WritingAssistField, WritingAssistMode
 from app.domain.writing_assist import (
     MAX_LENGTH,
@@ -39,7 +44,7 @@ from app.infra.db.writing_assist_store import draft_facts, has_required_profile,
 #: The one message every "no answer" carries; the cause is logged, not sent.
 UNAVAILABLE = "the writing assistant could not write that just now; try again later"
 _NO_PROFILE = {
-    WritingAssistField.MENTOR_ABOUT: "you have no mentor profile",
+    WritingAssistField.MENTOR_ABOUT: NO_MENTOR_PROFILE,
     WritingAssistField.MENTEE_BIO: "add your goal or profile first",
 }
 

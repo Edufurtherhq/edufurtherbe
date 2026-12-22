@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.core.errors import (
+    NO_SUCH_SESSION,
     ConflictError,
     JoinWindowClosedError,
     NotFoundError,
@@ -146,7 +147,7 @@ async def venue_row(session: AsyncSession, session_id: UUID, actor_id: UUID) -> 
         .one_or_none()
     )
     if row is None:
-        raise NotFoundError("no such session")
+        raise NotFoundError(NO_SUCH_SESSION)
     return dict(row) | {"party": role_of(mentor_id=row["mentor_id"], actor_id=actor_id)}
 
 

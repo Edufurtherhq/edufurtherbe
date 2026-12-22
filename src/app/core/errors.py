@@ -33,6 +33,26 @@ class NotFoundError(AppError):
     """
 
 
+# One detail per resource for a `NotFoundError`, raised from every layer; a
+# wording typed out anywhere else fails `tests/unit/test_errors.py`.
+NO_SUCH_MENTOR = "no such mentor"
+NO_SUCH_SESSION = "no such session"
+NO_SUCH_SESSION_TYPE = "no such session type"
+NO_SUCH_REVIEW_OF_YOURS = "no such review of yours"
+NO_MENTOR_PROFILE = "this user has no mentor profile"
+NO_LINKED_ACCOUNT = "no account is linked to this identity"
+NO_SUCH_USER = "no such user"
+NO_SUCH_FILE = "no such file"
+NO_SUCH_BOOKABLE_SESSION_TYPE = "no such bookable session type"
+NO_SUCH_INVITE = "no such invite"
+NO_GOAL = "this user has no goal"
+NO_SUCH_AWARD = "no such award"
+NO_SUCH_EDUCATION_ENTRY = "no such education entry"
+NO_SUCH_WINDOW = "no such window"
+NO_SUCH_QUESTION = "no such question"
+NO_SUCH_AVAILABILITY_RULE = "no such availability rule"
+
+
 class PreviewUserNotFoundError(NotFoundError):
     """No user an admin may preview matches: unknown, deleted, an admin, or the
     admin themselves (decision 309). Typed so the picker can say so."""
@@ -440,7 +460,15 @@ class PreviewEndedError(AuthenticationError):
         return {"end_reason": self.end_reason, "session_id": self.session_id}
 
 
-class WritingAssistUnavailableError(AppError):
+class ServiceUnavailableError(AppError):
+    """A feature of this service cannot answer right now: switched off or
+    unconfigured here, or a source it reads is out of reach. Always a `503`,
+    never `UpstreamError`'s `502`: the state is this service's own, and the
+    client may try again later. Subclassed once per problem type, never raised
+    itself."""
+
+
+class WritingAssistUnavailableError(ServiceUnavailableError):
     """The writing assistant has no answer to give right now (decision 267).
 
     Off, unconfigured, the router unreachable or out of time, or an answer the
@@ -452,7 +480,7 @@ class WritingAssistUnavailableError(AppError):
     """
 
 
-class AnalyticsUpstreamError(AppError):
+class AnalyticsUpstreamError(ServiceUnavailableError):
     """The product-analytics source cannot answer: not configured here, out of
     reach, out of time, or an answer we cannot read (decision 331).
 
@@ -468,7 +496,7 @@ class AnalyticsUpstreamError(AppError):
         return retry_after(self.RETRY_AFTER_SECONDS)
 
 
-class PushUnavailableError(AppError):
+class PushUnavailableError(ServiceUnavailableError):
     """Web Push is not configured here (#386, decision 312).
 
     A `503` for the same reason as the writing assistant's: it is this
@@ -487,12 +515,12 @@ class VideoNotReviewableError(ConflictError):
     or withdrawn (decision 372)."""
 
 
-class VideoUploadUnavailableError(AppError):
+class VideoUploadUnavailableError(ServiceUnavailableError):
     """No video host is configured here, so no upload can start (decision 372).
     A `503`: this service's own state, as push's is."""
 
 
-class RemindersUnavailableError(AppError):
+class RemindersUnavailableError(ServiceUnavailableError):
     """No marketing provider is configured here, so no thank-you reminder can
     start (decision 372). A `503`: this service's own state, as uploads' is."""
 

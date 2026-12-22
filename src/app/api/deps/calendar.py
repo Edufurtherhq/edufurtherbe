@@ -17,6 +17,7 @@ from app.api.deps.core import (
 )
 from app.api.schemas.conferencing import ConferencingWrite
 from app.core.errors import (
+    NO_MENTOR_PROFILE,
     AuthenticationError,
     ConfigurationError,
     NotFoundError,
@@ -266,7 +267,7 @@ async def own_conferencing(user: CurrentUserDep, session: SessionDep) -> dict[st
     `404` for a caller with no live mentor profile."""
     is_mentor, saved = await own_default_option(session, user["id"])
     if not is_mentor:
-        raise NotFoundError("this user has no mentor profile")
+        raise NotFoundError(NO_MENTOR_PROFILE)
     return saved
 
 
@@ -276,7 +277,7 @@ async def updated_conferencing(
     """Make the caller's choice their default and return it as saved."""
     await refuse_while_declined(session, user["id"])
     if not await set_default_option(session, user["id"], payload.provider, payload.custom_url):
-        raise NotFoundError("this user has no mentor profile")
+        raise NotFoundError(NO_MENTOR_PROFILE)
     await session.commit()
     return {"provider": payload.provider, "custom_url": payload.custom_url}
 

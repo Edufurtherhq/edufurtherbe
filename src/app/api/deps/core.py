@@ -25,6 +25,8 @@ from sqlalchemy.orm import aliased
 
 from app.core.config import MIN_BOOKING_WINDOW_DAYS, Settings, get_settings
 from app.core.errors import (
+    NO_LINKED_ACCOUNT,
+    NO_SUCH_USER,
     AccountExistsError,
     AuthenticationError,
     ConfigurationError,
@@ -308,7 +310,7 @@ async def _signed_in_user(
         )
         row = await _user_row(session, auth_id=claims.subject)
     if row is None:
-        raise NotFoundError("no account is linked to this identity")
+        raise NotFoundError(NO_LINKED_ACCOUNT)
     if row["auth_method"] is None and claims.auth_method is not None:
         # A migrated account's first sign-in here (PRD 30 A7): once, then never.
         await record_auth_method(session, row["id"], claims.auth_method)
@@ -423,7 +425,7 @@ async def _previewed_user(
         await _refuse(request)
     target = await _user_row(session, user_id=row.target_user_id)
     if target is None:
-        raise NotFoundError("no account is linked to this identity")
+        raise NotFoundError(NO_LINKED_ACCOUNT)
     # Previewable users hold no grant; one given since is not part of the view.
     return target | {"is_admin": False, "admin_roles": []}
 
@@ -620,7 +622,7 @@ async def _resolve_target(
     )
     row = result.first()
     if row is None:
-        raise NotFoundError("no such user")
+        raise NotFoundError(NO_SUCH_USER)
     return user_id
 
 
