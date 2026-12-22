@@ -40,7 +40,7 @@ from app.infra.etl.reset import (
     run,
 )
 from app.infra.storage.supabase import StorageError
-from conftest import PLATFORM_WINDOW, WRAP_ROWS, add_user, add_wrap_edition
+from conftest import PLATFORM_WINDOW, WRAP_ROWS, add_lot, add_user, add_wrap_edition
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio, pytest.mark.isolated_db]
 
@@ -123,7 +123,7 @@ async def _migrated(engine: AsyncEngine) -> None:
 
 
 #: What a dress run's people do in the app beyond the factories: messages,
-#: credits, invites, push, consent. Rows that ``RESTRICT`` their parents, so a
+#: invites, push, consent. Rows that ``RESTRICT`` their parents, so a
 #: wrong deletion order fails here.
 _ACTIVITY = (
     "INSERT INTO conversations (mentee_user_id, mentor_user_id, status) "
@@ -132,10 +132,6 @@ _ACTIVITY = (
     "SELECT id, :mentee FROM conversations",
     "INSERT INTO messages (conversation_id, sender_id, message_type, body) "
     "SELECT id, :mentee, 'text', 'hello' FROM conversations",
-    "INSERT INTO credit_lots (user_id, source, quantity_granted, quantity_remaining) "
-    "VALUES (:mentee, 'monthly_free', 3, 2)",
-    "INSERT INTO credit_transactions (user_id, credit_lot_id, delta, reason, session_id) "
-    "SELECT :mentee, id, -1, 'session_booked', :session FROM credit_lots",
     "INSERT INTO invite_links (user_id, code) VALUES (:mentee, 'ada-x1y2')",
     "INSERT INTO referrals (referrer_id, code, invitee_user_id) VALUES (:mentee, 'r-1', :mentor)",
     "INSERT INTO user_activity_days (user_id, day) VALUES (:mentee, CURRENT_DATE)",
@@ -183,6 +179,9 @@ async def _app_activity(
         await conn.execute(
             text(statement), {"mentor": mentor, "mentee": mentee, "session": session}
         )
+    # Credits through the shared writer double: a monthly lot, its grant, and
+    # the booking that spent one of them.
+    await add_lot(conn, mentee, source="monthly_free", granted=3, remaining=2, spent_on=session)
 
 
 async def seed_rehearsal(engine: AsyncEngine) -> UUID:

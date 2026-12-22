@@ -12,14 +12,13 @@ predicate in four places is non-negotiable #8 rather than four call sites being
 explicit.
 """
 
-from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
 
-from app.core.config import CREDIT_CEILING, Settings, get_settings
+from app.core.config import CREDIT_CEILING, Settings
 from app.domain.credits import (
     HISTORICAL_SOURCES,
     INVITE_NEXT,
@@ -432,32 +431,6 @@ class TestEndOfMonthNormalises:
             end_of_month(datetime(2026, 8, 15, 12, 0))
 
 
-@pytest.fixture
-def fresh_settings() -> Iterator[None]:
-    """Clear the settings cache on the way in **and on the way out**.
-
-    `get_settings` is `lru_cache(maxsize=1)`, so a test that overrides an
-    environment variable and clears the cache leaves the overridden `Settings`
-    in it. `monkeypatch` restores the variable at teardown; nothing restores the
-    cache, so the next test to read the ladder gets the previous test's numbers
-    and the suite starts passing or failing on execution order.
-
-    Both sides, because either alone is a trap: without the entry clear the
-    override is never seen, and without the exit clear it is never forgotten.
-
-    The exit half was watched failing rather than assumed. Dropping it and
-    running the whole class still passed — the last test in it raises
-    `ValidationError`, and `lru_cache` does not cache exceptions, so the cache
-    happened to be empty afterwards. Running only
-    `test_an_override_moves_the_grant` and then `test_credit_state.py` is the
-    ordering that exposes it: two allowance tests go red against a leaked
-    monthly grant of five.
-    """
-    get_settings.cache_clear()
-    yield
-    get_settings.cache_clear()
-
-
 @pytest.mark.usefixtures("fresh_settings")
 class TestTheLadderIsConfigured:
     """The sizes come from settings; the rules do not.
@@ -475,24 +448,18 @@ class TestTheLadderIsConfigured:
     variables are still read, so the `CREDIT_*` aliases are genuinely exercised.
     """
 
-    def test_the_defaults_are_what_shipped(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_the_defaults_are_what_shipped(self) -> None:
         """An unset environment behaves exactly as before this became
         configuration — which is what makes it safe to deploy ahead of deciding
         any new numbers.
 
-        **The keys are unset rather than merely unmentioned.** An earlier version
+        **The keys are unset rather than merely unmentioned**, by the shared
+        `fresh_settings` the class uses. An earlier version
         asserted this while reading the ambient environment and the dotenv file,
         so it was a statement about the machine: green on CI, red on a developer
         box holding `CREDIT_MONTHLY_ALLOWANCE=5`, and never once exercising the
         defaults it names.
         """
-        for key in (
-            "CREDIT_STARTER_GRANT",
-            "CREDIT_REFERRAL_UNLOCK_GRANT",
-            "CREDIT_MONTHLY_ALLOWANCE",
-        ):
-            monkeypatch.delenv(key, raising=False)
-
         ladder = credit_ladder(Settings(_env_file=None))
 
         assert (ladder.starter, ladder.invited, ladder.monthly) == (1, 2, 3)

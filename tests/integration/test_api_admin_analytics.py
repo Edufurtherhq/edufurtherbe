@@ -21,7 +21,7 @@ from tests.integration.factories import admin_token, token_for
 from app.core.config import Settings
 from app.infra.db.demo_seed import DEMO_DOMAIN
 from app.infra.storage.supabase import SupabaseStorage
-from conftest import add_user, build_api_app, client_for
+from conftest import add_lot, add_user, build_api_app, client_for, move_credits
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
@@ -62,17 +62,31 @@ async def a_session(
         ).scalar_one()
 
 
-async def a_lot(engine: AsyncEngine, user: UUID, source: str, granted: int) -> UUID:
+async def a_lot(
+    engine: AsyncEngine,
+    user: UUID,
+    source: str,
+    granted: int,
+    *,
+    reason: str = "grant",
+    session_id: UUID | None = None,
+    days_ago: float = 2,
+) -> UUID:
+    """A full lot and its creation row, before the debits `move` writes."""
     async with engine.begin() as conn:
-        return (
-            await conn.execute(
-                text(
-                    "INSERT INTO credit_lots (user_id, source, quantity_granted, "
-                    "quantity_remaining) VALUES (:u, :s, :q, 0) RETURNING id"
-                ),
-                {"u": user, "s": source, "q": granted},
+        return UUID(
+            str(
+                await add_lot(
+                    conn,
+                    user,
+                    source=source,
+                    granted=granted,
+                    reason=reason,
+                    session_id=session_id,
+                    granted_at=NOW - dt.timedelta(days=days_ago),
+                )
             )
-        ).scalar_one()
+        )
 
 
 async def move(
@@ -83,23 +97,17 @@ async def move(
     delta: int,
     *,
     session_id: UUID | None = None,
-    days_ago: float = 1,
 ) -> None:
+    """A debit a day before `NOW`, taken off the lot so it reconciles."""
     async with engine.begin() as conn:
-        await conn.execute(
-            text(
-                "INSERT INTO credit_transactions "
-                "(user_id, credit_lot_id, delta, reason, session_id, created_at) "
-                "VALUES (:u, :l, :d, :r, :s, :at)"
-            ),
-            {
-                "u": user,
-                "l": lot,
-                "d": delta,
-                "r": reason,
-                "s": session_id,
-                "at": NOW - dt.timedelta(days=days_ago),
-            },
+        await move_credits(
+            conn,
+            user,
+            lot,
+            delta=delta,
+            reason=reason,
+            session_id=session_id,
+            at=NOW - dt.timedelta(days=1),
         )
 
 
@@ -162,32 +170,28 @@ async def test_credits_count_the_ledger_by_source_and_leave_admins_and_demos_out
     mentee = await a_user(db_engine)
     mentor = await a_user(db_engine)
     monthly = await a_lot(db_engine, mentee, "monthly_free", 3)
-    await move(db_engine, mentee, monthly, "grant", 3)
     booked = await a_session(db_engine, mentor, mentee, hours=24)
     await move(db_engine, mentee, monthly, "session_booked", -1, session_id=booked)
-    refund_a = await a_lot(db_engine, mentee, "refund", 1)
-    await move(db_engine, mentee, refund_a, "session_cancelled_refund", 1, session_id=booked)
+    await a_lot(
+        db_engine, mentee, "refund", 1, reason="session_cancelled_refund", session_id=booked
+    )
     await move(db_engine, mentee, monthly, "lot_expired", -2)
     # Paid from an admin grant, then moved: the moved session's refund goes to
     # the source its first session spent.
     admin_lot = await a_lot(db_engine, mentee, "admin_grant", 1)
-    await move(db_engine, mentee, admin_lot, "grant", 1)
     first = await a_session(db_engine, mentor, mentee, hours=48)
     await move(db_engine, mentee, admin_lot, "session_booked", -1, session_id=first)
     moved = await a_session(db_engine, mentor, mentee, hours=72, moved_from=first)
-    refund_b = await a_lot(db_engine, mentee, "refund", 1)
-    await move(db_engine, mentee, refund_b, "request_unfulfilled", 1, session_id=moved)
-    level = await a_lot(db_engine, mentee, "level_top_up", 1)
-    await move(db_engine, mentee, level, "grant", 1)
-    # Outside the 7-day window.
-    await move(db_engine, mentee, monthly, "grant", 4, days_ago=20)
+    await a_lot(db_engine, mentee, "refund", 1, reason="request_unfulfilled", session_id=moved)
+    await a_lot(db_engine, mentee, "level_top_up", 1)
+    # Outside the 7-day window: last period's monthly lot.
+    await a_lot(db_engine, mentee, "monthly_free", 4, days_ago=20)
     # Left out: an admin's and a demo account's movements.
     for who in (
         await a_user(db_engine, admin=True),
         await a_user(db_engine, email=f"d-{uuid4()}@{DEMO_DOMAIN}"),
     ):
-        lot = await a_lot(db_engine, who, "monthly_free", 5)
-        await move(db_engine, who, lot, "grant", 5)
+        await a_lot(db_engine, who, "monthly_free", 5)
 
     token = await admin_token(db_engine)
     async with client_for(app_for(db_engine, api_storage)) as client:

@@ -24,6 +24,8 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.test_api_booking import a_bookable_offering, a_mentee
 
+from conftest import add_lot
+
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
 SESSIONS = "/api/v1/sessions"
@@ -201,22 +203,15 @@ async def test_the_soonest_expiring_lot_pays_first(
     purchased one — which is a refund conversation versus a chargeback.
     """
     mentor, session_type = await a_bookable_offering(db_engine, "cc-order")
-    mentee, token = await a_mentee(db_engine, "cc-order")
+    mentee, token = await a_mentee(db_engine, "cc-order", funded=False)
     async with db_engine.begin() as conn:
-        await conn.execute(
-            text(
-                "UPDATE credit_lots SET quantity_remaining = 1, expires_at = NULL "
-                "WHERE user_id = :u"
-            ),
-            {"u": mentee},
-        )
-        await conn.execute(
-            text(
-                "INSERT INTO credit_lots "
-                "(user_id, source, quantity_granted, quantity_remaining, expires_at) "
-                "VALUES (:u, 'monthly_free', 1, 1, :t)"
-            ),
-            {"u": mentee, "t": dt.datetime(2099, 1, 1, tzinfo=dt.UTC)},
+        await add_lot(conn, mentee, granted=1)
+        await add_lot(
+            conn,
+            mentee,
+            source="monthly_free",
+            granted=1,
+            expires_at=dt.datetime(2099, 1, 1, tzinfo=dt.UTC),
         )
 
     when = await a_slot(api_client, mentor, session_type)
