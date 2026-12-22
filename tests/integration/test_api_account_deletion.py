@@ -23,8 +23,8 @@ from tests.integration.factories import (
     make_public_mentor,
     token_for,
 )
+from tests.integration.helpers.api_session_transitions import a_booking, url
 from tests.integration.meeting_fakes import FakeCalendar
-from tests.integration.test_api_session_transitions import a_booking, url
 
 from app.infra.auth.admin import AdminApiError
 from app.infra.db.session_writer import expire_requests

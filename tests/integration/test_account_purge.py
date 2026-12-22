@@ -22,7 +22,7 @@ from tests.integration.factories import (
     make_public_mentor,
     token_for,
 )
-from tests.integration.test_api_session_transitions import a_booking
+from tests.integration.helpers.api_session_transitions import a_booking
 from tests.integration.test_outbox_emailit_tags import tag_rows
 from tests.integration.thank_you_fakes import Mux, an_invite, mux_host
 

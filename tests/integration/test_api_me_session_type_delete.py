@@ -19,60 +19,18 @@ slot for it, and adding one is additive.
 
 from __future__ import annotations
 
-import datetime as dt
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.integration.factories import add_session_type, make_public_mentor, token_for
+from tests.integration.factories import add_session_type, make_public_mentor
+from tests.integration.helpers.api_me_session_type_delete import URL, as_mentor, book
 
-from conftest import add_user, api_token, bearer
+from conftest import api_token, bearer
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
-
-URL = "/api/v1/me/session-types"
-
-
-async def as_mentor(engine: AsyncEngine, tag: str) -> tuple[UUID, UUID]:
-    mentor = await make_public_mentor(engine, tag)
-    auth_id = uuid4()
-    await token_for(engine, mentor, auth_id=auth_id)
-    return mentor, auth_id
-
-
-async def book(
-    engine: AsyncEngine, mentor: UUID, session_type: UUID, *, status: str, days: int = 1
-) -> None:
-    """One session on a **named** offering.
-
-    `factories.add_completed_sessions` picks the mentor's first session type with
-    `LIMIT 1`, which cannot express "this offering and not that one" — and that
-    distinction is what half this file tests.
-    """
-    async with engine.begin() as conn:
-        mentee = await add_user(
-            conn,
-            f"mentee-{uuid4()}@example.test",
-            first_name="Mentee",
-            primary_role="mentee",
-            timezone="Africa/Lagos",
-        )
-        await conn.execute(
-            text(
-                "INSERT INTO sessions "
-                "(mentor_id, mentee_id, session_type_id, starts_at, duration_minutes, status) "
-                "VALUES (:m, :e, :t, :starts, 45, :status)"
-            ),
-            {
-                "m": mentor,
-                "e": mentee,
-                "t": session_type,
-                "starts": dt.datetime.now(dt.UTC) + dt.timedelta(days=days),
-                "status": status,
-            },
-        )
 
 
 async def deleted_at(engine: AsyncEngine, session_type: UUID) -> object:

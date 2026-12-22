@@ -17,7 +17,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.factories import make_bookable_mentor
-from tests.integration.test_api_me_mentee_sessions import sign_in
+from tests.integration.helpers.api_me_mentee_sessions import sign_in
 
 from conftest import A_REASON, add_user
 

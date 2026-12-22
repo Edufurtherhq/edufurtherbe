@@ -16,8 +16,8 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.factories import add_question, token_for
+from tests.integration.helpers.api_booking import a_bookable_offering, a_mentee, body, key
 from tests.integration.meeting_fakes import FakeCalendar, FakeRooms
-from tests.integration.test_api_booking import a_bookable_offering, a_mentee, body, key
 from tests.integration.test_api_credit_refunds import balance_of
 from tests.integration.test_api_meeting_provisioning import (  # noqa: F401 - fakes is a fixture
     a_mentor_on,

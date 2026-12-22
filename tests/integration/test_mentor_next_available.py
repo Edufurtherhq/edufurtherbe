@@ -32,7 +32,7 @@ from tests.integration.factories import (
     make_bookable_mentor,
     make_public_mentor,
 )
-from tests.integration.test_api_freebusy import KEY, connect_calendar
+from tests.integration.helpers.api_freebusy import KEY, connect_calendar
 
 from app.domain.availability import UtcInterval
 from app.infra.clients.meetings import VenueUnavailableError

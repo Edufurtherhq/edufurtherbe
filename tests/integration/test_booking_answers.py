@@ -13,21 +13,25 @@ need it on build their own app with `enforcing_client`.
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
 from typing import Any
 from uuid import UUID, uuid4
 
 import httpx
 import pytest
-import pytest_asyncio
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.conftest import build_api_app, client_for
 from tests.integration.factories import add_question
-from tests.integration.test_api_booking import a_bookable_offering, a_mentee, body, first_slot, key
-
-from app.core.config import Settings
-from app.infra.storage.supabase import SupabaseStorage
+from tests.integration.helpers.api_booking import (
+    a_bookable_offering,
+    a_mentee,
+    body,
+    first_slot,
+    key,
+)
+from tests.integration.helpers.booking_answers import (
+    book,
+    enforcing_client,  # noqa: F401 - fixtures
+)
 
 pytestmark = [pytest.mark.db, pytest.mark.anyio]
 
@@ -61,21 +65,6 @@ async def submissions(engine: AsyncEngine, mentor: UUID) -> int:
                 )
             ).scalar_one()
         )
-
-
-async def book(
-    client: httpx.AsyncClient,
-    engine: AsyncEngine,
-    tag: str,
-    mentor: UUID,
-    session_type: UUID,
-    answers: list[dict[str, Any]] | None,
-) -> httpx.Response:
-    _, headers = await a_mentee(engine, tag)
-    payload = body(session_type, await first_slot(client, mentor, session_type))
-    if answers is not None:
-        payload["answers"] = answers
-    return await client.post("/api/v1/sessions", json=payload, headers=headers | key())
 
 
 # --------------------------------------------------------------------------
@@ -209,18 +198,6 @@ async def test_a_form_left_blank_is_still_a_submission(
     assert await submissions(db_engine, mentor) == 1
 
 
-@pytest_asyncio.fixture
-async def enforcing_client(
-    db_engine: AsyncEngine, api_storage: SupabaseStorage | None
-) -> AsyncIterator[httpx.AsyncClient]:
-    """`api_client`, on an app where required questions are enforced."""
-    app = build_api_app(
-        db_engine, api_storage, Settings(_env_file=None, require_intake_answers=True)
-    )
-    async with client_for(app) as client:
-        yield client
-
-
 async def test_a_missing_required_answer_books_while_enforcement_is_off(
     api_client: httpx.AsyncClient, db_engine: AsyncEngine
 ) -> None:
@@ -238,7 +215,8 @@ async def test_a_missing_required_answer_books_while_enforcement_is_off(
 
 
 async def test_a_missing_required_answer_is_refused_by_name(
-    enforcing_client: httpx.AsyncClient, db_engine: AsyncEngine
+    enforcing_client: httpx.AsyncClient,  # noqa: F811
+    db_engine: AsyncEngine,
 ) -> None:
     mentor, session_type = await a_bookable_offering(db_engine, "ans-missing")
     required, _ = await add_question(db_engine, session_type, "Which programme?", required=True)

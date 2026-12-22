@@ -27,7 +27,7 @@ from tests.integration.factories import (
     mark_open,
     token_for,
 )
-from tests.integration.test_api_booking import a_mentee
+from tests.integration.helpers.api_booking import a_mentee
 from tests.integration.test_api_mentor_search import give_offering
 
 from app.domain.similar import SIMILAR_LIMIT

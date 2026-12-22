@@ -20,7 +20,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.factories import LAGOS
-from tests.integration.test_api_session_suggestions import (
+from tests.integration.helpers.api_session_suggestions import (
     book,
     end_with_suggestion,
     lapse,
@@ -28,7 +28,7 @@ from tests.integration.test_api_session_suggestions import (
     open_slots,
     suggestion_of,
 )
-from tests.integration.test_api_session_transitions import a_booking
+from tests.integration.helpers.api_session_transitions import a_booking
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
