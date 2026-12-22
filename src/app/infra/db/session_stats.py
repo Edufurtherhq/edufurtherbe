@@ -337,8 +337,8 @@ def actor_side(actor_id: Any, actor_type: Any) -> Any:
     for a person nobody recorded (a migrated cancellation whose canceller did
     not resolve)."""
     return case(
-        (actor_type == ActorType.ADMIN, SessionActor.ADMIN),
-        (actor_type.in_([ActorType.SYSTEM, ActorType.API]), SessionActor.SYSTEM),
+        (actor_type == ActorType.ADMIN, SessionActor.ADMIN.value),
+        (actor_type.in_([ActorType.SYSTEM, ActorType.API]), SessionActor.SYSTEM.value),
         else_=canceller(actor_id, actor_type, other=None),
     )
 

@@ -43,13 +43,13 @@ CALL_TOKEN_RESPONSES: dict[int | str, dict[str, Any]] = {
             "to Meet, whose way in is `/door`."
         )
     },
-    **rate_limited(f"more tokens than {_LIMIT}."),
+    **rate_limited(f"over {_LIMIT} tokens."),
     status.HTTP_502_BAD_GATEWAY: {"description": "Daily could not issue a token. Try again."},
 }
 
 CALL_REPORT_RESPONSES: dict[int | str, dict[str, Any]] = {
     **_PARTY,
-    **rate_limited(f"more reports than {_LIMIT}."),
+    **rate_limited(f"over {_LIMIT} reports."),
 }
 
 

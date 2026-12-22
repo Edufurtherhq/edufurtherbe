@@ -139,7 +139,10 @@ def test_a_cap_refusal_carries_its_limit(cap: type[errors.AppError]) -> None:
 
 
 def _called(fn: Callable[..., Any]) -> tuple[set[Callable[..., Any]], bool]:
-    """The project functions `fn` names, and whether it raises `RateLimitedError`."""
+    """The project functions `fn` names, and whether it raises `RateLimitedError`.
+    Sees only a bare `raise RateLimitedError(...)` and module-level calls by name
+    or `module.func`: not `errors.RateLimitedError`, a subclass, or a limiter
+    reached through a method. Enough for today's two raise sites."""
     try:
         tree = ast.parse(textwrap.dedent(inspect.getsource(fn)))
     except OSError, TypeError:
