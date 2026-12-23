@@ -16,7 +16,7 @@ from tests.integration.helpers.api_booking import (
     first_slot,
     key,
 )
-from tests.integration.test_intake_files import (
+from tests.integration.helpers.intake_files import (
     BUCKET,
     intake_client,
     intake_settings,

@@ -14,7 +14,7 @@ import httpx
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from tests.integration.factories import add_block, make_public_mentor
-from tests.integration.test_booking_window_break import NOW, at, mentor_with_hours, offering
+from tests.integration.helpers.booking_window_break import NOW, at, mentor_with_hours, offering
 
 from app.core.errors import UpstreamError
 from app.infra.db.slot_store import next_after_window

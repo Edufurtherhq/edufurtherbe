@@ -25,7 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.factories import add_session, make_public_mentor, token_for
 from tests.integration.helpers.api_preview_sessions import an_admin, start
 from tests.integration.helpers.api_preview_swap import previewing
-from tests.integration.test_api_wraps import move, switch
+from tests.integration.helpers.api_wraps import move, switch
 from tests.integration.test_wrap_edition_script import APP, call
 
 from app.api.deps import wraps as wraps_deps

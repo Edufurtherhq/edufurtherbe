@@ -19,6 +19,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.factories import add_education, make_bookable_mentor, token_for
+from tests.integration.helpers.api_mentor_profile_sections import add_award, add_language
 
 pytestmark = [pytest.mark.db, pytest.mark.anyio]
 
@@ -29,38 +30,6 @@ async def profile(client: httpx.AsyncClient, mentor: object) -> dict:
     response = await client.get(f"{URL}/{mentor}")
     assert response.status_code == 200, response.text
     return response.json()
-
-
-async def add_award(
-    engine: AsyncEngine,
-    user: object,
-    *,
-    title: str = "Chevening",
-    institution: str = "Oxford",
-    year: int | None = 2024,
-    evidence_url: str | None = "https://private.example/proof.pdf",
-    deleted: bool = False,
-) -> None:
-    async with engine.begin() as conn:
-        await conn.execute(
-            text(
-                "INSERT INTO user_awards "
-                "(user_id, title, institution, year, evidence_url, deleted_at) "
-                "VALUES (:u, :t, :i, :y, :e, CASE WHEN :d THEN now() END)"
-            ),
-            {"u": user, "t": title, "i": institution, "y": year, "e": evidence_url, "d": deleted},
-        )
-
-
-async def add_language(engine: AsyncEngine, user: object, display_name: str) -> None:
-    async with engine.begin() as conn:
-        await conn.execute(
-            text(
-                "INSERT INTO user_languages (user_id, language_id) "
-                "SELECT :u, id FROM languages WHERE display_name = :n"
-            ),
-            {"u": user, "n": display_name},
-        )
 
 
 # --------------------------------------------------------------------------

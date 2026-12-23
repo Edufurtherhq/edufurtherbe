@@ -16,7 +16,7 @@ import pytest_asyncio
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.helpers.api_booking import a_mentee
-from tests.integration.test_intake_files import intake_client, intake_settings, upload
+from tests.integration.helpers.intake_files import intake_client, intake_settings, upload
 
 from conftest import PROBLEM_JSON, FakeStorage
 

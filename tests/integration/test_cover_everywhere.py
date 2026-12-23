@@ -21,7 +21,7 @@ from tests.integration.factories import (
     mentee_of,
     token_for,
 )
-from tests.integration.test_api_sessions import delete_account, make_session, pair
+from tests.integration.helpers.api_sessions import delete_account, make_session, pair
 
 from conftest import api_token, bearer
 
