@@ -21,7 +21,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 from tests.integration.factories import until_blocked
-from tests.integration.test_api_booking import (
+from tests.integration.helpers.api_booking import (
     URL,
     a_bookable_offering,
     a_mentee,

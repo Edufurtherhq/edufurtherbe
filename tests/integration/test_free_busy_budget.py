@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
-from tests.integration.test_api_freebusy import (
+from tests.integration.helpers.api_freebusy import (
     DAY,
     KEY,
     FakeGoogle,

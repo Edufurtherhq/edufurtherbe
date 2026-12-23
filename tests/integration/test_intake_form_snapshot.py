@@ -17,8 +17,8 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.factories import add_question
-from tests.integration.test_api_booking import a_bookable_offering
-from tests.integration.test_booking_answers import book
+from tests.integration.helpers.api_booking import a_bookable_offering
+from tests.integration.helpers.booking_answers import book
 from tests.integration.test_intake_files import signed_in
 
 pytestmark = [pytest.mark.db, pytest.mark.anyio]

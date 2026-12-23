@@ -16,14 +16,14 @@ import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.integration.test_account_purge import DAY, FakeAdmin, FakeStorage, deleted, purge
-from tests.integration.test_api_preview_sessions import app_client
-from tests.integration.test_api_preview_swap import (
+from tests.integration.helpers.api_preview_swap import (
     assert_read_only,
     blocked,
     live_preview,
     previewing,
 )
+from tests.integration.test_account_purge import DAY, FakeAdmin, FakeStorage, deleted, purge
+from tests.integration.test_api_preview_sessions import app_client
 from tests.integration.test_api_writes import make_user
 from tests.unit.test_push_config import SUBJECT, vapid_pair
 

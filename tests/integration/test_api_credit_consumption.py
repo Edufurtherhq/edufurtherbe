@@ -22,7 +22,7 @@ import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.integration.test_api_booking import a_bookable_offering, a_mentee
+from tests.integration.helpers.api_booking import a_bookable_offering, a_mentee
 
 from conftest import add_lot
 

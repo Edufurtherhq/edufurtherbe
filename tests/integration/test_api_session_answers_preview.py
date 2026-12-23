@@ -15,7 +15,13 @@ import httpx
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from tests.integration.factories import add_question
-from tests.integration.test_api_booking import a_bookable_offering, a_mentee, body, first_slot, key
+from tests.integration.helpers.api_booking import (
+    a_bookable_offering,
+    a_mentee,
+    body,
+    first_slot,
+    key,
+)
 from tests.integration.test_api_session_answers import answers, booked_with_answers, files_client
 from tests.integration.test_intake_files import signed_in, upload
 
