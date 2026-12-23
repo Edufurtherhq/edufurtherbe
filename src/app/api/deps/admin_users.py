@@ -8,6 +8,7 @@ from typing import Annotated, Literal
 from fastapi import Depends, Query
 
 from app.api.deps.core import QueueViewerDep, SessionDep
+from app.api.deps.pagination import PreviousPageCursor
 from app.api.schemas.admin_users import PAGE_SIZE, AdminUserRead
 from app.api.schemas.common import (
     MAX_QUERY_LENGTH,
@@ -35,9 +36,7 @@ async def admin_users(
         Literal["all"] | PrimaryRole,
         Query(description="`all`, or one `primary_role`."),
     ] = "all",
-    cursor: Annotated[
-        str | None, Query(description="`next_cursor` from the previous page.")
-    ] = None,
+    cursor: PreviousPageCursor = None,
 ) -> Page[AdminUserRead]:
     rows, has_more = await find_users(
         session,

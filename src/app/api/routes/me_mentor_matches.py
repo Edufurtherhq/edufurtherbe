@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Response, status
 
-from app.api.deps import PRIVATE_NO_STORE, MentorMatchesDep
+from app.api.deps import MentorMatchesDep, private_no_store
 from app.api.schemas.matches import MentorMatchesRead
 
 router = APIRouter(prefix="/api/v1/me/mentor-matches", tags=["mentor-matches"])
@@ -46,5 +46,5 @@ router = APIRouter(prefix="/api/v1/me/mentor-matches", tags=["mentor-matches"])
     },
 )
 async def my_mentor_matches(matches: MentorMatchesDep, response: Response) -> MentorMatchesRead:
-    response.headers["Cache-Control"] = PRIVATE_NO_STORE
+    private_no_store(response)
     return matches

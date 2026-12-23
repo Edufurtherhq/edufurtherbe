@@ -18,7 +18,7 @@ from typing import Any
 from sqlalchemy import and_, case, exists, func, literal, select
 from sqlalchemy.orm import aliased
 
-from app.domain.availability import BookingWindow
+from app.domain.availability import BookingWindow, NextAvailableState
 from app.infra.db.booking_rules import effective_window_days
 from app.infra.db.models.availability import (
     MentorAvailabilityChange,
@@ -30,9 +30,6 @@ from app.infra.db.models.sessions import SessionTypeBookingConfig
 from app.infra.db.public_visibility import taking_bookings
 
 __all__ = [
-    "NONE",
-    "OPEN",
-    "REFRESHING",
     "free_within",
     "next_available_state",
     "public_next_available_state",
@@ -41,9 +38,10 @@ __all__ = [
     "vouched",
 ]
 
-OPEN = "open"
-NONE = "none"
-REFRESHING = "refreshing"
+#: The states as SQL binds: plain text, so the `CASE` stays a text column.
+_OPEN = NextAvailableState.OPEN.value
+_NONE = NextAvailableState.NONE.value
+_REFRESHING = NextAvailableState.REFRESHING.value
 
 #: Either cached row: both carry these two columns and a mentor.
 _Cached = type[MentorNextAvailability] | type[SessionTypeNextAvailability]
@@ -88,15 +86,15 @@ def _state(window: BookingWindow, row: _Cached, session_type_id: Any, vouchable:
     the one resolution, so an offering with its own longer window keeps its time.
     """
     return case(
-        (~vouchable, REFRESHING),
+        (~vouchable, _REFRESHING),
         (
             row.next_available_at
             > func.now() + func.make_interval(0, 0, 0, _window_days(window, row, session_type_id)),
-            REFRESHING,
+            _REFRESHING,
         ),
-        (row.bookable_until > func.now(), OPEN),
-        (row.next_available_at.is_(None), NONE),
-        else_=REFRESHING,
+        (row.bookable_until > func.now(), _OPEN),
+        (row.next_available_at.is_(None), _NONE),
+        else_=_REFRESHING,
     )
 
 
@@ -116,7 +114,7 @@ def _public(state: Any) -> Any:
     Gated on `taking_bookings()`, the same expression the flag beside it reads
     and the job's `bookable_mentors()` filters on, so all three agree.
     """
-    return case((taking_bookings(), state), else_=literal(NONE))
+    return case((taking_bookings(), state), else_=literal(_NONE))
 
 
 def public_next_available_state(window: BookingWindow) -> Any:
@@ -143,7 +141,7 @@ def vouched(window: BookingWindow) -> Any:
     shows the time only when that column says `open`, so the two agree by
     construction.
     """
-    return public_next_available_state(window) == OPEN
+    return public_next_available_state(window) == _OPEN
 
 
 def free_within(window: BookingWindow, days: int) -> Any:

@@ -8,7 +8,7 @@ from typing import Any
 
 from fastapi import APIRouter, Response, status
 
-from app.api.deps.core import PRIVATE_NO_STORE
+from app.api.deps.core import private_no_store
 from app.api.deps.wraps import (
     CurrentWrapsDep,
     LetterDep,
@@ -18,7 +18,7 @@ from app.api.deps.wraps import (
     SealedStateDep,
     SetGoalsDep,
 )
-from app.api.errors import UNAUTHORISED, retry_after_header
+from app.api.errors import UNAUTHORISED, rate_limited
 from app.api.schemas.wrap_platform import PlatformWrapRead
 from app.api.schemas.wraps import WrapLetterRead, WrapsCurrentRead, WrapStateRead
 
@@ -64,7 +64,7 @@ SEALED: dict[int | str, dict[str, Any]] = {
     responses=UNAUTHORISED,
 )
 async def read_current_wraps(wraps: CurrentWrapsDep, response: Response) -> WrapsCurrentRead:
-    response.headers["Cache-Control"] = PRIVATE_NO_STORE
+    private_no_store(response)
     return wraps
 
 
@@ -84,7 +84,7 @@ async def read_current_wraps(wraps: CurrentWrapsDep, response: Response) -> Wrap
     responses=UNAUTHORISED | NO_LETTER,
 )
 async def read_own_wrap_letter(letter: LetterDep, response: Response) -> WrapLetterRead:
-    response.headers["Cache-Control"] = PRIVATE_NO_STORE
+    private_no_store(response)
     return letter
 
 
@@ -169,7 +169,7 @@ NO_PLATFORM: dict[int | str, dict[str, Any]] = {
     responses=UNAUTHORISED | NO_PLATFORM,
 )
 async def read_platform_wrap(wrap: PlatformWrapDep, response: Response) -> PlatformWrapRead:
-    response.headers["Cache-Control"] = PRIVATE_NO_STORE
+    private_no_store(response)
     return wrap
 
 
@@ -187,10 +187,7 @@ async def read_platform_wrap(wrap: PlatformWrapDep, response: Response) -> Platf
     ),
     responses={
         **NO_PLATFORM,
-        status.HTTP_429_TOO_MANY_REQUESTS: {
-            "description": "Too many public reads this minute; `Retry-After` says when to retry.",
-            "headers": retry_after_header("Seconds until the page may be asked for again."),
-        },
+        **rate_limited("too many public reads this minute."),
     },
 )
 async def read_public_platform_wrap(

@@ -6,7 +6,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.api.schemas.reviews import ReviewTopicRead
+from app.api.schemas.reviews import ReviewBaseRead, ReviewTopicRead
 from app.domain.enums import ReviewReportOutcome, ReviewReportReason
 
 
@@ -48,7 +48,7 @@ class ReviewReportRead(BaseModel):
     outcome: ReviewReportOutcome | None = None
 
 
-class OwnReviewRead(BaseModel):
+class OwnReviewRead(ReviewBaseRead):
     """One review about the caller, as its subject sees it.
 
     **Carries `withdrawn`, which the public list cannot.** A review that has
@@ -62,9 +62,6 @@ class OwnReviewRead(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
-    id: UUID
-    created_at: datetime
-    public_review: str
     #: The session it is about. Null on a migrated review, which had no link,
     #: **and when the reviewer has deleted their account** — the session would
     #: name them.
@@ -75,12 +72,6 @@ class OwnReviewRead(BaseModel):
     session_value: int
     #: True once the review has left the profile, whoever removed it.
     withdrawn: bool
-    author_first_name: str | None = None
-    author_last_initial: str | None = None
-    author_institution: str | None = None
-    #: The reviewer has deleted their account: the review stays, every
-    #: `author_*` field is null — exactly as on the public list.
-    author_deleted: bool = False
     #: The offering the reviewed session was booked as, exactly as the public
     #: list names it. **Null when nothing records one**: a migrated review has
     #: no session, and a session's `session_type_id` is nullable.
@@ -111,17 +102,11 @@ class OwnReviewRead(BaseModel):
             else None
         )
         return cls(
-            id=row["id"],
-            created_at=row["created_at"],
-            public_review=row["public_review"],
+            **cls.base_of(row),
             session_id=row["session_id"],
             reviewed_for=row["reviewed_for"],
             session_value=row["session_value"],
             withdrawn=row["withdrawn"],
-            author_first_name=row.get("author_first_name"),
-            author_last_initial=row.get("author_last_initial"),
-            author_institution=row.get("author_institution"),
-            author_deleted=bool(row.get("author_deleted")),
             session_type=ReviewTopicRead.from_row(row),
             report=report,
         )
@@ -156,7 +141,7 @@ class ModeratedReportRead(BaseModel):
     outcome: ReviewReportOutcome | None = None
 
 
-class ModeratedReviewRead(BaseModel):
+class ModeratedReviewRead(ReviewBaseRead):
     """One review in the moderation queue.
 
     **Carries `private_review`, which no other read model does.** That field is
@@ -167,19 +152,10 @@ class ModeratedReviewRead(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
-    id: UUID
-    created_at: datetime
-    public_review: str
     private_review: str | None = None
     session_value: int
     subject_id: UUID
     withdrawn: bool
-    #: The author deleted their account (#212): the review stays in the queue,
-    #: and the three `author_*` fields below are null, as on every other read.
-    author_deleted: bool = False
-    author_first_name: str | None = None
-    author_last_initial: str | None = None
-    author_institution: str | None = None
     report: ModeratedReportRead | None = None
 
     @classmethod
@@ -197,16 +173,10 @@ class ModeratedReviewRead(BaseModel):
             else None
         )
         return cls(
-            id=row["id"],
-            created_at=row["created_at"],
-            public_review=row["public_review"],
+            **cls.base_of(row),
             private_review=row.get("private_review"),
             session_value=row["session_value"],
             subject_id=row["reviewed_for"],
             withdrawn=row["withdrawn"],
-            author_deleted=bool(row.get("author_deleted")),
-            author_first_name=row.get("author_first_name"),
-            author_last_initial=row.get("author_last_initial"),
-            author_institution=row.get("author_institution"),
             report=report,
         )

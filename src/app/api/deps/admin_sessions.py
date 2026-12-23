@@ -14,13 +14,13 @@ from fastapi import Depends, Query
 from pydantic import AwareDatetime
 
 from app.api.deps.core import QueueViewerDep, SessionDep
+from app.api.deps.pagination import NextCursor, PageLimit
 from app.api.schemas.admin_sessions import (
     AdminSessionRead,
     AdminSessionRowRead,
     AdminSessionsSummaryRead,
 )
 from app.api.schemas.common import (
-    MAX_PAGE_SIZE,
     MAX_QUERY_LENGTH,
     Page,
     StorableText,
@@ -106,8 +106,8 @@ async def admin_session_rows(
     sort: Annotated[
         AdminSessionSort, Query(description="The order; `newest_booking` by default.")
     ] = AdminSessionSort.NEWEST_BOOKING,
-    limit: Annotated[int | None, Query(ge=1, le=MAX_PAGE_SIZE)] = None,
-    cursor: Annotated[str | None, Query(description="From a previous `next_cursor`.")] = None,
+    limit: PageLimit = None,
+    cursor: NextCursor = None,
 ) -> Page[AdminSessionRowRead]:
     after = _cursor_position(sort, cursor)
     rows, has_more = await session_rows(

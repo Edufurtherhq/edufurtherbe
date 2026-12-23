@@ -66,6 +66,7 @@ _MENTEE_COLUMNS = (
     User.email,
     UserProfile.avatar_url,
     UserProfile.cover_color,
+    UserProfile.cover_art,
 )
 
 

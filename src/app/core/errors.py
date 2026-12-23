@@ -332,8 +332,13 @@ class NotDailyError(ConflictError):
     token to hand out; its own way in is `/door` (decision 393)."""
 
 
-class BookingLimitReachedError(ConflictError):
+class BookingLimitReachedError(LimitReachedError):
     """The mentee already holds the most live sessions allowed at once (#342)."""
+
+
+class PendingUploadLimitReachedError(LimitReachedError):
+    """The person already holds the most uploads nothing uses yet: intake files
+    no booking answers, or message files not yet sent (#281, decision 302)."""
 
 
 class MoveTooLateError(ConflictError):

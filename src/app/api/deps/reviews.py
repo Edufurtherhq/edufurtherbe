@@ -18,8 +18,8 @@ from app.api.deps.core import (
     _configured,
 )
 from app.api.deps.offerings import MAX_OFFERING_FILTERS, OfferingSlugs, live_slugs
+from app.api.deps.pagination import PageCursor, PageLimit
 from app.api.schemas.common import (
-    MAX_PAGE_SIZE,
     clamp_limit,
     decode_cursor,
     encode_cursor,
@@ -137,7 +137,7 @@ async def own_reviewable_sessions(
     user: CurrentUserDep,
     session: SessionDep,
     mentor_id: MentorFilterQuery = None,
-    limit: Annotated[int | None, Query(ge=1, le=MAX_PAGE_SIZE)] = None,
+    limit: PageLimit = None,
 ) -> list[dict[str, Any]]:
     """What the caller may review right now, newest first."""
     result = await session.execute(
@@ -153,8 +153,8 @@ async def authored_reviews_page(
     session: SessionDep,
     request: Request,
     mentor_id: MentorFilterQuery = None,
-    cursor: Annotated[str | None, Query()] = None,
-    limit: Annotated[int | None, Query(ge=1, le=MAX_PAGE_SIZE)] = None,
+    cursor: PageCursor = None,
+    limit: PageLimit = None,
 ) -> tuple[list[dict[str, Any]], str | None]:
     """One page of the reviews the caller wrote, each with its deadline.
 
@@ -204,8 +204,8 @@ async def mentor_reviews_page(
     handle: str,
     session: SessionDep,
     viewer: OptionalViewerDep,
-    cursor: Annotated[str | None, Query()] = None,
-    limit: Annotated[int | None, Query(ge=1, le=MAX_PAGE_SIZE)] = None,
+    cursor: PageCursor = None,
+    limit: PageLimit = None,
     session_type: Annotated[
         UUID | None,
         Query(
@@ -271,8 +271,8 @@ MentorReviewsDep = Annotated[tuple[list[dict[str, Any]], str | None], Depends(me
 async def own_reviews_page(
     user: CurrentUserDep,
     session: SessionDep,
-    cursor: Annotated[str | None, Query()] = None,
-    limit: Annotated[int | None, Query(ge=1, le=MAX_PAGE_SIZE)] = None,
+    cursor: PageCursor = None,
+    limit: PageLimit = None,
 ) -> tuple[list[dict[str, Any]], str | None]:
     """One page of the reviews written *about* the caller.
 
@@ -327,8 +327,8 @@ async def moderation_queue_page(
     _: QueueViewerDep,
     session: SessionDep,
     reported: Annotated[bool, Query()] = False,
-    cursor: Annotated[str | None, Query()] = None,
-    limit: Annotated[int | None, Query(ge=1, le=MAX_PAGE_SIZE)] = None,
+    cursor: PageCursor = None,
+    limit: PageLimit = None,
 ) -> tuple[list[dict[str, Any]], str | None]:
     """One page of reviews for a moderator.
 

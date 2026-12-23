@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
@@ -13,7 +12,6 @@ from app.domain.enums import WritingAssistField, WritingAssistMode
 from app.domain.profile_text import ABOUT_ME_MAX_LENGTH
 from app.domain.writing_assist import (
     BACKGROUND_ATTEMPT,
-    DAILY_WINDOW,
     FACT_MAX_LENGTH,
     TASKS,
     AssistResult,
@@ -27,7 +25,6 @@ from app.domain.writing_assist import (
     source_for,
     source_size,
     usable_text,
-    window_retry_after,
 )
 
 MENTEE = WritingAssistField.MENTEE_BIO
@@ -163,14 +160,6 @@ def test_an_answer_at_the_bound_is_kept_and_one_over_it_is_not() -> None:
     assert usable_text("a" * ABOUT_ME_MAX_LENGTH, MENTEE) == "a" * ABOUT_ME_MAX_LENGTH
     assert usable_text(" " + "a" * ABOUT_ME_MAX_LENGTH + " ", MENTEE) is not None
     assert usable_text("a" * (ABOUT_ME_MAX_LENGTH + 1), MENTEE) is None
-
-
-def test_retry_after_is_the_seconds_until_the_call_leaves_the_window() -> None:
-    now = datetime(2026, 10, 17, 12, tzinfo=UTC)
-
-    assert window_retry_after(now - DAILY_WINDOW + timedelta(seconds=90.2), now) == 91
-    assert window_retry_after(now - DAILY_WINDOW, now) == 1
-    assert window_retry_after(now - 2 * DAILY_WINDOW, now) == 1
 
 
 DRAFTED = {

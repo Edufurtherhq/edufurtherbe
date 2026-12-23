@@ -23,6 +23,7 @@ from tests.script_fakes import BorrowedEngine, patch_engine
 
 from app.core.config import Settings
 from app.core.errors import FileUnavailableError
+from app.domain.intake_files import MAX_PENDING_UPLOADS
 from app.infra.db.chat_writer import send_message
 from app.infra.db.message_file_store import sweep_message_files
 from conftest import PDF_BYTES, PROBLEM_JSON, FakeStorage, build_api_app, client_for, docx_bytes
@@ -207,13 +208,15 @@ async def test_unsent_uploads_are_bounded_per_person(
     async for each in files_app(db_engine, fake, file_settings(intake_uploads_per_hour=50)):
         # A sent file is not pending: it does not count.
         sent = await send_file(each, me, mentor, await uploaded(each, me))
-        held = [await upload(each, me) for _ in range(10)]
+        held = [await upload(each, me) for _ in range(MAX_PENDING_UPLOADS)]
         refused = await upload(each, me)
 
     assert sent.status_code == 201
     assert all(r.status_code == 201 for r in held)
     assert refused.status_code == 409
     assert "not yet sent" in refused.json()["detail"]
+    assert refused.json()["type"] == "/problems/pending-upload-limit-reached"
+    assert refused.json()["limit"] == MAX_PENDING_UPLOADS
 
 
 async def test_an_unconfigured_bucket_refuses_as_misconfigured(
@@ -655,7 +658,7 @@ async def test_an_upload_past_its_hours_neither_sends_nor_counts_before_the_swee
     `INTAKE_FILE_UNUSED_HOURS` is done with, whether or not the sweep ran."""
     mentor, me = await pair(db_engine, "expired")
     async for each in files_app(db_engine, fake, file_settings(intake_uploads_per_hour=50)):
-        stale = [await uploaded(each, me) for _ in range(10)]
+        stale = [await uploaded(each, me) for _ in range(MAX_PENDING_UPLOADS)]
         async with db_engine.begin() as conn:
             await conn.execute(
                 text("UPDATE message_attachments SET created_at = now() - interval '25 hours'")

@@ -37,8 +37,8 @@ from app.api.schemas.common import (
     CoverRead,
     Handle,
     LinkedInRead,
-    NextAvailableState,
     Page,
+    PersonCardRead,
     ServiceOfferingRead,
     next_available,
 )
@@ -46,12 +46,13 @@ from app.api.schemas.links import PublicLinkRead
 from app.api.schemas.profile import LookupRef
 from app.api.schemas.reviews import ReviewSummaryRead
 from app.api.schemas.session_types import SessionTypeRead
+from app.domain.availability import NextAvailableState
 from app.domain.enums import ApprovalStatus, AwardFunding, CoverArt, CoverColor, ListingStatus
 from app.domain.profile_strength import COMPLETENESS_ORDER, ProfileFacts, completeness
 from app.domain.social_links import Link
 
 
-class MentorSummaryRead(CoverRead):
+class MentorSummaryRead(CoverRead, PersonCardRead):
     """One mentor as a search result — a card, not a profile.
 
     **Deliberately smaller than `MentorPublicRead`.** Twenty of these render a
@@ -69,12 +70,7 @@ class MentorSummaryRead(CoverRead):
 
     id: str
     slug: Handle
-    first_name: str | None = None
-    last_name: str | None = None
     headline: str | None = None
-    avatar_url: str | None = None
-    #: Where a card should centre `avatar_url`; `null` means use the default.
-    avatar_focus: AvatarFocusRead | None = None
     primary_study_country: str | None = None
     #: Where the mentor is *from*. The search document has always indexed it,
     #: so a mentee could find a mentor by a fact the card could not show them.
@@ -119,7 +115,7 @@ class MentorSummaryRead(CoverRead):
     #: What a null `next_available_at` means. `none`: nothing free in the
     #: booking horizon. `refreshing`: not recomputed since a booking, an hours
     #: change or the mentor becoming bookable — unknown, not empty.
-    next_available_state: NextAvailableState = "refreshing"
+    next_available_state: NextAvailableState = NextAvailableState.REFRESHING
     #: The offering `next_available_at` belongs to — open booking on it. Null
     #: whenever the time is (settled decision #189).
     next_available_session_type_id: UUID | None = None
@@ -226,7 +222,7 @@ class MentorPage(Page[MentorSummaryRead]):
     )
 
 
-class EducationRead(BaseModel):
+class MentorEducationRead(BaseModel):
     """One degree, as a public profile shows it.
 
     **An allowlist, and four of the columns the owner-facing query returns are
@@ -252,7 +248,7 @@ class EducationRead(BaseModel):
     date_end: date | None = None
 
     @classmethod
-    def from_row(cls, row: dict[str, object]) -> EducationRead:
+    def from_row(cls, row: dict[str, object]) -> MentorEducationRead:
         return cls(
             id=str(row["id"]),
             degree=_text(row["degree_abbreviation"]) or _text(row["degree_level_short_name"]),
@@ -263,7 +259,7 @@ class EducationRead(BaseModel):
         )
 
 
-class AwardRead(BaseModel):
+class MentorAwardRead(BaseModel):
     """One scholarship or award.
 
     **`evidence_url` and `verification_status` are excluded, and the first is the
@@ -291,7 +287,7 @@ class AwardRead(BaseModel):
     )
 
     @classmethod
-    def from_row(cls, row: dict[str, object]) -> AwardRead:
+    def from_row(cls, row: dict[str, object]) -> MentorAwardRead:
         return cls(
             id=str(row["id"]),
             # The catalogue name when the award is linked to one, else what the
@@ -342,13 +338,11 @@ class CompletenessRead(BaseModel):
     )
 
 
-class MentorPublicRead(BaseModel):
+class MentorPublicRead(PersonCardRead):
     """Everything the public may read about one mentor."""
 
     id: str
     slug: Handle
-    first_name: str | None = None
-    last_name: str | None = None
     timezone: str = Field(
         description=(
             "The mentor's IANA zone. Returned so a client can show *their* local "
@@ -357,9 +351,6 @@ class MentorPublicRead(BaseModel):
     )
     headline: str | None = None
     about_me: str | None = None
-    avatar_url: str | None = None
-    #: Where a card should centre `avatar_url`; `null` means use the default.
-    avatar_focus: AvatarFocusRead | None = None
     banner_url: str | None = None
     cover_color: CoverColor | None = Field(
         default=None,
@@ -415,10 +406,10 @@ class MentorPublicRead(BaseModel):
             "endpoints cannot disagree."
         ),
     )
-    education: list[EducationRead] = Field(
+    education: list[MentorEducationRead] = Field(
         default_factory=list, description="Degrees, most recent first."
     )
-    scholarships: list[AwardRead] = Field(
+    scholarships: list[MentorAwardRead] = Field(
         default_factory=list, description="Scholarships and awards, newest first."
     )
     #: What this mentor has actually done. Derived every request (D56) — no
@@ -462,7 +453,7 @@ class MentorPublicRead(BaseModel):
     #: the same stored table (ADR 0029) and gated by the same helper. Anyone
     #: not taking bookings, or not public, reads `none`.
     next_available_at: datetime | None = None
-    next_available_state: NextAvailableState = "refreshing"
+    next_available_state: NextAvailableState = NextAvailableState.REFRESHING
     #: The offering `next_available_at` belongs to — open booking on it. Null
     #: whenever the time is (settled decision #189).
     next_available_session_type_id: UUID | None = None
@@ -573,8 +564,8 @@ class MentorPublicRead(BaseModel):
             offerings=[ServiceOfferingRead(**o) for o in offerings],  # type: ignore[arg-type]
             guide_countries=[LookupRef.model_validate(c) for c in guide_countries],
             session_types=[SessionTypeRead.from_row(s) for s in session_types],
-            education=[EducationRead.from_row(e) for e in education],
-            scholarships=[AwardRead.from_row(a) for a in scholarships],
+            education=[MentorEducationRead.from_row(e) for e in education],
+            scholarships=[MentorAwardRead.from_row(a) for a in scholarships],
             languages=[LanguageRead.from_row(x) for x in languages],
             completed_sessions=int(str(stats["completed_sessions"])),
             mentoring_minutes=int(str(stats["mentoring_minutes"])),
@@ -608,7 +599,9 @@ def _next_available(row: dict[str, Any]) -> dict[str, Any]:
         # logs a change and the state leaves `open`, so an id sent here is one
         # of the offerings the mentor still has live.
         "next_available_session_type_id": (
-            session_type if shown["next_available_state"] == "open" and session_type else None
+            session_type
+            if shown["next_available_state"] == NextAvailableState.OPEN and session_type
+            else None
         ),
     }
 

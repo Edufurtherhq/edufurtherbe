@@ -17,7 +17,7 @@ from __future__ import annotations
 import base64
 import binascii
 from collections.abc import Mapping
-from typing import Annotated, Any, Literal, Self
+from typing import Annotated, Any, Self
 from uuid import UUID
 
 from pydantic import (
@@ -31,6 +31,7 @@ from pydantic import (
 
 from app.core.config import MIN_BOOKING_WINDOW_DAYS
 from app.core.errors import ValidationError
+from app.domain.availability import NextAvailableState
 from app.domain.enums import CoverArt, CoverColor
 from app.domain.social_links import MAX_LENGTH, SocialNetwork, canonical_social
 
@@ -39,6 +40,11 @@ from app.domain.social_links import MAX_LENGTH, SocialNetwork, canonical_social
 #: answer than the 50 it should have asked for.
 MAX_PAGE_SIZE = 50
 DEFAULT_PAGE_SIZE = 10
+
+#: The offset-paged admin queues' bound and default, wider than a cursor page:
+#: a reviewer clears a queue in one screen.
+QUEUE_PAGE_SIZE = 200
+QUEUE_DEFAULT_SIZE = 50
 
 #: The longest term an admin's person search accepts (mentees, mentors, the
 #: user picker); a name or an email is far shorter.
@@ -58,11 +64,6 @@ COUNTED_MINUTES = (
 )
 
 
-#: What a null stored next free time means (ADR 0029): the mentor's, and each
-#: session type's (decision 284).
-NextAvailableState = Literal["open", "none", "refreshing"]
-
-
 def next_available(row: dict[str, Any]) -> dict[str, Any]:
     """`next_available_at` and `next_available_state` from a row carrying both.
 
@@ -72,7 +73,9 @@ def next_available(row: dict[str, Any]) -> dict[str, Any]:
     """
     state = row["next_available_state"]
     return {
-        "next_available_at": row["next_available_at"] if state == "open" else None,
+        "next_available_at": (
+            row["next_available_at"] if state == NextAvailableState.OPEN else None
+        ),
         "next_available_state": state,
     }
 
@@ -105,6 +108,19 @@ def _publish_no_default(schema: dict[str, Any]) -> None:
     schema.pop("default", None)
 
 
+#: A card's `cover_art`: always sent, but **published with no `default`**: the
+#: frontend's generator types a property with one as required (owner,
+#: 2026-10-20). Filled by `CoverRead.cover_of`.
+CoverArtField = Annotated[
+    CoverArt,
+    Field(
+        default=CoverArt.NONE,
+        description="What is drawn over the cover colour. `none` when they chose none.",
+        json_schema_extra=_publish_no_default,
+    ),
+]
+
+
 class CoverRead(BaseModel):
     """A person's cover, wherever their avatar is sent: the initials sit on its
     tone (owner, 2026-10-20), so a card that drew it differently from the
@@ -123,13 +139,7 @@ class CoverRead(BaseModel):
             "theirs is normally automatic."
         ),
     )
-    #: Always sent, but **published with no `default`**: the frontend's
-    #: generator types a property with one as required (owner, 2026-10-20).
-    cover_art: CoverArt = Field(
-        default=CoverArt.NONE,
-        description="What is drawn over the cover colour. `none` when they chose none.",
-        json_schema_extra=_publish_no_default,
-    )
+    cover_art: CoverArtField
 
     @staticmethod
     def cover_of(color: object, art: object) -> dict[str, Any]:
@@ -140,7 +150,21 @@ class CoverRead(BaseModel):
         }
 
 
-class PersonBaseRead(CoverRead):
+class PersonCardRead(BaseModel):
+    """A person's name and photo, as every card of them draws it: a party, a
+    chat's person, a search result, a profile and a met mentor. Never published
+    on its own. **Every field is nullable**: a migrated user may have none, and a
+    deleted account loses them all.
+    """
+
+    first_name: str | None = None
+    last_name: str | None = None
+    avatar_url: str | None = None
+    #: Where to centre `avatar_url`; `null` means the client's default crop.
+    avatar_focus: AvatarFocusRead | None = None
+
+
+class PersonBaseRead(CoverRead, PersonCardRead):
     """The fields every view of another person shares: a session's party
     (`PartyRead`) and somebody you can message (`PersonRead`). Never published
     on its own; each extends it with what it is about.
@@ -155,11 +179,6 @@ class PersonBaseRead(CoverRead):
     #: stays; their name, avatar and focus are null. Render it as a deleted
     #: account rather than as a missing name, which migrated rows have too.
     deleted: bool = False
-    first_name: str | None = None
-    last_name: str | None = None
-    avatar_url: str | None = None
-    #: Where to centre `avatar_url`; `null` means the client's default crop.
-    avatar_focus: AvatarFocusRead | None = None
     degree: str | None = Field(
         default=None,
         description=(

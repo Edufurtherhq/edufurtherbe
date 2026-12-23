@@ -22,12 +22,13 @@ import asyncio
 import logging
 from typing import Any
 
-from sqlalchemy import func, literal, select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.errors import ConflictError, RateLimitedError
+from app.core.errors import PendingUploadLimitReachedError
 from app.domain.enums import IntakeFileType
-from app.domain.intake_files import MAX_PENDING_UPLOADS, UPLOAD_RATE_WINDOW, upload_retry_after
+from app.domain.intake_files import MAX_PENDING_UPLOADS, UPLOAD_RATE_WINDOW
+from app.infra.db.per_user_cap import refuse_over_window
 from app.infra.storage.supabase import StorageError, SupabaseStorage
 
 logger = logging.getLogger(__name__)
@@ -40,7 +41,7 @@ async def refuse_pending(session: AsyncSession, unused: Any, message: str) -> No
     unused ones (``unused``: their rows that nothing uses yet)."""
     pending = (await session.execute(select(func.count()).where(unused))).scalar_one()
     if pending >= MAX_PENDING_UPLOADS:
-        raise ConflictError(message)
+        raise PendingUploadLimitReachedError(message, limit=MAX_PENDING_UPLOADS)
 
 
 async def within_upload_rate(
@@ -49,27 +50,15 @@ async def within_upload_rate(
     """Refuse an upload past `limit` in the last hour, saying when to retry (#281).
 
     ``mine`` is the uploader's rows, deleted or not, and ``created_at`` their
-    upload time. **Counted on the database's clock**, the one `created_at` was
-    written with, so app and database clocks can't disagree about the window.
-
-    **`Retry-After` waits for enough uploads to leave the window, not just the
-    oldest.** The count can exceed the limit (a concurrent burst, or a lowered
-    setting), and the next upload is allowed once it has fallen to `limit - 1`,
-    which is when the `count - limit + 1`-th oldest upload ages out.
+    upload time; counted by `per_user_cap.refuse_over_window`.
     """
-    in_window = (mine, created_at > func.now() - literal(UPLOAD_RATE_WINDOW))
-    count, now = (await session.execute(select(func.count(), func.now()).where(*in_window))).one()
-    if count < limit:
-        return
-    freeing = (
-        await session.execute(
-            select(created_at).where(*in_window).order_by(created_at).offset(count - limit).limit(1)
-        )
-    ).scalar()
-    raise RateLimitedError(
-        f"you have uploaded {limit} files in the last hour; try again later",
-        # None only if rows left the window between the two reads: retry soon.
-        retry_after_seconds=1 if freeing is None else upload_retry_after(freeing, now),
+    await refuse_over_window(
+        session,
+        scope=(mine,),
+        created_at=created_at,
+        window=UPLOAD_RATE_WINDOW,
+        limit=limit,
+        refusal=f"you have uploaded {limit} files in the last hour; try again later",
     )
 
 

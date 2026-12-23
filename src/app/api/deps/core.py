@@ -16,7 +16,7 @@ from typing import Annotated, Any
 from uuid import UUID
 
 import httpx
-from fastapi import Depends, Header, Request, status
+from fastapi import Depends, Header, Request, Response, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import text
 from sqlalchemy.dialects import postgresql
@@ -45,7 +45,7 @@ from app.domain.availability import BookingWindow, booking_window
 from app.domain.credits import CreditLadder, credit_ladder
 from app.domain.enums import AdminRole
 from app.domain.idempotency import request_fingerprint
-from app.domain.rate_limits import KeyedSlidingWindows
+from app.domain.rate_limits import KeyedSlidingWindows, SlidingWindow
 from app.domain.sessions import response_window_hours
 from app.infra.auth.supabase import SupabaseTokenVerifier, TokenClaims, issuer_for
 from app.infra.db import preview_store
@@ -70,8 +70,9 @@ logger = logging.getLogger(__name__)
 #: How long a storage call may take before the request gives up.
 #:
 #: Longer than a database call and much shorter than a browser's patience: the
-#: object is at most 5 MB and Supabase is a network hop, so a call still running
-#: after this is a call that has failed and not yet said so.
+#: object is at most the configured file limit and Supabase is a network hop,
+#: so a call still running after this is a call that has failed and not yet
+#: said so.
 UPLOAD_TIMEOUT = httpx.Timeout(30.0, connect=10.0)
 
 #: `Cache-Control` for a response only its caller may hold: their own figures,
@@ -79,12 +80,30 @@ UPLOAD_TIMEOUT = httpx.Timeout(30.0, connect=10.0)
 PRIVATE_NO_STORE = "private, no-store"
 
 
+def within_window(
+    window: SlidingWindow, refusal: str, *, on_first_refusal: Callable[[], None] | None = None
+) -> None:
+    """Spend one of `window`'s events now, or refuse `429` with `refusal` and
+    `Retry-After`: the one in-memory limit check every endpoint uses.
+    `on_first_refusal` runs once a spell, so a flood never becomes a log flood."""
+    now = time.monotonic()
+    allowed, first_refusal = window.take(now)
+    if allowed:
+        return
+    if first_refusal and on_first_refusal is not None:
+        on_first_refusal()
+    raise RateLimitedError(refusal, retry_after_seconds=window.retry_after(now))
+
+
+def private_no_store(response: Response) -> None:
+    """Mark `response` as only its caller's to hold (`PRIVATE_NO_STORE`)."""
+    response.headers["Cache-Control"] = PRIVATE_NO_STORE
+
+
 def within_keyed_window(windows: KeyedSlidingWindows, key: Hashable, refusal: str) -> None:
-    """Spend one of `key`'s events in `windows`, or refuse with `refusal` and
-    when to try again: the one per-key limit check every endpoint uses."""
-    window, now = windows.window(key), time.monotonic()
-    if not window.allow(now):
-        raise RateLimitedError(refusal, retry_after_seconds=window.retry_after(now))
+    """`within_window` on `key`'s own window in `windows`, such as one per
+    person and endpoint."""
+    within_window(windows.window(key), refusal)
 
 
 SettingsDep = Annotated[Settings, Depends(get_settings)]

@@ -43,6 +43,7 @@ def _with_author() -> Any:
             _AUTHOR.last_name.label("author_last_name"),
             _AUTHOR_PROFILE.avatar_url.label("author_avatar_url"),
             _AUTHOR_PROFILE.cover_color.label("author_cover_color"),
+            _AUTHOR_PROFILE.cover_art.label("author_cover_art"),
         )
         .outerjoin(_AUTHOR, (_AUTHOR.id == MentorAdminNote.author_id) & live(_AUTHOR))
         .outerjoin(_AUTHOR_PROFILE, _AUTHOR_PROFILE.user_id == _AUTHOR.id)

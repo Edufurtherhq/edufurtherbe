@@ -64,6 +64,7 @@ from app.core.errors import (
     NotDailyError,
     NotFoundError,
     OnboardingIncompleteError,
+    PendingUploadLimitReachedError,
     PreviewEndedError,
     PreviewNotFoundError,
     PreviewUserNotFoundError,
@@ -190,6 +191,26 @@ def retry_after_header(description: str) -> dict[str, object]:
     }
 
 
+#: How a cap's `409` names its limit: the `LimitReachedError` member, one
+#: phrase for every route that documents one.
+LIMIT_MEMBER = "the problem's `limit` says how many"
+
+
+def rate_limited(reason: str) -> dict[int | str, dict[str, Any]]:
+    """The `429` a route that can raise `RateLimitedError` documents: the
+    problem type, `reason`, and the `Retry-After` header, one shape for all
+    (`test_rate_limited_routes_document_429`)."""
+    return {
+        status.HTTP_429_TOO_MANY_REQUESTS: {
+            "description": (
+                f"`/problems/rate-limited`: {reason} `Retry-After` says how many "
+                "seconds until the next is allowed."
+            ),
+            "headers": retry_after_header("Whole seconds until the next is allowed."),
+        }
+    }
+
+
 TYPE_BY_ERROR: dict[type[AppError], str] = {
     AccountExistsError: "/problems/account-exists",
     InviteForNewAccountsError: "/problems/invite-for-new-accounts",
@@ -209,6 +230,7 @@ TYPE_BY_ERROR: dict[type[AppError], str] = {
     BookingOverlapError: "/problems/booking-overlap",
     BookingWithMentorExistsError: "/problems/booking-with-mentor-exists",
     BookingLimitReachedError: "/problems/booking-limit-reached",
+    PendingUploadLimitReachedError: "/problems/pending-upload-limit-reached",
     MoveTooLateError: "/problems/move-too-late",
     JoinWindowClosedError: "/problems/join-window-closed",
     RoomNotOpenError: "/problems/room-not-open",

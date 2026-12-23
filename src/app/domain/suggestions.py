@@ -19,6 +19,7 @@ Pure: these are the numbers, the rule and the clock arithmetic, and nothing else
 from __future__ import annotations
 
 import datetime as dt
+from enum import StrEnum
 
 from app.core.config import SUGGESTION_HOLD_HOURS
 from app.domain.enums import SessionStatus
@@ -28,9 +29,23 @@ __all__ = [
     "SUGGESTION_HOLD",
     "SUGGESTION_REMINDER_KIND",
     "SUGGESTION_REMINDER_LEAD",
+    "SuggestionStatus",
     "held_until",
     "suggestion_reminder_at",
 ]
+
+
+class SuggestionStatus(StrEnum):
+    """Where an offered time stands, read off its hold and its booking; never
+    stored."""
+
+    #: Still held for the mentee, and unbooked.
+    ACTIVE = "active"
+    #: The mentee booked it.
+    BOOKED = "booked"
+    #: The hold lapsed unbooked.
+    EXPIRED = "expired"
+
 
 #: How long a suggested slot is kept for the mentee it was offered to.
 SUGGESTION_HOLD = dt.timedelta(hours=SUGGESTION_HOLD_HOURS)

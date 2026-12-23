@@ -19,7 +19,7 @@ from app.api.deps.admin_analytics import (
     AnalyticsSupplyDep,
     require_analytics_on,
 )
-from app.api.deps.core import PRIVATE_NO_STORE
+from app.api.deps.core import private_no_store
 from app.api.errors import retry_after_header
 from app.api.routes.admin import ADMIN_RESPONSES
 from app.api.schemas.admin_analytics import (
@@ -80,7 +80,7 @@ _RESPONSES = ADMIN_RESPONSES | {
     responses=_RESPONSES,
 )
 async def analytics_credits(read: AnalyticsCreditsDep, response: Response) -> AnalyticsCreditsRead:
-    response.headers["Cache-Control"] = PRIVATE_NO_STORE
+    private_no_store(response)
     return read
 
 
@@ -117,7 +117,7 @@ async def analytics_credits(read: AnalyticsCreditsDep, response: Response) -> An
 async def analytics_overview(
     read: AnalyticsOverviewDep, response: Response
 ) -> AnalyticsOverviewRead:
-    response.headers["Cache-Control"] = PRIVATE_NO_STORE
+    private_no_store(response)
     return read
 
 
@@ -145,7 +145,7 @@ async def analytics_overview(
 async def analytics_sessions(
     read: AnalyticsSessionsDep, response: Response
 ) -> AnalyticsSessionsRead:
-    response.headers["Cache-Control"] = PRIVATE_NO_STORE
+    private_no_store(response)
     return read
 
 
@@ -179,7 +179,7 @@ async def analytics_sessions(
     responses=_RESPONSES,
 )
 async def analytics_growth(read: AnalyticsGrowthDep, response: Response) -> AnalyticsGrowthRead:
-    response.headers["Cache-Control"] = PRIVATE_NO_STORE
+    private_no_store(response)
     return read
 
 
@@ -209,7 +209,7 @@ async def analytics_growth(read: AnalyticsGrowthDep, response: Response) -> Anal
     responses=_RESPONSES,
 )
 async def analytics_supply(read: AnalyticsSupplyDep, response: Response) -> AnalyticsSupplyRead:
-    response.headers["Cache-Control"] = PRIVATE_NO_STORE
+    private_no_store(response)
     return read
 
 
@@ -266,7 +266,7 @@ _POSTHOG_RESPONSES = _RESPONSES | {
     responses=_POSTHOG_RESPONSES,
 )
 async def analytics_funnel(read: AnalyticsFunnelDep, response: Response) -> AnalyticsFunnelRead:
-    response.headers["Cache-Control"] = PRIVATE_NO_STORE
+    private_no_store(response)
     return read
 
 
@@ -283,5 +283,5 @@ async def analytics_funnel(read: AnalyticsFunnelDep, response: Response) -> Anal
 async def analytics_behaviour(
     read: AnalyticsBehaviourDep, response: Response
 ) -> AnalyticsBehaviourRead:
-    response.headers["Cache-Control"] = PRIVATE_NO_STORE
+    private_no_store(response)
     return read

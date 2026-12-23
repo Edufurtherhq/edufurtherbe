@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from fastapi import APIRouter, Response, status
 
-from app.api.deps.core import PRIVATE_NO_STORE
+from app.api.deps.core import private_no_store
 from app.api.deps.session_call import CallReportedDep, CallTokenDep
+from app.api.errors import rate_limited
 from app.api.routes.sessions import DOOR_RESPONSES
 from app.api.schemas.session_call import CallTokenRead, problems_named
 from app.domain.attendance import (
@@ -28,7 +31,7 @@ _PARTY: dict[int | str, dict[str, str]] = {
     status.HTTP_404_NOT_FOUND: DOOR_RESPONSES[status.HTTP_404_NOT_FOUND],
 }
 
-CALL_TOKEN_RESPONSES: dict[int | str, dict[str, str]] = {
+CALL_TOKEN_RESPONSES: dict[int | str, dict[str, Any]] = {
     **_PARTY,
     status.HTTP_409_CONFLICT: {
         "description": (
@@ -40,17 +43,13 @@ CALL_TOKEN_RESPONSES: dict[int | str, dict[str, str]] = {
             "to Meet, whose way in is `/door`."
         )
     },
-    status.HTTP_429_TOO_MANY_REQUESTS: {
-        "description": f"More than {_LIMIT} tokens. `Retry-After` says when."
-    },
+    **rate_limited(f"over {_LIMIT} tokens."),
     status.HTTP_502_BAD_GATEWAY: {"description": "Daily could not issue a token. Try again."},
 }
 
-CALL_REPORT_RESPONSES: dict[int | str, dict[str, str]] = {
+CALL_REPORT_RESPONSES: dict[int | str, dict[str, Any]] = {
     **_PARTY,
-    status.HTTP_429_TOO_MANY_REQUESTS: {
-        "description": f"More than {_LIMIT} reports. `Retry-After` says when."
-    },
+    **rate_limited(f"over {_LIMIT} reports."),
 }
 
 
@@ -75,7 +74,7 @@ CALL_REPORT_RESPONSES: dict[int | str, dict[str, str]] = {
     responses=CALL_TOKEN_RESPONSES,
 )
 async def read_call_token(token: CallTokenDep, response: Response) -> CallTokenRead:
-    response.headers["Cache-Control"] = PRIVATE_NO_STORE
+    private_no_store(response)
     return token
 
 
@@ -92,8 +91,10 @@ async def read_call_token(token: CallTokenDep, response: Response) -> CallTokenR
         "rises at once and the move to Meet is offered. "
         f"{problems_named(set(CallProblem) - COUNTED_CALL_PROBLEMS)} are recorded "
         "only: they follow you into Meet, or the window has closed. `joined` "
-        "clears an earlier report, a blocked camera excepted (the next "
-        "`call-token` clears that); `left` changes nothing. "
+        "answers your Join presses so far and clears an earlier report, a "
+        "blocked camera excepted (the next `call-token` clears that), as Daily "
+        "seeing you in the room would; a later failure raises trouble again. "
+        "`left` changes nothing. "
         "Kept only while arrivals are open on a confirmed Daily session; "
         f"outside that it is logged and nothing is stored. At most {_LIMIT}."
     ),

@@ -102,7 +102,7 @@ def test_a_refused_body_still_carries_its_cors_header() -> None:
     Asserted through a response for the same reason as every other test here: a
     middleware present but ordered wrongly satisfies an object check.
     """
-    from app.api.limits import MAX_BODY_BYTES
+    from app.core.config import MAX_BODY_BYTES
 
     response = client(ALLOWED).post(
         "/api/v1/users/00000000-0000-0000-0000-000000000000/avatar",
@@ -125,7 +125,7 @@ def test_the_refusal_is_problem_json_like_every_other_error() -> None:
     import json
 
     from app.api.errors import CONTENT_TYPE, problem
-    from app.api.limits import MAX_BODY_BYTES
+    from app.core.config import MAX_BODY_BYTES
 
     refused = client(ALLOWED).post(
         "/api/v1/users/00000000-0000-0000-0000-000000000000/avatar",

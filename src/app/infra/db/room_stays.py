@@ -109,6 +109,22 @@ def report_kept_in_room() -> Any:
     return SessionParticipant.call_trouble_type.in_(_IN_ROOM_REPORTS)
 
 
+def join_answers(at: Any) -> dict[str, Any]:
+    """What a join at `at` answers on the enclosing `SessionParticipant`, as
+    column values (decisions 392, 393): every press at or after the first
+    unanswered one, and a reported failure to get in made before it. A blocked
+    camera is not answered (`report_kept_in_room`), nor anything after `at`.
+    One rule for a Daily sighting and the call page's `joined` report."""
+    presses = SessionParticipant.entry_pending_since <= at
+    report = and_(SessionParticipant.call_trouble_at <= at, report_answered_by_a_join())
+    return {
+        "entry_attempts": case((presses, 0), else_=SessionParticipant.entry_attempts),
+        "entry_pending_since": case((presses, None), else_=SessionParticipant.entry_pending_since),
+        "call_trouble_type": case((report, None), else_=SessionParticipant.call_trouble_type),
+        "call_trouble_at": case((report, None), else_=SessionParticipant.call_trouble_at),
+    }
+
+
 def report_answered_by_a_join() -> Any:
     """Whether the enclosing `SessionParticipant`'s reported problem is one a
     join answers (decision 393): every one but those `report_kept_in_room`,

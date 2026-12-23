@@ -50,6 +50,7 @@ from app.api.deps import (
     SessionsPageDep,
     WithdrawnSessionDep,
 )
+from app.api.errors import LIMIT_MEMBER
 from app.api.schemas.common import Page
 from app.api.schemas.intake import SessionAnswerRead
 from app.api.schemas.sessions import (
@@ -64,6 +65,7 @@ from app.api.schemas.sessions import (
     SessionRead,
     SessionWithdrawnRead,
 )
+from app.domain.booking_limits import MAX_LIVE_MENTEE_SESSIONS
 from app.domain.enums import MissedReason, SessionReasonCode
 from app.domain.missed_reasons import NOTE_MAX_LENGTH
 from app.domain.request_reminders import REMINDER_MESSAGE_MAX_LENGTH
@@ -290,8 +292,8 @@ BOOKING_RESPONSES: dict[int | str, dict[str, str]] = {
             "overlapping time, with any mentor.\n"
             "- `/problems/booking-with-mentor-exists`: you already have a session "
             "pending or coming up with this mentor.\n"
-            "- `/problems/booking-limit-reached`: you already have 2 sessions "
-            "pending or coming up.\n\n"
+            "- `/problems/booking-limit-reached`: you already have "
+            f"{MAX_LIVE_MENTEE_SESSIONS} sessions pending or coming up; {LIMIT_MEMBER}.\n\n"
             "A session stops counting once it is completed, cancelled, declined, "
             "expired, withdrawn or missed. Suggested copy, which never points to "
             'cancelling: *"You can book another once one of them has taken '

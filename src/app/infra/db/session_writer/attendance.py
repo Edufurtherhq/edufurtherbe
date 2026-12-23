@@ -67,9 +67,9 @@ from app.infra.db.referral_writer import unlock_referrers
 from app.infra.db.review_eligibility import within_interval
 from app.infra.db.room_stays import (
     close_stay,
+    join_answers,
     open_stay,
     participant_in_room,
-    report_answered_by_a_join,
 )
 from app.infra.db.session_store import is_a_party
 
@@ -772,12 +772,6 @@ async def _seen(session: AsyncSession, sighting: Sighting) -> UUID | None:
     except ValueError:
         # Not one of ours: every token we mint carries a user's uuid.
         return None
-    answered = SessionParticipant.entry_pending_since <= sighting.at
-    # A reported failure to get in, answered the same way (decision 393); a
-    # blocked camera is not, since Daily lets them in without one.
-    call_answered = and_(
-        SessionParticipant.call_trouble_at <= sighting.at, report_answered_by_a_join()
-    )
     in_time = and_(
         sighting.at < join_closes_sql(),
         SessionParticipant.attendance_status == AttendanceStatus.PENDING,
@@ -800,16 +794,10 @@ async def _seen(session: AsyncSession, sighting: Sighting) -> UUID | None:
                 else_=SessionParticipant.attendance_status,
             ),
             # **A join at or after the first unanswered press answers every
-            # press** (decision 392). An older join, delivered late, says
-            # nothing about the presses after it, so it clears nothing.
-            entry_attempts=case((answered, 0), else_=SessionParticipant.entry_attempts),
-            entry_pending_since=case(
-                (answered, None), else_=SessionParticipant.entry_pending_since
-            ),
-            call_trouble_type=case(
-                (call_answered, None), else_=SessionParticipant.call_trouble_type
-            ),
-            call_trouble_at=case((call_answered, None), else_=SessionParticipant.call_trouble_at),
+            # press** (decision 392), and a failure reported before it (393).
+            # An older join, delivered late, says nothing about what came
+            # after it, so it clears nothing.
+            **join_answers(sighting.at),
         )
     )
     return user_id if cast("CursorResult[Any]", matched).rowcount else None

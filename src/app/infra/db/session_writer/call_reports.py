@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.domain.attendance import counted_problem, entry_trouble_applies
 from app.domain.enums import CallOutcome, CallProblem
 from app.infra.db.models import SessionParticipant
-from app.infra.db.room_stays import report_answered_by_a_join, report_kept_in_room
+from app.infra.db.room_stays import join_answers, report_kept_in_room
 from app.infra.db.session_writer.attendance import own_participant, venue_row
 
 __all__ = ["clear_camera_report", "report_call"]
@@ -50,8 +50,9 @@ async def report_call(
 
     - a problem in `COUNTED_CALL_PROBLEMS` becomes ``call_trouble_type`` and
       ``call_trouble_at``, the latest replacing any before it;
-    - ``joined`` clears an earlier one a join answers
-      (`report_answered_by_a_join`);
+    - ``joined`` answers what a Daily sighting at that moment would
+      (`join_answers`): the presses so far and an earlier report, a blocked
+      camera excepted, so a later failure raises trouble afresh;
     - anything else is recorded in the log only.
     """
     row = await venue_row(session, session_id, actor_id)
@@ -83,8 +84,8 @@ async def report_call(
     elif outcome is CallOutcome.JOINED:
         await session.execute(
             update(SessionParticipant)
-            .where(own_participant(session_id, actor_id), report_answered_by_a_join())
-            .values(**_NO_REPORT)
+            .where(own_participant(session_id, actor_id))
+            .values(**join_answers(now))
         )
 
 

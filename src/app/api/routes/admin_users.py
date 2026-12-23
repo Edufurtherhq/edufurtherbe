@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Response, status
 
-from app.api.deps import PRIVATE_NO_STORE, AdminUsersDep
+from app.api.deps import AdminUsersDep, private_no_store
 from app.api.routes.admin import ADMIN_RESPONSES
 from app.api.schemas.admin_users import PAGE_SIZE, AdminUserRead
 from app.api.schemas.common import MAX_QUERY_LENGTH, Page
@@ -38,5 +38,5 @@ router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
     },
 )
 async def admin_users(page: AdminUsersDep, response: Response) -> Page[AdminUserRead]:
-    response.headers["Cache-Control"] = PRIVATE_NO_STORE
+    private_no_store(response)
     return page

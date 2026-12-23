@@ -26,7 +26,7 @@ from fastapi.responses import StreamingResponse
 from starlette.background import BackgroundTask
 
 from app.api.deps.core import PRIVATE_NO_STORE, UPLOAD_TIMEOUT, _configured
-from app.core.config import Settings, get_settings
+from app.core.config import MIB, Settings, get_settings
 from app.core.errors import (
     ConfigurationError,
     FileTooLargeError,
@@ -40,15 +40,29 @@ from app.infra.storage.supabase import StorageError, SupabaseStorage, intake_sto
 __all__ = [
     "FILE_REFUSED",
     "MAX_FILE_MB",
+    "UNUSED_HOURS",
+    "UPLOADS_PER_HOUR",
     "CheckedFile",
     "UploadField",
     "checked_file",
     "private_storage",
     "streamed_file",
+    "too_large",
 ]
 
-#: The default upload limit in MB, as the published spec quotes it.
-MAX_FILE_MB = Settings.model_fields["intake_file_max_bytes"].default // (1024 * 1024)
+
+def too_large(limit_bytes: int) -> str:
+    """ "larger than N MB" for a limit in bytes: the one way every size refusal
+    and description says it, `N` in `MIB` with no trailing `.0`."""
+    return f"larger than {limit_bytes / MIB:g} MB"
+
+
+#: The defaults every upload route's published description quotes, read from
+#: where they are set. The spec is generated from defaults, which "unless this
+#: deployment configures otherwise" qualifies.
+MAX_FILE_MB = Settings.model_fields["intake_file_max_bytes"].default // MIB
+UNUSED_HOURS = Settings.model_fields["intake_file_unused_hours"].default
+UPLOADS_PER_HOUR = Settings.model_fields["intake_uploads_per_hour"].default
 
 #: What `checked_file`'s refusals publish, for every upload route's `422`.
 FILE_REFUSED = (
@@ -103,7 +117,7 @@ async def checked_file(file: UploadFile, settings: Settings) -> CheckedFile:
     payload = await file.read(limit + 1)
     if len(payload) > limit:
         raise FileTooLargeError(
-            f"that file is larger than {limit / (1024 * 1024):g} MB",
+            f"that file is {too_large(limit)}",
             field_errors=(("/file", "too large"),),
         )
     kind = file_type(payload)

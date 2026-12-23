@@ -75,6 +75,7 @@ def limit_breached(
         return BookingWithMentorExistsError("you already have a session with this mentor")
     if len(held) >= MAX_LIVE_MENTEE_SESSIONS:
         return BookingLimitReachedError(
-            f"you already have {MAX_LIVE_MENTEE_SESSIONS} sessions pending or coming up"
+            f"you already have {MAX_LIVE_MENTEE_SESSIONS} sessions pending or coming up",
+            limit=MAX_LIVE_MENTEE_SESSIONS,
         )
     return None
