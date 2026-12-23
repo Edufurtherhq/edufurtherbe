@@ -23,7 +23,7 @@ from pydantic import BaseModel, ConfigDict
 from pydantic import ValidationError as PydanticValidationError
 
 from app.api.deps.core import SessionDep, _configured, logger
-from app.api.deps.jobs import verified_qstash_body
+from app.api.deps.jobs import qstash_message_id, verified_qstash_body
 from app.api.deps.sessions import _scheduler, callback_url
 from app.core.errors import ValidationError
 from app.domain.push import message_push
@@ -108,6 +108,7 @@ async def push_message_callback(request: Request, session: SessionDep) -> int:
             "delivered": delivered,
             "gone": outcomes.count(PushOutcome.GONE),
             "failed": outcomes.count(PushOutcome.FAILED),
+            "upstash_message_id": qstash_message_id(request),
         },
     )
     return delivered

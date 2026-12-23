@@ -101,6 +101,7 @@ from app.infra.db.session_store import is_a_party
 from app.infra.db.wrap_email_state import entry_email_state
 
 __all__ = [
+    "ERROR_CHARS",
     "MAX_ATTEMPTS",
     "THANK_YOU_INVITE",
     "collect_queued",
@@ -122,6 +123,9 @@ __all__ = [
 ]
 
 logger = logging.getLogger(__name__)
+
+#: How much of a failure's text a row keeps: a provider can answer with a page.
+ERROR_CHARS = 500
 
 #: How many times a message is retried before it is left alone.
 #:
@@ -467,7 +471,7 @@ async def drain(
             counts["skipped"] += 1
             continue
         except Exception as exc:
-            await _finish(session, row["id"], "failed", row["attempts"], str(exc)[:500])
+            await _finish(session, row["id"], "failed", row["attempts"], str(exc))
             counts["failed"] += 1
             continue
         try:
@@ -492,7 +496,7 @@ async def drain(
             )
         except ConfigurationError as exc:
             if check is None:
-                await _finish(session, row["id"], "failed", row["attempts"], str(exc)[:500])
+                await _finish(session, row["id"], "failed", row["attempts"], str(exc))
                 counts["failed"] += 1
                 continue
             # **No template mapped yet, on a message re-checked at send time**:
@@ -504,7 +508,7 @@ async def drain(
             logger.warning("outbox row waits for configuration: %s", exc)
             continue
         except Exception as exc:
-            await _finish(session, row["id"], "failed", row["attempts"], str(exc)[:500])
+            await _finish(session, row["id"], "failed", row["attempts"], str(exc))
             counts["failed"] += 1
         else:
             await _finish(session, row["id"], "sent", row["attempts"], None, sent_at=now)
@@ -589,7 +593,7 @@ async def drain_analytics(
             await asyncio.to_thread(sink.capture, events)
         except Exception as exc:
             for row in rows:
-                await _finish(session, row["id"], "failed", row["attempts"], str(exc)[:500])
+                await _finish(session, row["id"], "failed", row["attempts"], str(exc))
             counts["failed"] += len(rows)
             break
         for row in rows:
@@ -638,7 +642,7 @@ async def drain_member_sync(
                 counts["failed"] += 1
                 continue
             except UpstreamError as exc:
-                await _finish(session, row["id"], "failed", row["attempts"], str(exc)[:500])
+                await _finish(session, row["id"], "failed", row["attempts"], str(exc))
                 counts["failed"] += 1
                 continue
             # An opt-out or a guarded skip is recorded, so the reconcile reads
@@ -690,7 +694,7 @@ async def drain_emailit_tags(
         try:
             status, why = await _tag(session, row, audiences)
         except Exception as exc:
-            status, why = "failed", str(exc)[:500]
+            status, why = "failed", str(exc)[:ERROR_CHARS]
         extra = {"entity_id": str(row["entity_id"]), "outcome": status, "reason": why}
         if status == HELD:
             logger.info("emailit tag held by another drain", extra=extra)
@@ -973,7 +977,7 @@ async def _finish(
         .values(
             status="pending" if status == "failed" and not exhausted else status,
             attempts=attempts + 1,
-            error_detail=error,
+            error_detail=None if error is None else error[:ERROR_CHARS],
             sent_at=sent_at,
         )
     )

@@ -58,7 +58,7 @@ from app.infra.db.asset_store import AssetStore, ProfileAssets
 from app.infra.db.engine import database_engine
 from app.infra.etl.cli import configure_streams
 from app.infra.storage.source import AssetSource
-from app.infra.storage.supabase import SupabaseStorage
+from app.infra.storage.supabase import SupabaseStorage, image_storage_for
 
 #: Bounded, and small on purpose. The work is network-bound, so some overlap
 #: helps; but every worker is a request against someone else's file host, and
@@ -69,18 +69,14 @@ DEFAULT_WORKERS = 4
 
 def build_storage(settings: Settings, http: httpx.Client) -> SupabaseStorage:
     """The Storage adapter, or a message naming exactly what is missing."""
-    if not settings.supabase_url or not settings.supabase_service_role_key:
+    storage = image_storage_for(settings, http)
+    if storage is None:
         raise ConfigurationError(
             "asset migration needs SUPABASE_URL and "
             "SUPABASE_SERVICE_ROLE_KEY. The service-role key is under "
             "Dashboard -> Settings -> API; it is not the anon key."
         )
-    return SupabaseStorage(
-        base_url=settings.supabase_url,
-        service_role_key=settings.supabase_service_role_key.get_secret_value(),
-        bucket=settings.supabase_storage_bucket,
-        client=http,
-    )
+    return storage
 
 
 def rehost(

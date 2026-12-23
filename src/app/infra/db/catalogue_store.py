@@ -136,6 +136,12 @@ def _institution_columns() -> Select[Any]:
     ).outerjoin(Country, Country.id == Institution.country_id)
 
 
+def _starts_with(column: Any, pattern: str) -> Any:
+    """``column`` begins with the term, any case. ``pattern`` is already through
+    `escape_like`, so a `%` or `_` in the term is only itself."""
+    return func.lower(column).like(func.lower(pattern) + "%", escape=LIKE_ESCAPE)
+
+
 async def search_institutions(session: AsyncSession, *, q: str, limit: int) -> list[dict[str, Any]]:
     """Institutions matching ``q``, best first, across three tiers.
 
@@ -155,13 +161,12 @@ async def search_institutions(session: AsyncSession, *, q: str, limit: int) -> l
     # Escaped for the two pattern tiers; the raw term is what the fuzzy tier
     # scores against.
     pattern = escape_like(term)
-    lowered = func.lower(pattern)
     tiers = (
         # 1. Prefix. What somebody typing a name hits, and the only tier the
         #    `ix_institutions_name_prefix` btree can serve — the expression must
         #    match the index's `lower(name)` exactly or it is silently unused.
         (
-            func.lower(Institution.name).like(lowered + "%", escape=LIKE_ESCAPE),
+            _starts_with(Institution.name, pattern),
             Institution.name,
         ),
         # 2. Substring. `University of Lagos` for a search of `Lagos`.
@@ -332,7 +337,7 @@ async def list_lookup(
             .order_by(
                 case(
                     (func.lower(model.display_name) == lowered, 0),
-                    (func.lower(model.display_name).like(lowered + "%", escape=LIKE_ESCAPE), 1),
+                    (_starts_with(model.display_name, pattern), 1),
                     else_=2,
                 ),
                 model.display_name,

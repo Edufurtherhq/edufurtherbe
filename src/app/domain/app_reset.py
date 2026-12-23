@@ -32,15 +32,16 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from graphlib import CycleError, TopologicalSorter
 
+from app.core.config import SUPABASE_DIRECT_HOST, SUPABASE_POOLER_USER
+
 #: The start of the final load window (Thu 19 Nov 2026, UTC): a row created at
 #: or after it is real data. The flag may name an earlier instant, never a later.
 DEFAULT_REAL_DATA_FROM = dt.datetime(2026, 11, 19, tzinfo=dt.UTC)
 
-#: A Supabase project ref: what the direct host (``db.<ref>.supabase.co``) and
-#: the pooler's user name (``postgres.<ref>``) both carry.
-_REF = r"[a-z0-9]{20}"
-_DIRECT_HOST = re.compile(rf"^db\.({_REF})\.supabase\.co$")
-_POOLER_USER = re.compile(rf"^postgres\.({_REF})$")
+#: The project ref in the direct host (``db.<ref>.supabase.co``) and in the
+#: pooler's user name (``postgres.<ref>``).
+_DIRECT_HOST = re.compile(rf"^{SUPABASE_DIRECT_HOST}$")
+_POOLER_USER = re.compile(rf"^{SUPABASE_POOLER_USER}$")
 #: Hosts that are Supabase's, where the database is always called ``postgres``.
 _SUPABASE_HOST = re.compile(r"(^|\.)supabase\.(co|com)$")
 

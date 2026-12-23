@@ -31,7 +31,7 @@ class Declared:
 
 
 def settings(**templates: str) -> Settings:
-    return Settings(loops_api_key=SecretStr("k"), email_templates=templates)
+    return Settings(_env_file=None, loops_api_key=SecretStr("k"), email_templates=templates)
 
 
 def test_only_an_email_on_the_shared_template_is_live(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -27,8 +27,9 @@ BACKOFF_SECONDS = 1.0
 MAX_BACKOFF_SECONDS = 30.0
 
 
-def backoff_for(response: httpx.Response, attempt: int) -> float:
-    """The server's ``Retry-After`` when it gives one, doubling otherwise."""
+def backoff_for(response: httpx.Response, attempt: int, *, base: float = BACKOFF_SECONDS) -> float:
+    """The server's ``Retry-After`` when it gives one, doubling from ``base``
+    otherwise."""
     header: str = response.headers.get("Retry-After", "")
     try:
         # `max(0.0, ...)`: a negative value would reach `time.sleep`, which
@@ -38,12 +39,12 @@ def backoff_for(response: httpx.Response, attempt: int) -> float:
     except ValueError:
         # Absent, or an HTTP-date rather than seconds. Either way, fall back
         # rather than fail — the point is to wait, not to parse.
-        return doubling_backoff(attempt)
+        return doubling_backoff(attempt, base=base)
 
 
-def doubling_backoff(attempt: int) -> float:
+def doubling_backoff(attempt: int, *, base: float = BACKOFF_SECONDS) -> float:
     """The pause before try ``attempt + 1`` when the server named none."""
-    return min(BACKOFF_SECONDS * 2.0 ** (attempt - 1), MAX_BACKOFF_SECONDS)
+    return min(base * 2.0 ** (attempt - 1), MAX_BACKOFF_SECONDS)
 
 
 def send_with_backoff(

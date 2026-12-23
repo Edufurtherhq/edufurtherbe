@@ -542,6 +542,10 @@ together is no longer an alternative to consolidating them.
   `tests/off_the_loop.py`: every stand-in on an `app.state` adapter seam fails
   its test when called on the loop thread. A new seam is guarded by adding its
   name to `ADAPTER_SEAMS`.
+- **Read a seam through `core.wiring.wired(state, name, otherwise)`**, never
+  `getattr(state, name, None) or build()`: a wired fake that is falsy would be
+  passed over for the real client. `tests/unit/test_app_state_seams.py` refuses
+  the `or`.
 - **One HTTP client per process** (#370): an adapter given no client borrows
   `infra/http/client.shared(timeout)`, never `httpx.Client(...)` of its own,
   which nothing closed. Credentials, and any base URL, go on **each request**:

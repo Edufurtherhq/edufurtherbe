@@ -305,7 +305,7 @@ def test_duplicate_emails_are_found_before_the_load() -> None:
     assert not report.ok
     assert not report.errors
     assert report.duplicate_emails == {
-        "sadeleke2019@gmail.com": ("1701974206179x877854702892984200", "2x2")
+        "ada@example.com": ("1701974206179x877854702892984200", "2x2")
     }
 
 

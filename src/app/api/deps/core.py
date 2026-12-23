@@ -39,6 +39,7 @@ from app.core.errors import (
     ValidationError,
 )
 from app.core.reporting import remember_member
+from app.core.wiring import wired
 from app.domain.activity import SeenToday, activity_day
 from app.domain.admin_permissions import EVERY_GRANT, PREVIEW, holds_any
 from app.domain.availability import BookingWindow, booking_window
@@ -152,10 +153,7 @@ async def get_session(request: Request) -> AsyncIterator[AsyncSession]:
 
 def _session_factory(request: Request) -> async_sessionmaker[AsyncSession]:
     """This app's session factory: `app.state`'s when it carries one."""
-    factory: async_sessionmaker[AsyncSession] = (
-        getattr(request.app.state, "session_factory", None) or get_session_factory()
-    )
-    return factory
+    return wired(request.app.state, "session_factory", get_session_factory)
 
 
 @asynccontextmanager
@@ -203,7 +201,7 @@ async def get_claims(
     if credentials is None or not credentials.credentials:
         raise AuthenticationError("no bearer token")
 
-    verifier = getattr(request.app.state, "token_verifier", None) or get_verifier()
+    verifier = wired(request.app.state, "token_verifier", get_verifier)
     # In a thread: a key-set refetch is a blocking HTTP call, and on the event
     # loop it would stall every request in the process while it waits.
     return await asyncio.to_thread(verifier.verify, credentials.credentials)
@@ -769,6 +767,20 @@ IdempotencyKeyHeader = Header(
 )
 
 
+def opened_storage(
+    build: Callable[[Settings, httpx.Client], SupabaseStorage | None], missing: str
+) -> SupabaseStorage:
+    """The bucket ``build`` makes over a new client, or `ConfigurationError`
+    saying ``missing``. Its callers cache the storage but not the refusal, so the
+    client is closed on it: left open, one would leak per request."""
+    client = httpx.Client(timeout=UPLOAD_TIMEOUT)
+    storage = build(get_settings(), client)
+    if storage is None:
+        client.close()
+        raise ConfigurationError(missing)
+    return storage
+
+
 @lru_cache(maxsize=1)
 def get_storage() -> SupabaseStorage:
     """One storage client per process, like the engine and the verifier.
@@ -776,13 +788,7 @@ def get_storage() -> SupabaseStorage:
     A client per request would open a connection pool per request — the same
     reason `get_session_factory` is cached.
     """
-    client = httpx.Client(timeout=UPLOAD_TIMEOUT)
-    storage = image_storage_for(get_settings(), client)
-    if storage is None:
-        # Not cached when it raises, so an unclosed client would leak per request.
-        client.close()
-        raise ConfigurationError("Supabase storage is not configured")
-    return storage
+    return opened_storage(image_storage_for, "Supabase storage is not configured")
 
 
 ENDPOINT_BOOKING = "POST /api/v1/sessions"
@@ -917,4 +923,4 @@ def _configured(request: Request) -> Settings:
     directly means an app built with explicit settings — which is how every test
     builds one — runs on whatever the process happens to hold instead.
     """
-    return getattr(request.app.state, "settings", None) or get_settings()
+    return wired(request.app.state, "settings", get_settings)

@@ -6,6 +6,7 @@ import datetime as dt
 
 import pytest
 
+from app.core.config import supabase_project_ref
 from app.domain.app_reset import (
     DEFAULT_REAL_DATA_FROM,
     CycleError,
@@ -53,6 +54,19 @@ def test_supabase_is_named_by_its_project_ref(target: Target) -> None:
     assert confirms(target, f" {REF} ")
     assert not confirms(target, "postgres")
     assert not confirms(target, "bcdefghij0123456789a")
+
+
+@pytest.mark.parametrize("ref", [REF, REF[:16], REF + "x", "project"])
+def test_the_reset_and_the_settings_check_read_the_same_refs(ref: str) -> None:
+    """Both are guards against the wrong project, so a value one reads as a ref
+    and the other does not would leave one of them silently off."""
+    host = f"db.{ref}.supabase.co"
+    target = Target(host=host, database="postgres", user="postgres")
+
+    assert supabase_project_ref(f"postgresql://postgres:pw@{host}:5432/postgres") == (
+        target.project_ref
+    )
+    assert target.project_ref == (None if ref == "project" else ref)
 
 
 def test_elsewhere_the_database_name_names_it() -> None:

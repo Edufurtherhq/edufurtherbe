@@ -16,6 +16,7 @@ request at all.
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from typing import Any
 
 import structlog
@@ -174,13 +175,13 @@ DECLINED_CONFLICT = (
 
 
 def with_declined(
-    responses: dict[int | str, dict[str, str]],
-) -> dict[int | str, dict[str, str]]:
+    responses: Mapping[int | str, Mapping[str, Any]],
+) -> dict[int | str, dict[str, Any]]:
     """`responses` documenting the declined `409` too, beside any `409` they
     already describe rather than over it."""
-    held = responses.get(status.HTTP_409_CONFLICT, {}).get("description")
-    text = f"{held}\n\n{DECLINED_CONFLICT}" if held else DECLINED_CONFLICT
-    return responses | {status.HTTP_409_CONFLICT: {"description": text}}
+    documented = {code: dict(response) for code, response in responses.items()}
+    _described(documented, status.HTTP_409_CONFLICT, DECLINED_CONFLICT)
+    return documented
 
 
 def retry_after_header(description: str) -> dict[str, object]:
@@ -622,7 +623,9 @@ READ_ONLY_VIEW_AS = (
 )
 
 
-def _described(responses: dict[str, Any], code: str, text: str) -> None:
+def _described[Code: (str, int | str)](
+    responses: dict[Code, dict[str, Any]], code: Code, text: str
+) -> None:
     """Document `text` under `code`, beside any description it already has."""
     held = responses.get(code, {}).get("description")
     described = f"{held}\n\n{text}" if held else text

@@ -35,7 +35,7 @@ from app.infra.clients.meetings import (
 )
 from app.infra.clients.secrets import SealError, unseal
 from app.infra.db.models.availability import CalendarConnection
-from app.infra.db.outbox import enqueue
+from app.infra.db.outbox import ERROR_CHARS, enqueue
 
 logger = logging.getLogger(__name__)
 
@@ -239,7 +239,7 @@ async def record_failure(session: AsyncSession, user_id: UUID, error: str) -> bo
                 CalendarConnection.provider == PROVIDER,
                 CalendarConnection.status == "active",
             )
-            .values(status="error", refresh_token_encrypted="", last_error=error[:500])
+            .values(status="error", refresh_token_encrypted="", last_error=error[:ERROR_CHARS])
             .returning(CalendarConnection.id)
         )
     ).scalar_one_or_none()
@@ -252,7 +252,7 @@ async def record_failure(session: AsyncSession, user_id: UUID, error: str) -> bo
         entity_type="calendar_connection",
         entity_id=row,
         recipient_ids=(user_id,),
-        variables={"reason": error[:500]},
+        variables={"reason": error[:ERROR_CHARS]},
     )
     return True
 

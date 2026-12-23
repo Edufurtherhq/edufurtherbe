@@ -37,37 +37,32 @@ class StorageError(AppError):
     """Storage refused, or was unreachable."""
 
 
+def _bucket_for(
+    settings: Settings, client: httpx.Client, bucket: str | None
+) -> SupabaseStorage | None:
+    """``bucket`` in the configured project, or ``None`` while a setting it needs
+    is unset or blank."""
+    url, key = settings.supabase_url, settings.supabase_service_role_key
+    if not url or not key or not bucket:
+        return None
+    return SupabaseStorage(
+        base_url=url, service_role_key=key.get_secret_value(), bucket=bucket, client=client
+    )
+
+
 def intake_storage_for(settings: Settings, client: httpx.Client) -> SupabaseStorage | None:
     """The private intake bucket, or ``None`` until all three settings are set.
 
     One builder for the API and the sweep job, so the two can never disagree
     about which bucket intake files live in.
     """
-    if (
-        settings.supabase_url is None
-        or settings.supabase_service_role_key is None
-        or settings.supabase_intake_bucket is None
-    ):
-        return None
-    return SupabaseStorage(
-        base_url=str(settings.supabase_url).rstrip("/"),
-        service_role_key=settings.supabase_service_role_key.get_secret_value(),
-        bucket=settings.supabase_intake_bucket,
-        client=client,
-    )
+    return _bucket_for(settings, client, settings.supabase_intake_bucket)
 
 
 def image_storage_for(settings: Settings, client: httpx.Client) -> SupabaseStorage | None:
-    """The public image bucket (avatars, banners) for a job, or ``None`` when
-    Supabase is not configured. The API builds the same bucket in `get_storage`."""
-    if settings.supabase_url is None or settings.supabase_service_role_key is None:
-        return None
-    return SupabaseStorage(
-        base_url=str(settings.supabase_url).rstrip("/"),
-        service_role_key=settings.supabase_service_role_key.get_secret_value(),
-        bucket=settings.supabase_storage_bucket,
-        client=client,
-    )
+    """The public image bucket (avatars, banners), or ``None`` when Supabase is
+    not configured: one builder for the API, the jobs and the asset migration."""
+    return _bucket_for(settings, client, settings.supabase_storage_bucket)
 
 
 class SupabaseStorage:

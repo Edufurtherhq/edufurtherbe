@@ -77,6 +77,7 @@ from app.core.config import (
     production_gaps,
 )
 from app.core.errors import ConfigurationError
+from app.core.wiring import wired
 from app.domain.analytics import TabCache
 from app.domain.attendance import (
     CALL_PAGE_KEYS,
@@ -514,7 +515,7 @@ class SendWhatWasQueued:
         # **Only with a real provider.** Without one, sending now would spend
         # each row's bounded attempts on a notifier that delivers nothing; the
         # rows are left for the sweep, exactly as before this existed.
-        notifier = getattr(state, "notifier", None) or live_notifier(settings)
+        notifier = wired(state, "notifier", lambda: live_notifier(settings))
         # The same for pushes (decision 312): none while push is off.
         web_push = sender_for(state, settings)
         # And contact tags (decision 372): none without an Emailit key.
@@ -523,7 +524,7 @@ class SendWhatWasQueued:
             return
         # The app has returned, so the response is already with the client.
         await deliver(
-            getattr(state, "session_factory", None) or get_session_factory(),
+            wired(state, "session_factory", get_session_factory),
             notifier=notifier,
             web_push=web_push,
             settings=settings,

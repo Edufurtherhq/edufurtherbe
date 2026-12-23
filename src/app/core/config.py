@@ -57,16 +57,24 @@ ENV_PREFIX = "EDUFURTHER_"
 #: cached: one process reads one file, and nothing switches mid-run.
 ENV_FILE = os.environ.get("ENV_FILE", ".env")
 
-#: A Supabase project ref as it appears in each value that carries one: the
+#: A Supabase project ref: 20 characters today. Read from 16 up, so a ref
+#: mangled in a paste is still compared, and refused, rather than passed over.
+_REF = r"[a-z0-9]{16,}"
+#: Where a ref sits in a direct host and in the pooler's user name: the one
+#: statement of each, for every guard that asks which project a value names.
+SUPABASE_DIRECT_HOST = rf"db\.({_REF})\.supabase\.co"
+SUPABASE_POOLER_USER = rf"postgres\.({_REF})"
+
+#: The ref as it appears in each value that carries one: the
 #: pooler puts it in the username (``postgres.<ref>``), the direct connection in
 #: the host (``db.<ref>.supabase.co``), and both URLs in the subdomain.
 #:
 #: Anything else yields ``None`` and takes no part in the comparison — a
 #: ``localhost`` DSN names no project, so it cannot contradict one.
 _PROJECT_REF_PATTERNS = (
-    re.compile(r"://postgres\.([a-z0-9]{16,})[:@]"),
-    re.compile(r"@db\.([a-z0-9]{16,})\.supabase\.co"),
-    re.compile(r"https://([a-z0-9]{16,})\.supabase\.co"),
+    re.compile(rf"://{SUPABASE_POOLER_USER}[:@]"),
+    re.compile(rf"@{SUPABASE_DIRECT_HOST}"),
+    re.compile(rf"https://({_REF})\.supabase\.co"),
 )
 
 

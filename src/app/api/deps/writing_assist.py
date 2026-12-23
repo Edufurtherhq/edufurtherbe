@@ -28,6 +28,7 @@ from app.core.errors import (
     ValidationError,
     WritingAssistUnavailableError,
 )
+from app.core.wiring import wired
 from app.domain.enums import WritingAssistField, WritingAssistMode
 from app.domain.writing_assist import (
     MAX_LENGTH,
@@ -51,8 +52,9 @@ _NO_PROFILE = {
 
 def writing_assistant(request: Request) -> WritingAssistant:
     """The assistant wired on `app.state`, else the one settings choose."""
-    wired: WritingAssistant | None = getattr(request.app.state, "writing_assistant", None)
-    return wired if wired is not None else writing_assistant_for(_configured(request))
+    return wired(
+        request.app.state, "writing_assistant", lambda: writing_assistant_for(_configured(request))
+    )
 
 
 def _text_problem(message: str) -> ValidationError:
