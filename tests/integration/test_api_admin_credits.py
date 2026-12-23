@@ -23,7 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.core.config import Settings
 from app.domain.credits import credit_ladder
-from conftest import add_user, api_token, bearer, build_api_app, client_for
+from conftest import add_user, api_token, bearer, build_api_app, client_for, grant_admin
 
 #: Built from explicit settings, so these assertions are about the code
 #: rather than about the machine the suite runs on.
@@ -55,15 +55,7 @@ async def a_user(
             deleted_at=dt.datetime(2026, 1, 1, tzinfo=dt.UTC) if deleted else None,
         )
         if role:
-            await conn.execute(
-                text(
-                    "INSERT INTO admin_users (user_id, admin_role, revoked_at) "
-                    "VALUES (:u, :r, now())"
-                    if revoked
-                    else "INSERT INTO admin_users (user_id, admin_role) VALUES (:u, :r)"
-                ),
-                {"u": user_id, "r": role},
-            )
+            await grant_admin(conn, user_id, role, revoked=revoked)
     return user_id
 
 

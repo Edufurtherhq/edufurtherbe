@@ -12,6 +12,8 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.message_helpers import Person, book, close_account, pair, person
 
+from conftest import grant_admin
+
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
 
@@ -76,10 +78,7 @@ async def test_a_paused_mentor_cannot_be_messaged(
         )
         # Admins and the mentor read a paused profile; give the mentee that
         # view only to ask the question.
-        await conn.execute(
-            text("INSERT INTO admin_users (user_id, admin_role) VALUES (:u, 'limited_access')"),
-            {"u": mentee.id},
-        )
+        await grant_admin(conn, mentee.id, "limited_access")
 
     assert await can_message(api_client, mentor, mentee) is False
 

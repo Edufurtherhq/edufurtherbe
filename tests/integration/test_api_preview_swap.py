@@ -31,7 +31,7 @@ from tests.integration.test_api_preview_sessions import (
 from app.api.deps.core import PREVIEW_HEADER, get_current_user, optional_viewer
 from app.core.config import Settings
 from app.main import create_app
-from conftest import PROBLEM_JSON, api_token, bearer, client_for
+from conftest import PROBLEM_JSON, api_token, bearer, client_for, grant_admin
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
@@ -148,10 +148,7 @@ async def test_a_target_given_a_grant_since_is_still_served_without_it(
     async with app_client(db_engine) as client:
         admin, user, preview = await live_preview(client, db_engine)
         async with db_engine.begin() as conn:
-            await conn.execute(
-                text("INSERT INTO admin_users (user_id, admin_role) VALUES (:u, 'super_admin')"),
-                {"u": user},
-            )
+            await grant_admin(conn, user)
 
         me = await client.get(ME, headers=previewing(admin, preview))
         admin_route = await client.get(

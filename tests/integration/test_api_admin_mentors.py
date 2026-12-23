@@ -30,7 +30,7 @@ from tests.integration.test_api_admin import make_user
 
 from app.domain.admin_mentors import AdminMentorTab
 from app.infra.db.admin_mentors import tab_statement
-from conftest import api_token, bearer
+from conftest import api_token, bearer, grant_admin
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
@@ -497,19 +497,10 @@ async def test_me_names_the_strongest_live_grant(
     user = await make_user(db_engine, auth_id, "me@example.test")
     async with db_engine.begin() as conn:
         for role in roles:
-            await conn.execute(
-                text("INSERT INTO admin_users (user_id, admin_role) VALUES (:u, :r)"),
-                {"u": user, "r": role},
-            )
+            await grant_admin(conn, user, role)
         if expected != "super_admin":
             # A revoked stronger grant counts for nothing.
-            await conn.execute(
-                text(
-                    "INSERT INTO admin_users (user_id, admin_role, revoked_at) "
-                    "VALUES (:u, 'super_admin', now())"
-                ),
-                {"u": user},
-            )
+            await grant_admin(conn, user, revoked=True)
 
     me = (await api_client.get("/api/v1/me", headers=bearer(api_token(auth_id)))).json()
 

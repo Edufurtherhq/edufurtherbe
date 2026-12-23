@@ -28,7 +28,7 @@ from tests.integration.test_api_admin_analytics import a_user, app_for
 
 from app.infra.db.demo_seed import DEMO_DOMAIN
 from app.infra.storage.supabase import SupabaseStorage
-from conftest import client_for
+from conftest import client_for, grant_admin
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
@@ -51,10 +51,7 @@ async def submitted(engine: AsyncEngine, mentor: UUID, at: dt.datetime) -> None:
 
 async def admin_grant(engine: AsyncEngine, user: UUID) -> None:
     async with engine.begin() as conn:
-        await conn.execute(
-            text("INSERT INTO admin_users (user_id, admin_role) VALUES (:u, 'super_admin')"),
-            {"u": user},
-        )
+        await grant_admin(conn, user)
 
 
 async def account_deleted(engine: AsyncEngine, user: UUID) -> None:

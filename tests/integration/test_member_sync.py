@@ -48,6 +48,7 @@ from conftest import (
     client_for,
     finish_onboarding,
     give_mentee_answers,
+    grant_admin,
 )
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
@@ -334,11 +335,8 @@ async def test_a_deleted_member_leaves_both_audiences_and_keeps_the_contact(
 
 async def test_an_admin_is_never_mirrored(db_engine: AsyncEngine) -> None:
     user_id, email = await member(db_engine, onboarded=True)
-    await sql(
-        db_engine,
-        "INSERT INTO admin_users (user_id, admin_role) VALUES (:u, 'mentor_approval')",
-        u=user_id,
-    )
+    async with db_engine.begin() as conn:
+        await grant_admin(conn, user_id, "mentor_approval")
     await queue(db_engine, user_id)
     audiences = FakeAudiences()
 

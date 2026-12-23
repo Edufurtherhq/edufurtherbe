@@ -40,7 +40,7 @@ from app.infra.etl.reset import (
     run,
 )
 from app.infra.storage.supabase import StorageError
-from conftest import PLATFORM_WINDOW, WRAP_ROWS, add_lot, add_user, add_wrap_edition
+from conftest import PLATFORM_WINDOW, WRAP_ROWS, add_lot, add_user, add_wrap_edition, grant_admin
 
 #: Reset reads no setting it is given: the DSN is the confirmed one.
 SETTINGS = Settings(_env_file=None)
@@ -239,10 +239,7 @@ async def seed_rehearsal(engine: AsyncEngine) -> UUID:
             ),
             {"u": typist},
         )
-        await conn.execute(
-            text("INSERT INTO admin_users (user_id, admin_role) VALUES (:u, 'super_admin')"),
-            {"u": typist},
-        )
+        await grant_admin(conn, typist)
     await _migrated(engine)
     return typist
 
@@ -350,10 +347,7 @@ async def test_a_sign_up_on_the_new_app_refuses_and_deletes_nothing(db_engine: A
 async def test_our_own_new_accounts_are_not_real_users(db_engine: AsyncEngine) -> None:
     async with db_engine.begin() as conn:
         admin = await add_user(conn, f"admin-{uuid4()}@example.test")
-        await conn.execute(
-            text("INSERT INTO admin_users (user_id, admin_role) VALUES (:u, 'super_admin')"),
-            {"u": admin},
-        )
+        await grant_admin(conn, admin)
 
     outcome = await reset(db_engine, real_data_from=LATER, apply=True, remove_file=_gone)
 

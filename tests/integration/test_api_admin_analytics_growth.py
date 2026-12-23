@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.test_api_admin_analytics_tabs import read
 
 from app.infra.storage.supabase import SupabaseStorage
-from conftest import add_user
+from conftest import add_user, grant_admin
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
@@ -58,10 +58,7 @@ async def user(
         created_at=made,
     )
     if admin:
-        await conn.execute(
-            text("INSERT INTO admin_users (user_id, admin_role) VALUES (:u, 'super_admin')"),
-            {"u": uid},
-        )
+        await grant_admin(conn, uid)
     return uid
 
 
