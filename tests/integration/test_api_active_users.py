@@ -16,9 +16,9 @@ import httpx
 import pytest
 from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+from tests.integration.helpers.api_preview_sessions import app_client
 from tests.integration.helpers.api_preview_swap import live_preview, previewing
 from tests.integration.test_api_admin_analytics_tabs import person, read
-from tests.integration.test_api_preview_sessions import app_client
 
 from app.api.deps import core
 from app.domain.activity import SeenToday

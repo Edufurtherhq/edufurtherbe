@@ -18,6 +18,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from tests.integration.factories import add_availability, make_public_mentor
 from tests.integration.helpers.api_booking import a_mentee
+from tests.integration.helpers.mentor_next_available import FakeCalendar, card
 from tests.integration.test_api_me_session_type_writes import URL, as_mentor, body
 from tests.integration.test_booking_window_break import (
     NOW,
@@ -26,7 +27,6 @@ from tests.integration.test_booking_window_break import (
     mentor_with_hours,
     offering,
 )
-from tests.integration.test_mentor_next_available import FakeCalendar, card
 
 from app.core.config import MIN_BOOKING_WINDOW_DAYS, Settings
 from app.core.errors import ValidationError

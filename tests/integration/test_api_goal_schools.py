@@ -17,8 +17,8 @@ import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.integration.test_api_admin import ADMIN, add_institution
-from tests.integration.test_api_admin import make_user as make_admin
+from tests.integration.helpers.api_admin import ADMIN, add_institution
+from tests.integration.helpers.api_admin import make_user as make_admin
 from tests.integration.test_api_writes import make_user, url
 
 from app.domain.goals import MAX_GOAL_SCHOOLS, SCHOOL_NAME_MAX_LENGTH

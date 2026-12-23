@@ -8,16 +8,12 @@ admins, the same three who may download the file behind a file answer
 from __future__ import annotations
 
 import logging
-from collections.abc import AsyncIterator
-from typing import Any
 from uuid import uuid4
 
 import httpx
 import pytest
-import pytest_asyncio
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.integration.factories import add_question
 from tests.integration.helpers.api_booking import (
     a_bookable_offering,
     a_mentee,
@@ -25,72 +21,22 @@ from tests.integration.helpers.api_booking import (
     first_slot,
     key,
 )
-from tests.integration.test_intake_files import (
-    BUCKET,
-    an_admin,
-    intake_client,
-    intake_settings,
-    signed_in,
-    upload,
+from tests.integration.helpers.api_session_answers import (
+    answers,
+    booked_with_answers,
+    files_client,  # noqa: F401 - fixtures
 )
-
-from conftest import FakeStorage
+from tests.integration.test_intake_files import (
+    an_admin,
+    signed_in,
+)
 
 pytestmark = [pytest.mark.db, pytest.mark.anyio]
 
 
-@pytest_asyncio.fixture
-async def files_client(db_engine: AsyncEngine) -> AsyncIterator[httpx.AsyncClient]:
-    """An app whose intake bucket is an in-memory fake, so uploads work."""
-    async for client in intake_client(db_engine, FakeStorage(bucket=BUCKET), intake_settings()):
-        yield client
-
-
-async def booked_with_answers(
-    client: httpx.AsyncClient, engine: AsyncEngine, tag: str
-) -> dict[str, Any]:
-    """A booking that answered a text, a choice and a file question."""
-    mentor, session_type = await a_bookable_offering(engine, tag)
-    prose, _ = await add_question(engine, session_type, "Which programme?", order=0)
-    choice, (ielts, toefl, _gre) = await add_question(
-        engine,
-        session_type,
-        "Which tests?",
-        question_type="multi_choice",
-        allows_multiple=True,
-        options=("IELTS", "TOEFL", "GRE"),
-        order=1,
-    )
-    cv, _ = await add_question(
-        engine, session_type, "Your CV", question_type="file_upload", order=2
-    )
-    mentee, headers = await a_mentee(engine, f"{tag}-mentee")
-    file_id = (await upload(client, headers, name="My CV.pdf")).json()["file_id"]
-    payload = body(session_type, await first_slot(client, mentor, session_type))
-    payload["answers"] = [
-        {"question_id": str(cv), "file_id": file_id},
-        {"question_id": str(choice), "option_ids": [str(toefl), str(ielts)]},
-        {"question_id": str(prose), "text": "MSc Public Policy"},
-    ]
-    booked = await client.post("/api/v1/sessions", json=payload, headers=headers | key())
-    assert booked.status_code == 201, booked.text
-    return {
-        "session_id": booked.json()["id"],
-        "mentor": mentor,
-        "mentee": mentee,
-        "mentee_headers": headers,
-        "questions": (prose, choice, cv),
-        "options": (ielts, toefl),
-        "file_id": file_id,
-    }
-
-
-async def answers(client: httpx.AsyncClient, session_id: str, headers: dict[str, str]) -> Any:
-    return await client.get(f"/api/v1/sessions/{session_id}/answers", headers=headers)
-
-
 async def test_the_mentor_reads_every_answer_in_form_order(
-    files_client: httpx.AsyncClient, db_engine: AsyncEngine
+    files_client: httpx.AsyncClient,  # noqa: F811
+    db_engine: AsyncEngine,
 ) -> None:
     booking = await booked_with_answers(files_client, db_engine, "sa-order")
     prose, choice, cv = booking["questions"]
@@ -137,7 +83,9 @@ async def test_the_mentor_reads_every_answer_in_form_order(
 
 @pytest.mark.parametrize("reader", ["mentee", "admin"])
 async def test_the_mentee_and_an_admin_read_them_too(
-    files_client: httpx.AsyncClient, db_engine: AsyncEngine, reader: str
+    files_client: httpx.AsyncClient,  # noqa: F811
+    db_engine: AsyncEngine,
+    reader: str,
 ) -> None:
     booking = await booked_with_answers(files_client, db_engine, f"sa-{reader}")
     headers = (
@@ -151,7 +99,8 @@ async def test_the_mentee_and_an_admin_read_them_too(
 
 
 async def test_the_file_answer_downloads_for_the_mentor(
-    files_client: httpx.AsyncClient, db_engine: AsyncEngine
+    files_client: httpx.AsyncClient,  # noqa: F811
+    db_engine: AsyncEngine,
 ) -> None:
     booking = await booked_with_answers(files_client, db_engine, "sa-dl")
     mentor = await signed_in(db_engine, booking["mentor"])
@@ -166,7 +115,9 @@ async def test_the_file_answer_downloads_for_the_mentor(
 
 @pytest.mark.parametrize("outsider", ["another_mentor", "stranger"])
 async def test_anyone_else_gets_the_404_of_a_missing_session(
-    files_client: httpx.AsyncClient, db_engine: AsyncEngine, outsider: str
+    files_client: httpx.AsyncClient,  # noqa: F811
+    db_engine: AsyncEngine,
+    outsider: str,
 ) -> None:
     booking = await booked_with_answers(files_client, db_engine, f"sa-404-{outsider}")
     if outsider == "another_mentor":
@@ -186,7 +137,8 @@ async def test_anyone_else_gets_the_404_of_a_missing_session(
 
 
 async def test_a_session_that_does_not_exist_is_404(
-    files_client: httpx.AsyncClient, db_engine: AsyncEngine
+    files_client: httpx.AsyncClient,  # noqa: F811
+    db_engine: AsyncEngine,
 ) -> None:
     _, headers = await a_mentee(db_engine, "sa-404-missing")
 
@@ -196,7 +148,8 @@ async def test_a_session_that_does_not_exist_is_404(
 
 
 async def test_the_type_follows_the_answer_when_the_question_is_switched(
-    files_client: httpx.AsyncClient, db_engine: AsyncEngine
+    files_client: httpx.AsyncClient,  # noqa: F811
+    db_engine: AsyncEngine,
 ) -> None:
     booking = await booked_with_answers(files_client, db_engine, "sa-switch")
     prose, _, cv = booking["questions"]
@@ -219,7 +172,8 @@ async def test_the_type_follows_the_answer_when_the_question_is_switched(
 
 
 async def test_a_booking_with_no_form_reads_as_an_empty_list(
-    files_client: httpx.AsyncClient, db_engine: AsyncEngine
+    files_client: httpx.AsyncClient,  # noqa: F811
+    db_engine: AsyncEngine,
 ) -> None:
     mentor, session_type = await a_bookable_offering(db_engine, "sa-empty")
     _, headers = await a_mentee(db_engine, "sa-empty-mentee")
@@ -234,7 +188,8 @@ async def test_a_booking_with_no_form_reads_as_an_empty_list(
 
 
 async def test_a_retired_question_and_a_removed_file_still_read(
-    files_client: httpx.AsyncClient, db_engine: AsyncEngine
+    files_client: httpx.AsyncClient,  # noqa: F811
+    db_engine: AsyncEngine,
 ) -> None:
     booking = await booked_with_answers(files_client, db_engine, "sa-retired")
     prose, _, _ = booking["questions"]
@@ -257,7 +212,9 @@ async def test_a_retired_question_and_a_removed_file_still_read(
 
 
 async def test_reading_answers_logs_none_of_their_content(
-    files_client: httpx.AsyncClient, db_engine: AsyncEngine, caplog: pytest.LogCaptureFixture
+    files_client: httpx.AsyncClient,  # noqa: F811
+    db_engine: AsyncEngine,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     booking = await booked_with_answers(files_client, db_engine, "sa-logs")
     mentor = await signed_in(db_engine, booking["mentor"])

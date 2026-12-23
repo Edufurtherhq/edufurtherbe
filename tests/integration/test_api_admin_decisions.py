@@ -20,8 +20,8 @@ from tests.integration.factories import (
     make_public_mentor,
     status_event,
 )
+from tests.integration.helpers.api_admin import make_user, queued_for
 from tests.integration.helpers.api_admin_decisions import deciding_admin
-from tests.integration.test_api_admin import make_user, queued_for
 
 from app.domain.admin_notes import NOTE_BODY_MAX_LENGTH
 from conftest import api_token, bearer

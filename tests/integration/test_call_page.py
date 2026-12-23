@@ -16,9 +16,9 @@ from tests.integration.helpers.api_meeting_provisioning import (
     pressed_in_time,
     started,
 )
+from tests.integration.helpers.entry_trouble import by_role, join_url, presses, trouble
+from tests.integration.helpers.presence_in_room import a_daily_call, joined, send
 from tests.integration.meeting_fakes import FakeDoor
-from tests.integration.test_entry_trouble import by_role, join_url, presses, trouble
-from tests.integration.test_presence_in_room import a_daily_call, joined, send
 
 from app.infra.clients.meetings import VenueUnavailableError
 

@@ -14,7 +14,6 @@ pinned by the runtime-job unit tests; what is tested here is what it runs.
 from __future__ import annotations
 
 import datetime as dt
-from collections.abc import Awaitable, Callable
 from typing import Any
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -33,18 +32,22 @@ from tests.integration.factories import (
     make_public_mentor,
 )
 from tests.integration.helpers.api_freebusy import KEY, connect_calendar
+from tests.integration.helpers.mentor_next_available import (
+    MAX_AGE,
+    URL,
+    FakeCalendar,
+    card,
+    refresh,
+)
 
 from app.domain.availability import UtcInterval
 from app.infra.clients.meetings import VenueUnavailableError
 from app.infra.db.calendar_store import MentorFreeBusy
-from app.infra.db.next_available_store import JITTER, refresh_next_available
+from app.infra.db.next_available_store import JITTER
 from app.infra.db.public_visibility import mentor_is_public
-from conftest import PLATFORM_WINDOW
 
 pytestmark = [pytest.mark.db, pytest.mark.anyio]
 
-URL = "/api/v1/mentors"
-MAX_AGE = dt.timedelta(minutes=5)
 
 #: Every table whose rows change when a mentor is free, and so must log a
 #: change. Pinned against `pg_trigger` rather than exercised one insert at a time:
@@ -61,60 +64,6 @@ TRIGGERED = {
     "users",
     "calendar_connections",
 }
-
-
-class FakeCalendar:
-    """A `FreeBusyReader` that reports fixed busy intervals and counts its calls.
-
-    `during` runs inside the call — the only point in a refresh where the test
-    can make a change land *after* the refresh read the row and *before* it
-    wrote its answer.
-    """
-
-    def __init__(
-        self,
-        busy: tuple[UtcInterval, ...] = (),
-        during: Callable[[], Awaitable[None]] | None = None,
-        fails_for: UUID | None = None,
-    ) -> None:
-        self.busy_intervals = busy
-        self.during = during
-        self.fails_for = fails_for
-        self.calls = 0
-
-    async def busy(
-        self, session: AsyncSession, user_id: UUID, start: dt.datetime, end: dt.datetime
-    ) -> tuple[UtcInterval, ...]:
-        del session, start, end
-        self.calls += 1
-        if user_id == self.fails_for:
-            raise RuntimeError("calendar unreachable")
-        if self.during is not None:
-            await self.during()
-        return self.busy_intervals
-
-
-async def refresh(
-    engine: AsyncEngine,
-    *,
-    now: dt.datetime | None = None,
-    calendar: Any = None,
-    dry_run: bool = False,
-) -> dict[str, int]:
-    async with AsyncSession(engine) as session:
-        return await refresh_next_available(
-            session,
-            now=now or dt.datetime.now(dt.UTC),
-            max_age=MAX_AGE,
-            reader=calendar or FakeCalendar(),
-            window=PLATFORM_WINDOW,
-            dry_run=dry_run,
-        )
-
-
-async def card(client: httpx.AsyncClient, mentor: UUID) -> dict[str, Any]:
-    body = (await client.get(URL)).json()
-    return next(row for row in body["data"] if row["id"] == str(mentor))
 
 
 async def first_slot(client: httpx.AsyncClient, mentor: UUID) -> str:

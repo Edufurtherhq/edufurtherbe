@@ -6,6 +6,7 @@ Split from `test_migrations.py` by area, as the file-size limit asks
 
 import pytest
 from alembic import command
+from tests.integration.helpers.migrations_meet_fallback import SEED
 from tests.integration.test_migrations import ConfigFactory, MigrateTo, execute, scalar
 
 pytestmark = pytest.mark.db
@@ -15,21 +16,6 @@ PREVIOUS = "e7b4c1d9a2f6"
 
 MENTEE = "00000000-0000-7000-8000-000000000002"
 
-#: One confirmed Daily session with both rows, built in SQL: the factories need head.
-SEED = """
-INSERT INTO users (id, auth_id, email, primary_role, timezone) VALUES
-  ('00000000-0000-7000-8000-000000000001', gen_random_uuid(), 'mentor@example.test',
-   'mentor', 'Africa/Lagos'),
-  ('00000000-0000-7000-8000-000000000002', gen_random_uuid(), 'mentee@example.test',
-   'mentee', 'Africa/Lagos');
-INSERT INTO sessions (id, mentor_id, mentee_id, status, starts_at, duration_minutes,
-                      meeting_provider, external_room_id)
-VALUES ('00000000-0000-7000-8000-0000000000a1', '00000000-0000-7000-8000-000000000001',
-        '00000000-0000-7000-8000-000000000002', 'confirmed', now(), 30, 'daily', 'ef-daily-x');
-INSERT INTO session_participants (session_id, user_id, role) VALUES
-  ('00000000-0000-7000-8000-0000000000a1', '00000000-0000-7000-8000-000000000001', 'mentor'),
-  ('00000000-0000-7000-8000-0000000000a1', '00000000-0000-7000-8000-000000000002', 'mentee');
-"""
 
 #: Templates over literals only (the ids above), so no caller value reaches SQL.
 PARTICIPANT = (

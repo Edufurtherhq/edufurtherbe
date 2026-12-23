@@ -13,8 +13,7 @@ import datetime as dt
 import pytest
 from scripts.queue_bio_drafts import run
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
-from tests.integration.scheduler_fakes import FakeScheduler
-from tests.integration.test_api_mentee_bio_draft import (
+from tests.integration.helpers.api_mentee_bio_draft import (
     DRAFT,
     PATH,
     Person,
@@ -25,6 +24,7 @@ from tests.integration.test_api_mentee_bio_draft import (
     run_sql,
     world,  # noqa: F401  (the fixture the end-to-end test uses)
 )
+from tests.integration.scheduler_fakes import FakeScheduler
 
 from app.infra.db.bio_draft_store import owed_bio_drafts
 
