@@ -18,9 +18,9 @@ import pytest
 from pydantic import SecretStr
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
+from tests.integration.helpers.api_notifications import Recorder, a_booking, queued
 from tests.integration.helpers.api_push_sessions import browser, pushed
 from tests.integration.message_helpers import Person, book, person, send
-from tests.integration.test_api_notifications import Recorder, a_booking, queued
 from tests.integration.test_api_push_messages import FakePush
 from tests.integration.test_api_reminder_callback import PATH, believing_client, signed_headers
 from tests.unit.test_push_config import SUBJECT, vapid_pair

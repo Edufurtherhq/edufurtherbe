@@ -17,8 +17,8 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from tests.integration.factories import add_session_type, make_public_mentor
-from tests.integration.test_api_me_session_type_writes import as_mentor, body
-from tests.integration.test_conferencing_options import add_option
+from tests.integration.helpers.api_me_session_type_writes import as_mentor, body
+from tests.integration.helpers.conferencing_options import add_option
 
 from app.domain.enums import ConferencingProvider
 from app.infra.db.conferencing_store import offering_option, set_default_option

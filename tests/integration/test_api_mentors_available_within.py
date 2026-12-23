@@ -22,7 +22,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from tests.integration.factories import make_bookable_mentor, make_public_mentor
 from tests.integration.helpers.api_mentor_search import give_offering, set_headline, walk
-from tests.integration.test_api_mentors_personalised import a_mentee, listed
+from tests.integration.helpers.api_mentors_personalised import a_mentee, listed
 
 from app.infra.db.mentor_search_store import count_mentors
 from conftest import PLATFORM_WINDOW

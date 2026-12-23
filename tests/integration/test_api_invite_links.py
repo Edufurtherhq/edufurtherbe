@@ -13,19 +13,27 @@ handle somebody just dropped, and two requests racing for one row.
 import asyncio
 import re
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import httpx
 import pytest
-from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
+from tests.integration.helpers.api_invite_links import (
+    LINK,
+    claim,
+    complete,
+    create_link,
+    execute,
+    link_code,
+    pick,
+    scalar,
+    user_id_of,
+    users,
+)
 from tests.integration.helpers.api_referrals import (
-    CLAIM,
-    COMPLETE,
     REFERRALS,
     balance_of,
     invite,
-    seed,
     unlocks_of,
 )
 
@@ -40,7 +48,6 @@ from conftest import api_token, bearer
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
-LINK = "/api/v1/me/invite-link"
 LOOKUP = "/api/v1/invites/{code}"
 NO_STORE = "private, no-store"
 #: The landing lookup's one answer for every code nobody can join through.
@@ -49,59 +56,8 @@ NOBODY = {"inviter": None}
 WINDOW = claim_window(Settings(_env_file=None, invite_claim_window_hours=168))  # type: ignore[call-arg]
 
 
-async def create_link(client: httpx.AsyncClient, auth_id: UUID) -> httpx.Response:
-    return await client.post(LINK, headers=bearer(api_token(auth_id)))
-
-
-async def link_code(client: httpx.AsyncClient, auth_id: UUID) -> str:
-    return str((await create_link(client, auth_id)).json()["code"])
-
-
-async def pick(client: httpx.AsyncClient, auth_id: UUID, handle: str) -> httpx.Response:
-    return await client.put(LINK, json={"code": handle}, headers=bearer(api_token(auth_id)))
-
-
-async def claim(client: httpx.AsyncClient, auth_id: UUID, code: str) -> httpx.Response:
-    return await client.post(CLAIM, json={"code": code}, headers=bearer(api_token(auth_id)))
-
-
-async def complete(client: httpx.AsyncClient, auth_id: UUID) -> httpx.Response:
-    return await client.post(COMPLETE, headers=bearer(api_token(auth_id)))
-
-
 async def lookup(client: httpx.AsyncClient, code: str, **kwargs: Any) -> httpx.Response:
     return await client.get(LOOKUP.format(code=code), **kwargs)
-
-
-async def users(engine: AsyncEngine, n: int, *, complete: bool = True) -> list[UUID]:
-    """``n`` signed-up users; returns their auth ids."""
-    ids = [uuid4() for _ in range(n)]
-    for auth_id in ids:
-        await seed(engine, auth_id, complete=complete)
-    return ids
-
-
-async def user_id_of(engine: AsyncEngine, auth_id: UUID) -> UUID:
-    async with engine.begin() as conn:
-        return UUID(
-            str(
-                (
-                    await conn.execute(
-                        text("SELECT id FROM users WHERE auth_id = :a"), {"a": auth_id}
-                    )
-                ).scalar_one()
-            )
-        )
-
-
-async def execute(engine: AsyncEngine, sql: str, **params: Any) -> None:
-    async with engine.begin() as conn:
-        await conn.execute(text(sql), params)
-
-
-async def scalar(engine: AsyncEngine, sql: str, **params: Any) -> Any:
-    async with engine.begin() as conn:
-        return (await conn.execute(text(sql), params)).scalar_one()
 
 
 # --------------------------------------------------------------------------

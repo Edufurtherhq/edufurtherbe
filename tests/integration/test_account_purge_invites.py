@@ -16,7 +16,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.helpers.account_purge import DAY, FakeAdmin, FakeStorage, deleted, purge
-from tests.integration.test_api_invite_links import execute, pick, scalar, user_id_of, users
+from tests.integration.helpers.api_invite_links import execute, pick, scalar, user_id_of, users
 
 from app.domain.referrals import CODE_LENGTH
 

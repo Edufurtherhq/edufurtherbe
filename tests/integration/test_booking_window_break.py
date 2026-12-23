@@ -19,6 +19,7 @@ import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+from tests.integration.helpers.api_me_session_type_writes import URL, as_mentor, body
 from tests.integration.helpers.booking_window_break import (
     NOW,
     at,
@@ -26,7 +27,6 @@ from tests.integration.helpers.booking_window_break import (
     mentor_with_hours,
     offering,
 )
-from tests.integration.test_api_me_session_type_writes import URL, as_mentor, body
 
 from app.infra.db.slot_store import list_slots
 from conftest import PLATFORM_WINDOW, add_user, api_token, bearer

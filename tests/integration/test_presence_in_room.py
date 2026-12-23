@@ -18,10 +18,10 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 from tests.integration.helpers.api_meeting_provisioning import a_mentor_on, started
-from tests.integration.helpers.presence_in_room import a_daily_call, joined, left, send
-from tests.integration.test_presence_attendance import (
+from tests.integration.helpers.presence_attendance import (
     party,
 )
+from tests.integration.helpers.presence_in_room import a_daily_call, joined, left, send
 
 from app.infra.db.room_stays import close_stay, open_stay
 

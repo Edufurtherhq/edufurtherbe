@@ -23,9 +23,9 @@ import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
+from tests.integration.helpers.api_notifications import a_booking, queued
 from tests.integration.helpers.api_session_reminders import wire
 from tests.integration.scheduler_fakes import FakeScheduler
-from tests.integration.test_api_notifications import a_booking, queued
 from tests.integration.test_api_reminder_callback import PATH, believing_client, signed_headers
 
 from app.domain.notifications import SESSION_REMINDERS, Notification

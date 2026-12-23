@@ -14,8 +14,8 @@ import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.integration.test_api_me_session_type_writes import as_mentee, as_mentor
-from tests.integration.test_conferencing_options import add_option
+from tests.integration.helpers.api_me_session_type_writes import as_mentee, as_mentor
+from tests.integration.helpers.conferencing_options import add_option
 
 from conftest import api_token, bearer
 

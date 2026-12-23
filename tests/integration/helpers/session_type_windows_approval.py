@@ -5,7 +5,7 @@ from __future__ import annotations
 from uuid import UUID
 
 import httpx
-from tests.integration.test_api_me_session_type_writes import URL
+from tests.integration.helpers.api_me_session_type_writes import URL
 
 from conftest import api_token, bearer
 

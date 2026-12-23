@@ -8,7 +8,7 @@ from typing import Any
 import httpx
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.helpers.api_meeting_provisioning import a_mentor_on, started
-from tests.integration.test_presence_attendance import (
+from tests.integration.helpers.presence_attendance import (
     SECRET,
     WEBHOOK,
     delivery,
