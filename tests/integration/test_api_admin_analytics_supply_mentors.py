@@ -15,8 +15,8 @@ from tests.integration.factories import (
     make_public_mentor,
 )
 from tests.integration.helpers.api_admin_analytics import a_user, app_for
+from tests.integration.helpers.api_admin_analytics_delivery import ROOT, at, booked, person
 from tests.integration.helpers.api_admin_analytics_supply import mentee, profile_deleted
-from tests.integration.test_api_admin_analytics_delivery import ROOT, at, booked, person
 
 from app.infra.db.demo_seed import DEMO_DOMAIN
 from app.infra.storage.supabase import SupabaseStorage

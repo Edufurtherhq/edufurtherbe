@@ -8,7 +8,7 @@ from __future__ import annotations
 from dataclasses import replace
 
 import pytest
-from tests.unit.test_sessions_transform import OTHER, booking, calendar_row, plan, tracker
+from tests.unit.helpers.sessions_transform import OTHER, booking, calendar_row, plan, tracker
 
 from app.domain.transform.sessions import DEFAULT_DURATION_MINUTES
 

@@ -24,7 +24,7 @@ from tests.integration.helpers.api_preview_swap import (
     live_preview,
     previewing,
 )
-from tests.integration.test_api_writes import make_user
+from tests.integration.helpers.api_writes import make_user
 from tests.unit.test_push_config import SUBJECT, vapid_pair
 
 from app.core.config import Settings

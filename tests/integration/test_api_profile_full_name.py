@@ -11,7 +11,7 @@ import httpx
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.helpers.api_profile_owner_edits import a_user, focus_of, names_of, pointers
-from tests.integration.test_api_writes import url
+from tests.integration.helpers.api_writes import url
 
 from app.api.schemas.profile import MAX_NAME_LENGTH
 

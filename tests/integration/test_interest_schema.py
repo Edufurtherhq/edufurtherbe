@@ -22,7 +22,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.integration.test_mentor_status_log import make_user
+from tests.integration.helpers.mentor_status_log import make_user
 
 from app.domain.interest import FEATURE_PATTERN
 

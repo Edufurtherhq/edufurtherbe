@@ -18,6 +18,7 @@ from pydantic import SecretStr
 from sqlalchemy import Integer, literal, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from tests.integration.factories import token_for
+from tests.integration.helpers.mentor_status_log import ADMIN, PAUSE_BODY, add_mentor, make_user
 from tests.integration.helpers.pause_return_date import (
     ZONE,
     a_mentor,
@@ -25,7 +26,6 @@ from tests.integration.helpers.pause_return_date import (
     pause_url,
     profile,
 )
-from tests.integration.test_mentor_status_log import ADMIN, PAUSE_BODY, add_mentor, make_user
 
 from app.core.config import Settings
 from app.domain.enums import PauseReason

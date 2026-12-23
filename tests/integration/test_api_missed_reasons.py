@@ -18,9 +18,9 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.helpers.account_purge import FakeAdmin, FakeStorage, deleted, purge
 from tests.integration.helpers.api_mentee_attendance_rate import a_pair
+from tests.integration.helpers.api_missed_reasons import a_stranger
 
 from app.domain.missed_reasons import NOTE_MAX_LENGTH
-from conftest import add_user, api_token, bearer, grant_admin
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
@@ -81,15 +81,6 @@ async def stored(engine: AsyncEngine, session_id: UUID) -> list[dict[str, Any]]:
             {"s": session_id},
         )
         return [dict(r) for r in rows.mappings()]
-
-
-async def a_stranger(engine: AsyncEngine, tag: str, *, admin: str | None = None) -> Any:
-    auth = uuid4()
-    async with engine.begin() as conn:
-        user = await add_user(conn, f"{tag}@example.test", auth_id=auth)
-        if admin is not None:
-            await grant_admin(conn, user, "limited_access", revoked=admin == "revoked")
-    return user, bearer(api_token(auth))
 
 
 # --------------------------------------------------------------------------

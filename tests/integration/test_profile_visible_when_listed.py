@@ -21,7 +21,7 @@ from tests.integration.factories import (
     make_bookable_mentor,
     make_public_mentor,
 )
-from tests.integration.test_mentor_owner_view import a_stranger, auth_of
+from tests.integration.helpers.mentor_owner_view import a_stranger, auth_of
 
 from app.api.schemas.common import MAX_PAGE_SIZE
 

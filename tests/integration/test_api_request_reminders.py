@@ -19,7 +19,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from tests.integration.helpers.api_mentee_attendance_rate import a_pair
-from tests.integration.test_api_missed_reasons import a_stranger
+from tests.integration.helpers.api_missed_reasons import a_stranger
 
 from app.core.errors import ConfigurationError
 from app.domain.notifications import Notification

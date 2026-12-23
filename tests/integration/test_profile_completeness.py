@@ -19,7 +19,7 @@ from tests.integration.factories import (
     make_public_mentor,
 )
 from tests.integration.helpers.api_mentor_profile_sections import add_award, add_language
-from tests.integration.test_mentor_owner_view import a_stranger, auth_of, url
+from tests.integration.helpers.mentor_owner_view import a_stranger, auth_of, url
 
 from app.domain.profile_strength import COMPLETENESS_ORDER
 

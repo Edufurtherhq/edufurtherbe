@@ -18,7 +18,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.factories import make_public_mentor, token_for
-from tests.integration.test_api_writes import make_user, url
+from tests.integration.helpers.api_writes import make_user, url
 
 from app.domain.guide_countries import MAX_GUIDE_COUNTRIES
 from conftest import api_token, bearer
