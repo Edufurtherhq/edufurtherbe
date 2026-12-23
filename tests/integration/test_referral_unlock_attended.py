@@ -29,10 +29,10 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 from tests.integration.factories import until_blocked
 from tests.integration.helpers.api_attendance import settle
+from tests.integration.helpers.api_credit_refunds import balance_of
 from tests.integration.helpers.api_referrals import (
     CLAIM,
     COMPLETE,
-    balance_of,
     invite,
     seed,
     unlocks_of,

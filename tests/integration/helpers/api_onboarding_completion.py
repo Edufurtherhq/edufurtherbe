@@ -44,18 +44,3 @@ async def seed(
                 {"u": user_id},
             )
         return UUID(str(user_id))
-
-
-async def balance_of(engine: AsyncEngine, user_id: UUID) -> int:
-    async with engine.begin() as conn:
-        return int(
-            (
-                await conn.execute(
-                    text(
-                        "SELECT COALESCE(SUM(quantity_remaining), 0) "
-                        "FROM credit_lots WHERE user_id = :u"
-                    ),
-                    {"u": user_id},
-                )
-            ).scalar_one()
-        )

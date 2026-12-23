@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-import hashlib
 import uuid
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
+
+from app.domain.marketing_consent import address_hash
 
 
 async def unsubscribe(engine: AsyncEngine, user: uuid.UUID, choice: str = "unsubscribed") -> None:
@@ -14,11 +15,10 @@ async def unsubscribe(engine: AsyncEngine, user: uuid.UUID, choice: str = "unsub
     unless told otherwise."""
     async with engine.begin() as conn:
         email = await conn.scalar(text("SELECT email FROM users WHERE id = :u"), {"u": user})
-        digest = hashlib.sha256(str(email).strip().lower().encode()).digest()
         await conn.execute(
             text(
                 "INSERT INTO marketing_choices (address_hash, choice, chosen_at) "
                 "VALUES (:h, :c, now())"
             ),
-            {"h": digest, "c": choice},
+            {"h": address_hash(str(email)), "c": choice},
         )

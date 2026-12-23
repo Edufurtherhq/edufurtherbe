@@ -18,6 +18,7 @@ from uuid import UUID
 import httpx
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
+from tests.integration.helpers.api_credit_refunds import balance_of
 from tests.integration.helpers.api_invite_links import (
     LINK,
     claim,
@@ -31,7 +32,6 @@ from tests.integration.helpers.api_invite_links import (
 )
 from tests.integration.helpers.api_referrals import (
     REFERRALS,
-    balance_of,
     invite,
     unlocks_of,
 )

@@ -8,17 +8,6 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 
-async def give_offering(engine: AsyncEngine, user_id: UUID, slug: str) -> None:
-    async with engine.begin() as conn:
-        await conn.execute(
-            text(
-                "INSERT INTO mentor_service_offerings (mentor_user_id, service_offering_id) "
-                "SELECT :u, id FROM service_offerings WHERE slug = :s"
-            ),
-            {"u": user_id, "s": slug},
-        )
-
-
 async def set_study_country(engine: AsyncEngine, user_id: UUID, code: str) -> None:
     async with engine.begin() as conn:
         await conn.execute(

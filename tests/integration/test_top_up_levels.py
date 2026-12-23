@@ -18,7 +18,7 @@ import pytest
 from scripts.top_up_levels import run
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
-from tests.integration.helpers.api_referrals import balance_of
+from tests.integration.helpers.api_credit_refunds import balance_of
 from tests.integration.helpers.referral_unlock_attended import (
     ATTENDED,
     ONBOARDED,

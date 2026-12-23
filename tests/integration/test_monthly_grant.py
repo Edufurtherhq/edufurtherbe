@@ -18,6 +18,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.factories import until_blocked
+from tests.integration.helpers.api_credit_refunds import balance_of
 from tests.integration.helpers.monthly_grant import LADDER, a_user, run_grant
 
 from app.domain.enums import CreditSource
@@ -30,21 +31,6 @@ pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
 SEPTEMBER = dt.datetime(2026, 9, 1, 6, 0, tzinfo=dt.UTC)
 OCTOBER = dt.datetime(2026, 10, 1, 6, 0, tzinfo=dt.UTC)
-
-
-async def balance_of(engine: AsyncEngine, user_id: UUID) -> int:
-    async with engine.begin() as conn:
-        return int(
-            (
-                await conn.execute(
-                    text(
-                        "SELECT COALESCE(SUM(quantity_remaining), 0) "
-                        "FROM credit_lots WHERE user_id = :u"
-                    ),
-                    {"u": user_id},
-                )
-            ).scalar_one()
-        )
 
 
 async def ledger_of(engine: AsyncEngine, user_id: UUID) -> list[tuple[int, str]]:

@@ -2,16 +2,13 @@
 
 from __future__ import annotations
 
-import base64
-import datetime as dt
-import hashlib
 from dataclasses import dataclass, field
 
 import httpx
-import jwt
 import pytest
 from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncEngine
+from tests.integration.helpers.qstash import BASE, SIGNING_KEY, qstash_headers
 from tests.integration.message_helpers import (
     ROOT,
     Person,
@@ -24,13 +21,7 @@ from app.domain.notifications import Channel, Notification
 PATH = "/api/v1/callbacks/message-emails"
 
 
-BASE = "https://api.example.test"
-
-
 APP = "https://app.example.test"
-
-
-SIGNING_KEY = "not-a-real-signing-key-for-local-tests"
 
 
 @dataclass
@@ -77,20 +68,7 @@ def world(db_engine: AsyncEngine, api_client: httpx.AsyncClient) -> World:
 
 
 def signed(body: bytes, *, key: str = SIGNING_KEY, path: str = PATH) -> dict[str, str]:
-    """QStash's signature over ``body`` for a delivery to ``path``."""
-    now = dt.datetime.now(dt.UTC)
-    token = jwt.encode(
-        {
-            "iss": "Upstash",
-            "sub": f"{BASE}{path}",
-            "exp": int((now + dt.timedelta(minutes=5)).timestamp()),
-            "nbf": int(now.timestamp()),
-            "body": base64.urlsafe_b64encode(hashlib.sha256(body).digest()).decode(),
-        },
-        key,
-        algorithm="HS256",
-    )
-    return {"Upstash-Signature": token, "Content-Type": "application/json"}
+    return qstash_headers(body, path=path, key=key)
 
 
 async def read_up_to(world: World, reader: Person, other: Person, message_id: str) -> None:

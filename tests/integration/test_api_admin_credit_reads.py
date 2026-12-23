@@ -26,7 +26,16 @@ from app.core.config import Settings
 from app.domain.credit_log import ENTRY_KINDS, FILTER_KINDS
 from app.domain.credits import credit_ladder
 from app.infra.db.credit_log import credit_entries
-from conftest import TEST_CREDITS, add_lot, add_user, api_token, bearer, fund, move_credits
+from conftest import (
+    TEST_CREDITS,
+    add_lot,
+    add_user,
+    api_token,
+    bearer,
+    fund,
+    grant_admin,
+    move_credits,
+)
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
@@ -318,16 +327,10 @@ async def test_an_admin_grant_names_its_admin_and_note_and_its_expiry_does_not(
 ) -> None:
     admin_auth = uuid4()
     async with db_engine.begin() as conn:
-        await add_user(
+        admin = await add_user(
             conn, "kemi@example.test", auth_id=admin_auth, first_name="Kemi", last_name="Ade"
         )
-        await conn.execute(
-            text(
-                "INSERT INTO admin_users (user_id, admin_role) "
-                "SELECT id, 'limited_access' FROM users WHERE auth_id = :a"
-            ),
-            {"a": admin_auth},
-        )
+        await grant_admin(conn, admin, "limited_access")
     mentee = await a_mentee(db_engine, "granted@example.test")
     granted = await grant(api_client, admin_auth, [mentee], quantity=2, note="Goodwill")
     assert granted.status_code == 200, granted.text

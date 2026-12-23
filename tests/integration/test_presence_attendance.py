@@ -26,6 +26,7 @@ from tests.integration.helpers.api_meeting_provisioning import (
     started,
 )
 from tests.integration.helpers.api_session_door import attendance_of, status_of
+from tests.integration.helpers.entry_trouble import join_url
 from tests.integration.helpers.presence_attendance import (
     SECRET,
     WEBHOOK,
@@ -50,10 +51,6 @@ pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
 #: Settings with every outbound sync off.
 QUIET = Settings(_env_file=None)
-
-
-def join_url(session: dict[str, Any]) -> str:
-    return f"/api/v1/sessions/{session['id']}/join"
 
 
 async def in_room_at(engine: AsyncEngine, session_id: str, role: str) -> dt.datetime | None:

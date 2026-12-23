@@ -25,10 +25,10 @@ from tests.integration.factories import (
     make_bookable_mentor,
     make_public_mentor,
     mark_open,
-    token_for,
 )
 from tests.integration.helpers.api_booking import a_mentee
 from tests.integration.helpers.api_mentor_search import give_offering
+from tests.integration.helpers.mentor_owner_view import auth_of
 
 from app.domain.similar import SIMILAR_LIMIT
 from conftest import api_token, bearer
@@ -218,10 +218,6 @@ async def test_a_mentor_with_no_offerings_has_no_similar_mentors(
 
     assert response.status_code == 200
     assert response.json()["data"] == []
-
-
-async def auth_of(engine: AsyncEngine, user: UUID) -> dict[str, str]:
-    return bearer(await token_for(engine, user))
 
 
 @pytest.mark.parametrize(

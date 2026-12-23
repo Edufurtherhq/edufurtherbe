@@ -21,9 +21,10 @@ from scripts import seed_thank_you_invites as script
 from scripts.seed_thank_you_invites import run
 from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
-from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.emailit_fakes import FakeAudiences
 from tests.integration.factories import add_session
+from tests.integration.helpers.account_purge import factory
 from tests.script_fakes import FakeEngine
 
 from app.core.config import Settings
@@ -67,10 +68,6 @@ def campaign(name: str | None = None, wave: str | None = None) -> SeedCampaign:
         app_base_url=ORIGIN,
         wave=wave,
     )
-
-
-def factory(engine: AsyncEngine) -> async_sessionmaker[Any]:
-    return async_sessionmaker(engine, expire_on_commit=False)
 
 
 async def person(

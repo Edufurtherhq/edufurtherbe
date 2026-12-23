@@ -18,7 +18,13 @@ import pytest
 import pytest_asyncio
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.integration.helpers.api_message_files import BUCKET, download, send_file, uploaded
+from tests.integration.helpers.api_message_files import (
+    BUCKET,
+    download,
+    file_settings,
+    send_file,
+    uploaded,
+)
 from tests.integration.helpers.api_preview_sessions import (
     BASE,
     Admin,
@@ -28,13 +34,14 @@ from tests.integration.helpers.api_preview_sessions import (
     start,
 )
 from tests.integration.helpers.api_preview_swap import assert_read_only, blocked, previewing
+from tests.integration.helpers.intake_files import intake_client
 from tests.integration.message_helpers import ROOT, Person, pair, send, thread
 
 from app.api.deps import preview as preview_deps
 from app.core.config import Settings
 from app.domain.preview import REVEAL_REASON_MAX_LENGTH
 from app.main import create_app
-from conftest import FakeStorage, bearer, build_api_app, client_for, storage_for
+from conftest import FakeStorage, bearer
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
@@ -48,14 +55,9 @@ HIDDEN_LAST = {"text": None, "file_name": None, "hidden_in_preview": True}
 
 @pytest_asyncio.fixture
 async def client(db_engine: AsyncEngine) -> AsyncIterator[httpx.AsyncClient]:
-    app = build_api_app(
-        db_engine,
-        None,
-        Settings(_env_file=None, preview_as_user_enabled=True, supabase_intake_bucket=BUCKET),
-    )
-    app.state.intake_storage = storage_for(FakeStorage(bucket=BUCKET))
-    async with client_for(app) as c:
-        yield c
+    settings = file_settings(preview_as_user_enabled=True)
+    async for each in intake_client(db_engine, FakeStorage(bucket=BUCKET), settings):
+        yield each
 
 
 def reveals(preview: str) -> str:
