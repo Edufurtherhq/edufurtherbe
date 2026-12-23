@@ -11,8 +11,6 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 import pytest
-from tests.conftest import USER_ID
-from tests.conftest import user as legacy_user
 
 from app.domain.enums import PrimaryRole
 from app.domain.transform import TransformError, to_user, transform_users
@@ -32,6 +30,8 @@ from app.domain.transform.identity import (
 )
 from app.domain.transform.profiles import MENTOR_LINK_FIELD, unchosen_mentor_owners
 from app.infra.db.models.user import User
+from conftest import USER_ID
+from conftest import user as legacy_user
 
 SECOND = {"bubble_id": "2x2", "email": "person.two@example.com"}
 

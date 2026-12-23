@@ -21,6 +21,7 @@ from tests.integration.factories import (
     make_bookable_mentor,
     make_public_mentor,
 )
+from tests.integration.helpers.api_mentors import give_offering, set_study_country
 
 from conftest import add_user, legacy_id
 
@@ -45,28 +46,6 @@ async def give_profile(
                 "VALUES (:u, :b, :a, 'https://linkedin.test/ada')"
             ),
             {"u": user_id, "b": about, "a": avatar},
-        )
-
-
-async def give_offering(engine: AsyncEngine, user_id: UUID, slug: str) -> None:
-    async with engine.begin() as conn:
-        await conn.execute(
-            text(
-                "INSERT INTO mentor_service_offerings (mentor_user_id, service_offering_id) "
-                "SELECT :u, id FROM service_offerings WHERE slug = :s"
-            ),
-            {"u": user_id, "s": slug},
-        )
-
-
-async def set_study_country(engine: AsyncEngine, user_id: UUID, code: str) -> None:
-    async with engine.begin() as conn:
-        await conn.execute(
-            text(
-                "UPDATE mentor_profiles SET primary_study_country_id = "
-                "(SELECT id FROM countries WHERE code = :c) WHERE user_id = :u"
-            ),
-            {"u": user_id, "c": code},
         )
 
 

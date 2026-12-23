@@ -17,7 +17,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.factories import make_public_mentor, token_for
-from tests.integration.test_api_calendar_connection import (
+from tests.integration.helpers.api_calendar_connection import (
     CALLBACK,
     KEY,
     FakeExchange,

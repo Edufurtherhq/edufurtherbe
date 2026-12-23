@@ -7,7 +7,7 @@ from uuid import UUID, uuid4
 import httpx
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.integration.test_api_push_messages import FakePush, _configure
+from tests.integration.helpers.api_push_messages import FakePush, _configure
 
 FCM = "https://fcm.googleapis.com/fcm/send/"
 

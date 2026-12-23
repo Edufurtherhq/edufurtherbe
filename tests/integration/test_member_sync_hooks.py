@@ -19,7 +19,7 @@ from tests.integration.application_factories import make_applicant
 from tests.integration.factories import make_bookable_mentor, token_for
 from tests.integration.helpers.api_booking import a_bookable_offering, body, first_slot
 from tests.integration.helpers.api_me_mentee_sessions import sign_in
-from tests.integration.test_api_me_pending_bookings import a_session, a_user
+from tests.integration.helpers.api_me_pending_bookings import a_session, a_user
 
 from app.core.config import Settings
 from conftest import add_user, api_token, bearer, build_api_app, client_for, fund

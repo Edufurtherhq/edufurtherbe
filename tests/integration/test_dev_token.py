@@ -18,11 +18,10 @@ import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.conftest import SECRET, bearer
 
 from app.core.config import Settings
 from app.infra.auth.supabase import SupabaseTokenVerifier
-from conftest import add_user
+from conftest import SECRET, add_user, bearer
 
 # The script opens its own engine on `dsn_of(db_engine)`: it must see committed rows.
 pytestmark = [pytest.mark.db, pytest.mark.asyncio, pytest.mark.isolated_db]

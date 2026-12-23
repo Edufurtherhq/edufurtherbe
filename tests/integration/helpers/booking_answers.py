@@ -9,7 +9,6 @@ from uuid import UUID
 import httpx
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.conftest import build_api_app, client_for
 from tests.integration.helpers.api_booking import (
     a_mentee,
     body,
@@ -19,6 +18,7 @@ from tests.integration.helpers.api_booking import (
 
 from app.core.config import Settings
 from app.infra.storage.supabase import SupabaseStorage
+from conftest import build_api_app, client_for
 
 
 async def book(

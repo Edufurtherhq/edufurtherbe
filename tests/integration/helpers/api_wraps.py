@@ -3,15 +3,7 @@
 from __future__ import annotations
 
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.integration.test_wrap_edition_script import (  # noqa: F401 - letter_fixture is a fixture
-    APP,
-    NOW,
-    call,
-    content_file,
-    held_in_march,
-    letter_fixture,
-    load,
-)
+from tests.integration.helpers.wrap_edition_script import call
 
 from app.infra.etl.cli import EXIT_OK
 

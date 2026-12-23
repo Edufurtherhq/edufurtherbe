@@ -20,10 +20,9 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.helpers.api_attendance import a_confirmed_session, join_url, settle
+from tests.integration.helpers.api_cancellation_refunds import cancel
 from tests.integration.helpers.api_credit_refunds import balance_of
-from tests.integration.test_api_reminder_callback import a_pending_request
-
-from conftest import A_REASON
+from tests.integration.helpers.api_reminder_callback import a_pending_request
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
@@ -41,14 +40,6 @@ async def refunds_of(engine: AsyncEngine, session_id: str) -> list[str]:
             {"i": session_id},
         )
         return [str(row[0]) for row in rows]
-
-
-async def cancel(
-    client: httpx.AsyncClient, booking: dict[str, Any], by: str, **body: Any
-) -> httpx.Response:
-    return await client.post(
-        f"/api/v1/sessions/{booking['id']}/cancel", json={**A_REASON, **body}, headers=booking[by]
-    )
 
 
 # --------------------------------------------------------------------------

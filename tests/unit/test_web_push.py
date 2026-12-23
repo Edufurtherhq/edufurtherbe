@@ -17,7 +17,7 @@ import jwt
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
-from tests.unit.test_push_config import vapid_pair
+from tests.unit.helpers.push_config import vapid_pair
 
 from app.core.config import Settings, base64url_bytes
 from app.infra.clients.web_push import (

@@ -21,7 +21,7 @@ from tests.integration.factories import add_session, token_for
 from tests.integration.helpers.api_preview_sessions import an_admin, start
 from tests.integration.helpers.api_preview_swap import assert_read_only, previewing
 from tests.integration.helpers.api_wraps import move, switch
-from tests.integration.test_wrap_edition_script import (  # noqa: F401 - letter_fixture is a fixture
+from tests.integration.helpers.wrap_edition_script import (  # noqa: F401 - letter_fixture is a fixture
     APP,
     NOW,
     call,
