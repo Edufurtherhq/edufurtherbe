@@ -13,7 +13,7 @@ from uuid import UUID
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.integration.test_account_purge import (
+from tests.integration.helpers.account_purge import (
     FakeAdmin,
     FakeStorage,
     a_full_account,

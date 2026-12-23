@@ -18,7 +18,7 @@ import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
-from tests.integration.test_api_mentee_attendance_rate import a_pair
+from tests.integration.helpers.api_mentee_attendance_rate import a_pair
 from tests.integration.test_api_missed_reasons import a_stranger
 
 from app.core.errors import ConfigurationError

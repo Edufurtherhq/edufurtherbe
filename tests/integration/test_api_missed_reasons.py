@@ -16,8 +16,8 @@ import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.integration.test_account_purge import FakeAdmin, FakeStorage, deleted, purge
-from tests.integration.test_api_mentee_attendance_rate import a_pair
+from tests.integration.helpers.account_purge import FakeAdmin, FakeStorage, deleted, purge
+from tests.integration.helpers.api_mentee_attendance_rate import a_pair
 
 from app.domain.missed_reasons import NOTE_MAX_LENGTH
 from conftest import add_user, api_token, bearer, grant_admin

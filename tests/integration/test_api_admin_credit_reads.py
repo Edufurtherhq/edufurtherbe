@@ -16,6 +16,7 @@ import httpx
 import pytest
 from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
+from tests.integration.helpers.api_admin_credit_reads import an_admin
 from tests.integration.helpers.api_attendance import a_confirmed_session
 from tests.integration.test_api_admin_credits import a_user, grant
 from tests.integration.test_api_cancellation_refunds import cancel
@@ -36,12 +37,6 @@ RULES = "/api/v1/admin/credit-rules"
 
 def credits_of(user_id: UUID) -> str:
     return f"{MENTEES}/{user_id}/credits"
-
-
-async def an_admin(engine: AsyncEngine, role: str = "limited_access") -> dict[str, str]:
-    auth = uuid4()
-    await a_user(engine, auth, role=role)
-    return bearer(api_token(auth))
 
 
 async def a_mentee(

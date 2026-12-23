@@ -14,7 +14,7 @@ import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.integration.test_api_onboarding_completion import PATH, balance_of, seed
+from tests.integration.helpers.api_onboarding_completion import PATH, balance_of, seed
 
 from app.domain.credits import end_of_month
 from conftest import add_lot, api_token, bearer

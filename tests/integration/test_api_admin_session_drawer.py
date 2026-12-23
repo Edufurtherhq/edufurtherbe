@@ -16,9 +16,9 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.factories import add_question, admin_token, mentee_of
+from tests.integration.helpers.intake_schema import add_answer, add_submission
 from tests.integration.test_api_admin import make_user
 from tests.integration.test_api_admin_sessions import ADMIN, NOW, booked, mentor, page
-from tests.integration.test_intake_schema import add_answer, add_submission
 
 from conftest import api_token, bearer
 

@@ -15,8 +15,8 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.factories import applicant
+from tests.integration.helpers.api_admin_decisions import deciding_admin
 from tests.integration.test_api_admin import queued_for
-from tests.integration.test_api_admin_decisions import deciding_admin
 
 from app.api.schemas.common import TEAM_NOTE_MAX_LENGTH
 from conftest import bearer

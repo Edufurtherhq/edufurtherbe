@@ -4,7 +4,7 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
-from tests.unit.test_wrap_scenes import ACTIVE, GOODNESS
+from tests.unit.helpers.wrap_scenes import ACTIVE, GOODNESS
 
 from app.domain.wrap_content import (
     ContentError,
