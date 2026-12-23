@@ -9,26 +9,18 @@ left is named.
 
 from __future__ import annotations
 
-from uuid import UUID
-
 import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.integration.test_api_application_alert import a_user, apply_as, grant
-from tests.integration.test_api_notifications import Recorder, a_booking, queued, sweep
+from tests.integration.helpers.api_application_alert import a_user, apply_as, grant
+from tests.integration.helpers.api_notifications import Recorder, a_booking, queued, sweep
+from tests.integration.helpers.api_sessions import delete_account
 
 from app.domain.messages import DELETED_PARTY_LABELS, build_variables
 from app.domain.notifications import Notification
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
-
-
-async def delete_account(engine: AsyncEngine, user_id: UUID) -> None:
-    async with engine.begin() as conn:
-        await conn.execute(
-            text("UPDATE users SET deleted_at = now() WHERE id = :u"), {"u": user_id}
-        )
 
 
 async def test_a_deleted_mentee_is_your_mentee_to_the_mentor(

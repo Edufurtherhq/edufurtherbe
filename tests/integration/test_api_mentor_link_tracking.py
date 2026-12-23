@@ -15,7 +15,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.factories import admin_token, make_public_mentor, token_for
-from tests.integration.test_api_booking import a_mentee
+from tests.integration.helpers.api_booking import a_mentee
 
 from app.domain.rate_limits import SlidingWindow
 from conftest import bearer

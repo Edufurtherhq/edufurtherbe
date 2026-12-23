@@ -19,10 +19,26 @@ import pytest
 import pytest_asyncio
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.integration.factories import add_question, token_for
-from tests.integration.test_api_booking import a_bookable_offering, a_mentee, body, first_slot, key
-from tests.integration.test_booking_answers import (  # noqa: F401 - enforcing_client is a fixture
+from tests.integration.helpers.api_booking import (
+    a_bookable_offering,
+    a_mentee,
+)
+from tests.integration.helpers.booking_answers import (  # noqa: F401 - enforcing_client is a fixture
     enforcing_client,
+)
+from tests.integration.helpers.intake_files import (
+    BUCKET,
+    UPLOAD,
+    a_linked_file,
+    an_admin,
+    book,
+    booking_with_file,
+    file_row,
+    intake_client,
+    intake_settings,
+    pdf,
+    signed_in,
+    upload,
 )
 
 from app.api.deps import PRIVATE_NO_STORE
@@ -34,35 +50,16 @@ from conftest import (
     PDF_BYTES,
     PROBLEM_JSON,
     FakeStorage,
-    bearer,
-    build_api_app,
-    client_for,
     docx_bytes,
     storage_for,
 )
 
 pytestmark = [pytest.mark.db, pytest.mark.anyio]
 
-BUCKET = "intake-files"
-UPLOAD = "/api/v1/me/intake-files"
-
 
 @pytest.fixture
 def intake_fake() -> FakeStorage:
     return FakeStorage(bucket=BUCKET)
-
-
-def intake_settings(**overrides: Any) -> Settings:
-    return Settings(_env_file=None, supabase_intake_bucket=BUCKET, **overrides)
-
-
-async def intake_client(
-    engine: AsyncEngine, fake: FakeStorage, settings: Settings
-) -> AsyncIterator[httpx.AsyncClient]:
-    app = build_api_app(engine, None, settings)
-    app.state.intake_storage = storage_for(fake)
-    async with client_for(app) as client:
-        yield client
 
 
 @pytest_asyncio.fixture
@@ -71,39 +68,6 @@ async def files_client(
 ) -> AsyncIterator[httpx.AsyncClient]:
     async for client in intake_client(db_engine, intake_fake, intake_settings()):
         yield client
-
-
-def pdf(name: str = "My CV.pdf", payload: bytes = PDF_BYTES) -> dict[str, Any]:
-    return {"file": (name, payload, "application/octet-stream")}
-
-
-async def upload(
-    client: httpx.AsyncClient, headers: dict[str, str], **kwargs: Any
-) -> httpx.Response:
-    return await client.post(UPLOAD, files=pdf(**kwargs), headers=headers)
-
-
-async def file_row(engine: AsyncEngine, file_id: str) -> dict[str, Any] | None:
-    async with engine.connect() as conn:
-        row = (
-            await conn.execute(text("SELECT * FROM intake_files WHERE id = :i"), {"i": file_id})
-        ).first()
-        return dict(row._mapping) if row else None
-
-
-async def signed_in(engine: AsyncEngine, user: UUID) -> dict[str, str]:
-    """Headers for an existing user, giving them an identity if they had none."""
-    return bearer(await token_for(engine, user))
-
-
-async def an_admin(engine: AsyncEngine, tag: str) -> dict[str, str]:
-    user, headers = await a_mentee(engine, f"admin-{tag}")
-    async with engine.begin() as conn:
-        await conn.execute(
-            text("INSERT INTO admin_users (user_id, admin_role) VALUES (:u, 'limited_access')"),
-            {"u": user},
-        )
-    return headers
 
 
 # --------------------------------------------------------------------------
@@ -231,34 +195,6 @@ async def test_pending_uploads_are_bounded_per_person(
 # --------------------------------------------------------------------------
 
 
-async def booking_with_file(
-    engine: AsyncEngine,
-    tag: str,
-    *,
-    required: bool = True,
-) -> tuple[UUID, UUID, UUID, dict[str, str]]:
-    """A mentor whose offering asks for a CV, and a mentee holding one upload."""
-    mentor, session_type = await a_bookable_offering(engine, tag)
-    question, _ = await add_question(
-        engine, session_type, "Your CV", question_type="file_upload", required=required
-    )
-    _, headers = await a_mentee(engine, f"{tag}-mentee")
-    return mentor, session_type, question, headers
-
-
-async def book(
-    client: httpx.AsyncClient,
-    mentor: UUID,
-    session_type: UUID,
-    headers: dict[str, str],
-    answers: list[dict[str, Any]],
-) -> httpx.Response:
-    payload = body(session_type, await first_slot(client, mentor, session_type))
-    return await client.post(
-        "/api/v1/sessions", json=payload | {"answers": answers}, headers=headers | key()
-    )
-
-
 async def test_a_file_answers_the_question_and_is_linked_to_the_booking(
     files_client: httpx.AsyncClient, db_engine: AsyncEngine
 ) -> None:
@@ -340,18 +276,6 @@ async def test_a_file_already_used_cannot_answer_a_second_booking(
 # --------------------------------------------------------------------------
 # Download
 # --------------------------------------------------------------------------
-
-
-async def a_linked_file(
-    client: httpx.AsyncClient, engine: AsyncEngine, tag: str
-) -> tuple[str, UUID, dict[str, str]]:
-    mentor, session_type, question, headers = await booking_with_file(engine, tag)
-    file_id = (await upload(client, headers, name="CV;final.pdf")).json()["file_id"]
-    booked = await book(
-        client, mentor, session_type, headers, [{"question_id": str(question), "file_id": file_id}]
-    )
-    assert booked.status_code == 201, booked.text
-    return file_id, mentor, headers
 
 
 async def test_the_three_readers_download_it_as_an_attachment(

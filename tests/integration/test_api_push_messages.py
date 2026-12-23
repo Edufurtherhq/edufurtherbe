@@ -10,14 +10,20 @@ from __future__ import annotations
 
 import datetime as dt
 import json
-from dataclasses import dataclass, field
+import logging
+from dataclasses import dataclass
 from typing import Any
 from uuid import UUID, uuid4
 
 import httpx
 import pytest
-from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncEngine
+from tests.integration.helpers.api_message_emails import (
+    BASE,
+    read_up_to,
+    signed,
+)
+from tests.integration.helpers.api_push_messages import FakePush, _configure
 from tests.integration.message_helpers import (
     Person,
     book,
@@ -28,17 +34,9 @@ from tests.integration.message_helpers import (
     send,
 )
 from tests.integration.scheduler_fakes import FakeScheduler
-from tests.integration.test_api_message_emails import (
-    APP,
-    BASE,
-    SIGNING_KEY,
-    read_up_to,
-    signed,
-)
-from tests.unit.test_push_config import SUBJECT, vapid_pair
 
 from app.domain.push import MESSAGE_PUSH_DELAY, PUSH_TTL
-from app.infra.clients.web_push import PushOutcome, PushTarget
+from app.infra.clients.web_push import PushOutcome
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
@@ -48,48 +46,11 @@ FCM = "https://fcm.googleapis.com/fcm/send/"
 
 
 @dataclass
-class FakePush:
-    """The push services: what each browser was sent, and what it answers."""
-
-    sent: list[tuple[str, dict[str, Any], dt.timedelta, str]] = field(default_factory=list)
-    answers: dict[str, PushOutcome] = field(default_factory=dict)
-
-    def send(
-        self, target: PushTarget, payload: bytes, *, ttl: dt.timedelta, urgency: str
-    ) -> PushOutcome:
-        self.sent.append((target.endpoint, json.loads(payload), ttl, urgency))
-        return self.answers.get(target.endpoint, PushOutcome.DELIVERED)
-
-
-@dataclass
 class World:
     client: httpx.AsyncClient
     engine: AsyncEngine
     scheduler: FakeScheduler
     push: FakePush
-
-
-def _configure(api_client: httpx.AsyncClient, *, push: bool) -> Any:
-    app = api_client._transport.app  # type: ignore[attr-defined]
-    public, private = vapid_pair()
-    update: dict[str, Any] = {
-        "public_base_url": BASE,
-        "app_base_url": APP,
-        "qstash_current_signing_key": SecretStr(SIGNING_KEY),
-    }
-    # Off clears all three, so a world switched off later never reaches the
-    # real sender (and the network) through settings it kept.
-    update |= (
-        {
-            "vapid_public_key": public,
-            "vapid_private_key": SecretStr(private),
-            "vapid_subject": SUBJECT,
-        }
-        if push
-        else {"vapid_public_key": None, "vapid_private_key": None, "vapid_subject": None}
-    )
-    app.state.settings = app.state.settings.model_copy(update=update)
-    return app
 
 
 @pytest.fixture
@@ -182,6 +143,23 @@ async def test_every_browser_of_the_recipient_gets_who_sent_it_never_what(
         [(laptop, expected, PUSH_TTL, "normal"), (phone, expected, PUSH_TTL, "normal")],
         key=lambda sent: sent[0],
     )
+
+
+async def test_the_push_is_logged_with_qstashs_message_id(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The id is how a delivery in QStash's console is matched to its log line."""
+    mentor, mentee = await pair(world.engine, "push-log")
+    message = await said(world, mentee, mentor)
+    body = json.dumps({"message_id": message["id"]}).encode()
+    headers = signed(body, path=PATH) | {"Upstash-Message-Id": "msg-42"}
+
+    with caplog.at_level(logging.INFO):
+        response = await world.client.post(PATH, content=body, headers=headers)
+
+    assert response.status_code == 200, response.text
+    [logged] = [record for record in caplog.records if record.message == "message push"]
+    assert vars(logged)["upstash_message_id"] == "msg-42"
 
 
 async def test_a_message_read_before_the_job_is_not_pushed(world: World) -> None:

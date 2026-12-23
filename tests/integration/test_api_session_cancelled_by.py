@@ -22,9 +22,9 @@ import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.integration.test_api_attendance import a_confirmed_session
-from tests.integration.test_api_cancellation_refunds import cancel
-from tests.integration.test_api_sessions import make_session, pair, sessions_url
+from tests.integration.helpers.api_attendance import a_confirmed_session
+from tests.integration.helpers.api_cancellation_refunds import cancel
+from tests.integration.helpers.api_sessions import make_session, pair, sessions_url
 
 from conftest import api_token, bearer
 

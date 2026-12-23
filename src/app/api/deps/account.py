@@ -14,6 +14,7 @@ from app.api.deps.core import CurrentUserDep, SessionDep, _configured, bearer
 from app.api.deps.sessions import RefundPolicyDep, _calendar
 from app.api.schemas.user import AccountDeletionWrite
 from app.core.errors import NO_LINKED_ACCOUNT, NotFoundError
+from app.core.wiring import wired
 from app.infra.auth.admin import AdminApiError, SupabaseAdminClient, auth_admin_for
 from app.infra.db.account_deletion import delete_account
 from app.infra.db.member_sync import enqueue_member_sync
@@ -24,10 +25,7 @@ logger = logging.getLogger(__name__)
 
 def _auth_admin(request: Request) -> SupabaseAdminClient | None:
     """The Admin API, off `app.state` first like every other adapter seam."""
-    wired: SupabaseAdminClient | None = getattr(request.app.state, "auth_admin", None)
-    if wired is not None:
-        return wired
-    return auth_admin_for(_configured(request))
+    return wired(request.app.state, "auth_admin", lambda: auth_admin_for(_configured(request)))
 
 
 async def deleted_account(

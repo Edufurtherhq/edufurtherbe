@@ -20,11 +20,19 @@ import time
 from typing import Any
 from uuid import uuid4
 
-import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.integration.test_outbox_emailit_tags import tag_rows
+from tests.integration.helpers.api_thank_you_videos import (
+    CONSENT,
+    WEBHOOK,
+    delivery,
+    page,
+    ready,
+    send,
+    upload,
+)
+from tests.integration.helpers.outbox_emailit_tags import tag_rows
 from tests.integration.thank_you_fakes import (  # noqa: F401 - wired_fixture is a fixture
     APP,
     Invite,
@@ -35,7 +43,7 @@ from tests.integration.thank_you_fakes import (  # noqa: F401 - wired_fixture is
     row,
     wired_fixture,
 )
-from tests.unit.test_video_host import SECRET, ready_body, sign
+from tests.unit.helpers.video_host import SECRET, ready_body, sign
 
 from app.core.config import Settings
 from app.domain.enums import VideoProvider
@@ -52,24 +60,6 @@ from app.infra.db.thank_you_video_store import find_open_invite, start_upload
 from conftest import build_api_app, client_for
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
-
-WEBHOOK = "/api/v1/callbacks/mux"
-CONSENT = {"consent": True, "consent_version": "2026-12-v1"}
-
-
-def page(token: str) -> str:
-    return f"/api/v1/thank-you-videos/invites/{token}"
-
-
-def upload(token: str) -> str:
-    return f"{page(token)}/upload"
-
-
-def delivery(body: bytes) -> dict[str, str]:
-    return {
-        "Mux-Signature": sign(body, timestamp=int(time.time())),
-        "Content-Type": "application/json",
-    }
 
 
 # --------------------------------------------------------------------------
@@ -321,13 +311,6 @@ async def uploaded(wired: Wired, engine: AsyncEngine) -> Invite:
     return invite
 
 
-def ready(invite: Invite | None, upload_id: str, asset: str, **data: Any) -> bytes:
-    """Mux's ``video.asset.ready``, labelled for ``invite`` (``None``: unlabelled)."""
-    if invite is not None:
-        data.setdefault("passthrough", f"ty-invite:{invite.id}")
-    return ready_body(upload_id=upload_id, id=asset, **data)
-
-
 def created(invite: Invite, upload_id: str, asset: str) -> bytes:
     """Mux's ``video.upload.asset_created`` for an upload made for ``invite``."""
     return json.dumps(
@@ -356,10 +339,6 @@ async def refusal_shown(wired: Wired, invite: Invite) -> str | None:
     assert answered.status_code == 200, answered.text
     refusal: str | None = answered.json()["upload_refusal"]
     return refusal
-
-
-async def send(wired: Wired, body: bytes) -> httpx.Response:
-    return await wired.client.post(WEBHOOK, content=body, headers=delivery(body))
 
 
 async def test_an_upload_is_labelled_with_its_invite_from_the_app_s_origin(

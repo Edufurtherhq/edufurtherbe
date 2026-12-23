@@ -27,7 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.domain.enums import ApplicationStage
 from app.infra.db.stages import write_session_type_stages
-from conftest import PLACEHOLDER, Placeholder, add_user, api_token
+from conftest import PLACEHOLDER, Placeholder, add_user, api_token, grant_admin
 
 LAGOS = "Africa/Lagos"
 
@@ -637,10 +637,7 @@ async def admin_token(engine: AsyncEngine, role: str = "limited_access") -> str:
         user = await add_user(
             conn, f"admin-{auth_id}@example.test", auth_id=auth_id, timezone="UTC"
         )
-        await conn.execute(
-            text("INSERT INTO admin_users (user_id, admin_role) VALUES (:u, :r)"),
-            {"u": user, "r": role},
-        )
+        await grant_admin(conn, user, role)
     return api_token(auth_id)
 
 

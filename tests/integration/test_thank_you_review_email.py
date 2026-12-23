@@ -19,9 +19,9 @@ import pytest_asyncio
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 from tests.emailit_fakes import FakeAudiences
-from tests.integration.test_api_application_alert import grant
-from tests.integration.test_api_notifications import Recorder
-from tests.integration.test_api_thank_you_videos import CONSENT, ready, send, upload
+from tests.integration.helpers.api_application_alert import grant
+from tests.integration.helpers.api_notifications import Recorder
+from tests.integration.helpers.api_thank_you_videos import CONSENT, ready, send, upload
 from tests.integration.thank_you_fakes import APP, Mux, Wired, an_invite, mux_host
 
 from app.core.config import Settings

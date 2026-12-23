@@ -21,29 +21,14 @@ import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.integration.factories import token_for
-from tests.integration.test_api_booking import a_bookable_offering, a_mentee
+from tests.integration.helpers.api_booking import a_bookable_offering, a_mentee
+from tests.integration.helpers.api_credit_refunds import balance_of, mentor_token
 
 from conftest import A_REASON
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
 SESSIONS = "/api/v1/sessions"
-
-
-async def balance_of(engine: AsyncEngine, user_id: UUID) -> int:
-    async with engine.begin() as conn:
-        return int(
-            (
-                await conn.execute(
-                    text(
-                        "SELECT COALESCE(SUM(quantity_remaining), 0) "
-                        "FROM credit_lots WHERE user_id = :u"
-                    ),
-                    {"u": user_id},
-                )
-            ).scalar_one()
-        )
 
 
 async def ledger_of(engine: AsyncEngine, user_id: UUID) -> list[Any]:
@@ -96,12 +81,6 @@ async def a_request(
     )
     assert booked.status_code == 201, booked.text
     return mentee, mentor, token, booked.json()["id"]
-
-
-async def mentor_token(engine: AsyncEngine, mentor: UUID) -> dict[str, str]:
-    from conftest import bearer
-
-    return bearer(await token_for(engine, mentor))
 
 
 # --------------------------------------------------------------------------

@@ -14,64 +14,13 @@ import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
+from tests.integration.helpers.api_credit_refunds import balance_of
+from tests.integration.helpers.api_onboarding_completion import PATH, seed
 
 from app.domain.credits import end_of_month
-from conftest import add_qualified_invite, add_user, api_token, bearer, give_mentee_answers
+from conftest import add_qualified_invite, api_token, bearer
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
-
-PATH = "/api/v1/me/onboarding/completion"
-
-
-async def seed(
-    engine: AsyncEngine,
-    auth_id: UUID,
-    *,
-    profile: bool = True,
-    goal: bool = True,
-    mentor: bool = False,
-    answers: bool = True,
-) -> UUID:
-    async with engine.begin() as conn:
-        user_id = await add_user(
-            conn,
-            f"{auth_id}@example.com",
-            auth_id=auth_id,
-            primary_role="mentee",
-            timezone="Africa/Lagos",
-        )
-        if profile:
-            await conn.execute(
-                text("INSERT INTO user_profiles (user_id, about_me) VALUES (:u, 'Hi')"),
-                {"u": user_id},
-            )
-        if goal:
-            await conn.execute(
-                text("INSERT INTO mentee_goals (user_id) VALUES (:u)"), {"u": user_id}
-            )
-        if profile and goal and answers:
-            await give_mentee_answers(conn, user_id)
-        if mentor:
-            await conn.execute(
-                text("INSERT INTO mentor_profiles (user_id, headline) VALUES (:u, 'Mentor')"),
-                {"u": user_id},
-            )
-        return UUID(str(user_id))
-
-
-async def balance_of(engine: AsyncEngine, user_id: UUID) -> int:
-    async with engine.begin() as conn:
-        return int(
-            (
-                await conn.execute(
-                    text(
-                        "SELECT COALESCE(SUM(quantity_remaining), 0) "
-                        "FROM credit_lots WHERE user_id = :u"
-                    ),
-                    {"u": user_id},
-                )
-            ).scalar_one()
-        )
 
 
 async def ledger_of(engine: AsyncEngine, user_id: UUID) -> list[Any]:

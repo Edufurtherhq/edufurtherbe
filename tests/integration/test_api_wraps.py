@@ -18,9 +18,10 @@ import pytest_asyncio
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from tests.integration.factories import add_session, token_for
-from tests.integration.test_api_preview_sessions import an_admin, start
-from tests.integration.test_api_preview_swap import assert_read_only, previewing
-from tests.integration.test_wrap_edition_script import (  # noqa: F401 - letter_fixture is a fixture
+from tests.integration.helpers.api_preview_sessions import an_admin, start
+from tests.integration.helpers.api_preview_swap import assert_read_only, previewing
+from tests.integration.helpers.api_wraps import move, switch
+from tests.integration.helpers.wrap_edition_script import (  # noqa: F401 - letter_fixture is a fixture
     APP,
     NOW,
     call,
@@ -57,15 +58,6 @@ def app_client(engine: AsyncEngine, **settings: Any) -> httpx.AsyncClient:
 async def client(db_engine: AsyncEngine) -> AsyncIterator[httpx.AsyncClient]:
     async with app_client(db_engine) as c:
         yield c
-
-
-async def move(engine: AsyncEngine, key: str, *statuses: str) -> None:
-    for status in statuses:
-        assert await call(engine, "status", "--edition", key, "--to", status) == EXIT_OK
-
-
-async def switch(engine: AsyncEngine, key: str, *switches: str) -> None:
-    assert await call(engine, "set-flag", "--edition", key, *switches) == EXIT_OK
 
 
 async def a_letter(

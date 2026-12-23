@@ -30,6 +30,7 @@ from app.infra.db.models.sessions import SessionTypeBookingConfig
 from app.infra.db.public_visibility import taking_bookings
 
 __all__ = [
+    "days_after",
     "free_within",
     "next_available_state",
     "public_next_available_state",
@@ -53,6 +54,16 @@ def unchanged() -> Any:
         MentorAvailabilityChange.mentor_user_id == MentorNextAvailability.mentor_user_id
     )
     return MentorNextAvailability.id.is_not(None) & ~changed
+
+
+def days_after(start: Any, days: Any) -> Any:
+    """``start`` plus ``days`` of 24 hours, as the domain's `timedelta` counts them.
+
+    Hours rather than days, so the edge is exact whatever the connection's
+    `TimeZone`: a `timestamptz` plus `'1 day'` steps calendar days in that zone,
+    an hour out across a clock change.
+    """
+    return start + func.make_interval(0, 0, 0, 0, days * 24)
 
 
 def _window_days(window: BookingWindow, row: _Cached, session_type_id: Any) -> Any:
@@ -89,7 +100,7 @@ def _state(window: BookingWindow, row: _Cached, session_type_id: Any, vouchable:
         (~vouchable, _REFRESHING),
         (
             row.next_available_at
-            > func.now() + func.make_interval(0, 0, 0, _window_days(window, row, session_type_id)),
+            > days_after(func.now(), _window_days(window, row, session_type_id)),
             _REFRESHING,
         ),
         (row.bookable_until > func.now(), _OPEN),
@@ -148,12 +159,9 @@ def free_within(window: BookingWindow, days: int) -> Any:
     """`vouched()`, and the stored time is before `now() + days x 24 hours`.
 
     Half-open, by the database's `now()` (the transaction's start), the clock
-    `_state()` compares `bookable_until` against. Hours rather than days, so
-    the edge is exact whatever the connection's `TimeZone`: a `timestamptz`
-    plus `'1 day'` steps calendar days in that zone.
+    `_state()` compares `bookable_until` against.
     """
     return and_(
         vouched(window),
-        MentorNextAvailability.next_available_at
-        < func.now() + func.make_interval(0, 0, 0, 0, days * 24),
+        MentorNextAvailability.next_available_at < days_after(func.now(), days),
     )

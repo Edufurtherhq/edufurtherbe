@@ -23,20 +23,22 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
-from dataclasses import dataclass
 from typing import Any
 from uuid import UUID, uuid4
 
 import httpx
 import pytest
-import pytest_asyncio
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 from tests.integration.factories import (
-    add_session_type,
     make_public_mentor,
     token_for,
     until_blocked,
+)
+from tests.integration.helpers.api_reviews import (
+    BODY,
+    World,
+    world,  # noqa: F401 - fixtures
 )
 
 from app.api.schemas.common import MAX_PAGE_SIZE
@@ -55,135 +57,13 @@ REVIEW_EDIT_WINDOW = edit_window(Settings(_env_file=None))
 ALREADY = "/problems/review-already-exists"
 TOO_SOON = "/problems/review-interval-not-elapsed"
 
-#: A well-formed body, as words rather than numbers. Every test that is not
-#: about validation starts from this and changes one thing.
-BODY: dict[str, Any] = {
-    "overall_rating": 4,
-    "communication_rating": "great",
-    "knowledge_rating": "okay",
-    "practicality_rating": "great",
-    "support_rating": "okay",
-    "valuable_rating": 5,
-    "nps_recommend_score": 9,
-    "public_review": "He showed me what a strong portfolio actually looks like.",
-}
-
-
-@dataclass
-class World:
-    """One mentor with two offerings, and one mentee holding a token."""
-
-    engine: AsyncEngine
-    client: httpx.AsyncClient
-    mentor: UUID
-    mentee: UUID
-    headers: dict[str, str]
-    offering_a: UUID
-    offering_b: UUID
-
-    async def completed(
-        self,
-        offering: UUID | None,
-        *,
-        days_ago: int = 1,
-        mentor: UUID | None = None,
-        mentee: UUID | None = None,
-    ) -> str:
-        """A completed session on this offering — the world's mentor and mentee
-        unless another party is named. The one session insert in this module."""
-        async with self.engine.begin() as conn:
-            row = await conn.execute(
-                text(
-                    "INSERT INTO sessions (mentor_id, mentee_id, session_type_id, "
-                    "starts_at, duration_minutes, status) "
-                    "VALUES (:m, :e, :t, :starts, 45, 'completed') RETURNING id"
-                ),
-                {
-                    "m": mentor or self.mentor,
-                    "e": mentee or self.mentee,
-                    "t": offering,
-                    "starts": dt.datetime.now(dt.UTC) - dt.timedelta(days=days_ago, hours=days_ago),
-                },
-            )
-        return str(row.scalar_one())
-
-    async def review(self, session_id: str, **changes: Any) -> httpx.Response:
-        return await self.client.post(
-            "/api/v1/reviews",
-            json=BODY | {"session_id": session_id} | changes,
-            headers=self.headers,
-        )
-
-    async def offered(self, mentor: UUID | None = None) -> list[dict[str, Any]]:
-        """The `data` of the reviewable-sessions page.
-
-        Behind a helper so the envelope itself is asserted in exactly one place —
-        `test_the_list_comes_back_in_the_envelope` — rather than incidentally by
-        every test that reads the list.
-        """
-        query = f"?mentor_id={mentor}" if mentor is not None else ""
-        response = await self.client.get(
-            f"/api/v1/me/reviewable-sessions{query}", headers=self.headers
-        )
-        return list(response.json()["data"])
-
-    async def age(self, review_id: str, by: dt.timedelta) -> None:
-        """Move a review's `created_at` back, which is how a window is crossed.
-
-        The trigger overwrites `updated_at` on every write and cannot be told
-        not to, so `created_at` is moved on its own — which is also the sharper
-        test: the two windows must read `created_at`, and a fixture that moved
-        both would pass even if they read `updated_at`.
-        """
-        async with self.engine.begin() as conn:
-            await conn.execute(
-                # Cast explicitly: an untyped parameter lets PostgreSQL resolve
-                # `created_at - $1` through `timestamptz - timestamptz -> interval`,
-                # and the UPDATE then fails on the column type rather than doing
-                # arithmetic.
-                text(
-                    "UPDATE reviews SET created_at = created_at - CAST(:d AS interval) "
-                    "WHERE id = :i"
-                ),
-                {"d": by, "i": review_id},
-            )
-
-
-@pytest_asyncio.fixture
-async def world(db_engine: AsyncEngine, api_client: httpx.AsyncClient) -> World:
-    tag = uuid4().hex[:8]
-    mentor = await make_public_mentor(db_engine, tag)
-    offering_a = await add_session_type(db_engine, mentor, name=f"CV review {tag}")
-    offering_b = await add_session_type(db_engine, mentor, name=f"Interview prep {tag}")
-
-    auth_id = uuid4()
-    async with db_engine.begin() as conn:
-        mentee = await add_user(
-            conn,
-            f"mentee-{tag}@example.test",
-            auth_id=auth_id,
-            first_name="Mo",
-            primary_role="mentee",
-            timezone="Africa/Lagos",
-        )
-
-    return World(
-        engine=db_engine,
-        client=api_client,
-        mentor=mentor,
-        mentee=mentee,
-        headers=bearer(api_token(auth_id)),
-        offering_a=offering_a,
-        offering_b=offering_b,
-    )
-
 
 # --------------------------------------------------------------------------
 # Writing one
 # --------------------------------------------------------------------------
 
 
-async def test_a_mentee_reviews_a_completed_session(world: World) -> None:
+async def test_a_mentee_reviews_a_completed_session(world: World) -> None:  # noqa: F811
     session_id = await world.completed(world.offering_a)
 
     response = await world.review(session_id)
@@ -194,7 +74,7 @@ async def test_a_mentee_reviews_a_completed_session(world: World) -> None:
     assert response.headers["Location"] == f"/api/v1/reviews/{response.json()['id']}"
 
 
-async def test_the_answers_come_back_as_words(world: World) -> None:
+async def test_the_answers_come_back_as_words(world: World) -> None:  # noqa: F811
     """The column stores `3`; the contract says `great`.
 
     A magic number on the wire is a value whose meaning lives in a document,
@@ -209,7 +89,7 @@ async def test_the_answers_come_back_as_words(world: World) -> None:
     assert body["knowledge_rating"] == "okay"
 
 
-async def test_the_mentor_is_taken_from_the_session_not_the_request(world: World) -> None:
+async def test_the_mentor_is_taken_from_the_session_not_the_request(world: World) -> None:  # noqa: F811
     """The invariant no `CHECK` can express, enforced where it can be.
 
     `reviewed_for` must equal `sessions.mentor_id`, and a constraint cannot span
@@ -224,7 +104,7 @@ async def test_the_mentor_is_taken_from_the_session_not_the_request(world: World
     assert body["reviewed_for"] == str(world.mentor)
 
 
-async def test_the_platform_feedback_is_never_published(world: World) -> None:
+async def test_the_platform_feedback_is_never_published(world: World) -> None:  # noqa: F811
     """`private_review` is accepted, stored, and absent from every read model but
     the author's own `GET` (and moderation's)."""
     session_id = await world.completed(world.offering_a)
@@ -241,7 +121,7 @@ async def test_the_platform_feedback_is_never_published(world: World) -> None:
 # --------------------------------------------------------------------------
 
 
-async def test_somebody_elses_session_is_not_found(world: World) -> None:
+async def test_somebody_elses_session_is_not_found(world: World) -> None:  # noqa: F811
     """`404`, not `403`: a `403` confirms the id names a real session."""
     async with world.engine.begin() as conn:
         other = await add_user(
@@ -268,7 +148,7 @@ async def test_somebody_elses_session_is_not_found(world: World) -> None:
     assert (await world.review(session_id)).status_code == 404
 
 
-async def test_a_session_that_has_not_completed_cannot_be_reviewed(world: World) -> None:
+async def test_a_session_that_has_not_completed_cannot_be_reviewed(world: World) -> None:  # noqa: F811
     """Same `404`. A session still to happen is not a thing there is an opinion
     about, and separating it from *not yours* would leak which ids are real."""
     session_id = await world.completed(world.offering_a)
@@ -280,7 +160,7 @@ async def test_a_session_that_has_not_completed_cannot_be_reviewed(world: World)
     assert (await world.review(session_id)).status_code == 404
 
 
-async def test_an_unknown_session_is_not_found(world: World) -> None:
+async def test_an_unknown_session_is_not_found(world: World) -> None:  # noqa: F811
     assert (await world.review(str(uuid4()))).status_code == 404
 
 
@@ -289,7 +169,7 @@ async def test_an_unknown_session_is_not_found(world: World) -> None:
 # --------------------------------------------------------------------------
 
 
-async def test_reviewing_the_same_session_twice_is_terminal(world: World) -> None:
+async def test_reviewing_the_same_session_twice_is_terminal(world: World) -> None:  # noqa: F811
     session_id = await world.completed(world.offering_a)
     await world.review(session_id)
 
@@ -299,7 +179,7 @@ async def test_reviewing_the_same_session_twice_is_terminal(world: World) -> Non
     assert response.json()["type"] == ALREADY
 
 
-async def test_a_second_session_on_the_same_offering_waits(world: World) -> None:
+async def test_a_second_session_on_the_same_offering_waits(world: World) -> None:  # noqa: F811
     """The interval, and the type that says it will pass."""
     await world.review(await world.completed(world.offering_a, days_ago=1))
 
@@ -309,7 +189,7 @@ async def test_a_second_session_on_the_same_offering_waits(world: World) -> None
     assert response.json()["type"] == TOO_SOON
 
 
-async def test_a_different_offering_may_be_reviewed_straight_away(world: World) -> None:
+async def test_a_different_offering_may_be_reviewed_straight_away(world: World) -> None:  # noqa: F811
     """**The reason the interval is per offering rather than per mentor.**
 
     A mentor strong at CV review and weak at interview prep is two facts. A
@@ -324,7 +204,7 @@ async def test_a_different_offering_may_be_reviewed_straight_away(world: World) 
     assert response.status_code == 201
 
 
-async def test_the_terminal_refusal_wins_when_both_apply(world: World) -> None:
+async def test_the_terminal_refusal_wins_when_both_apply(world: World) -> None:  # noqa: F811
     """A review of this session is also a review of this offering.
 
     So once one exists both refusals are true, and the order they are checked in
@@ -337,7 +217,7 @@ async def test_the_terminal_refusal_wins_when_both_apply(world: World) -> None:
     assert (await world.review(session_id)).json()["type"] == ALREADY
 
 
-async def test_the_window_reopens_once_the_interval_has_passed(world: World) -> None:
+async def test_the_window_reopens_once_the_interval_has_passed(world: World) -> None:  # noqa: F811
     """The accepting half of the interval. Without it, a rule that refused
     everything would pass every test above."""
     first = (await world.review(await world.completed(world.offering_a, days_ago=1))).json()
@@ -348,7 +228,7 @@ async def test_the_window_reopens_once_the_interval_has_passed(world: World) -> 
     assert response.status_code == 201
 
 
-async def test_a_withdrawn_review_still_holds_the_interval(world: World) -> None:
+async def test_a_withdrawn_review_still_holds_the_interval(world: World) -> None:  # noqa: F811
     """Withdrawal removes a review from what is published, not from what happened.
 
     If moderation reset the window, an author whose abusive review was taken
@@ -383,7 +263,7 @@ async def test_a_withdrawn_review_still_holds_the_interval(world: World) -> None
         ("public_review", "   "),
     ],
 )
-async def test_a_body_off_its_scale_is_refused(world: World, field: str, value: Any) -> None:
+async def test_a_body_off_its_scale_is_refused(world: World, field: str, value: Any) -> None:  # noqa: F811
     """`422`, at the boundary, before the column ever sees it.
 
     `"   "` is in the list because `Normalised` trims to `None` and a required
@@ -394,7 +274,7 @@ async def test_a_body_off_its_scale_is_refused(world: World, field: str, value: 
     assert (await world.review(session_id, **{field: value})).status_code == 422
 
 
-async def test_a_review_needs_a_token(world: World) -> None:
+async def test_a_review_needs_a_token(world: World) -> None:  # noqa: F811
     session_id = await world.completed(world.offering_a)
 
     response = await world.client.post("/api/v1/reviews", json=BODY | {"session_id": session_id})
@@ -407,7 +287,7 @@ async def test_a_review_needs_a_token(world: World) -> None:
 # --------------------------------------------------------------------------
 
 
-async def test_a_typo_can_be_fixed_inside_the_window(world: World) -> None:
+async def test_a_typo_can_be_fixed_inside_the_window(world: World) -> None:  # noqa: F811
     review = (await world.review(await world.completed(world.offering_a))).json()
 
     response = await world.client.patch(
@@ -420,7 +300,7 @@ async def test_a_typo_can_be_fixed_inside_the_window(world: World) -> None:
     assert response.json()["public_review"].endswith("portfolio looks like.")
 
 
-async def test_the_overall_rating_is_required(world: World) -> None:
+async def test_the_overall_rating_is_required(world: World) -> None:  # noqa: F811
     """Step 1's stars — the form will not advance without them."""
     session_id = await world.completed(world.offering_a)
     body = BODY | {"session_id": session_id}
@@ -433,13 +313,13 @@ async def test_the_overall_rating_is_required(world: World) -> None:
 
 
 @pytest.mark.parametrize("value", [0, 6])
-async def test_the_overall_rating_is_one_to_five(world: World, value: int) -> None:
+async def test_the_overall_rating_is_one_to_five(world: World, value: int) -> None:  # noqa: F811
     response = await world.review(await world.completed(world.offering_a), overall_rating=value)
 
     assert response.status_code == 422
 
 
-async def test_the_overall_rating_comes_back_and_can_be_corrected(world: World) -> None:
+async def test_the_overall_rating_comes_back_and_can_be_corrected(world: World) -> None:  # noqa: F811
     review = (await world.review(await world.completed(world.offering_a))).json()
     assert review["overall_rating"] == 4
 
@@ -451,7 +331,7 @@ async def test_the_overall_rating_comes_back_and_can_be_corrected(world: World) 
     assert response.json()["valuable_rating"] == 5
 
 
-async def test_the_overall_rating_may_be_omitted_but_not_emptied(world: World) -> None:
+async def test_the_overall_rating_may_be_omitted_but_not_emptied(world: World) -> None:  # noqa: F811
     review = (await world.review(await world.completed(world.offering_a))).json()
 
     response = await world.client.patch(
@@ -461,7 +341,7 @@ async def test_the_overall_rating_may_be_omitted_but_not_emptied(world: World) -
     assert response.status_code == 422
 
 
-async def test_editable_until_is_when_the_window_shuts(world: World) -> None:
+async def test_editable_until_is_when_the_window_shuts(world: World) -> None:  # noqa: F811
     """The client shows "you can edit it until …" from this, never from a
     hard-coded ten minutes."""
     review = (await world.review(await world.completed(world.offering_a))).json()
@@ -471,7 +351,7 @@ async def test_editable_until_is_when_the_window_shuts(world: World) -> None:
     assert until == dt.datetime.fromisoformat(review["created_at"]) + REVIEW_EDIT_WINDOW
 
 
-async def test_the_author_reads_their_whole_review_back(world: World) -> None:
+async def test_the_author_reads_their_whole_review_back(world: World) -> None:  # noqa: F811
     """**What a reload needs to pre-fill step 2**, including the platform
     feedback — it is the author's own text, and only the author is served it."""
     review = (
@@ -491,7 +371,7 @@ async def test_the_author_reads_their_whole_review_back(world: World) -> None:
     assert body["editable_until"] == review["editable_until"]
 
 
-async def test_editable_until_is_null_once_the_window_has_shut(world: World) -> None:
+async def test_editable_until_is_null_once_the_window_has_shut(world: World) -> None:  # noqa: F811
     review = (await world.review(await world.completed(world.offering_a))).json()
     await world.age(review["id"], REVIEW_EDIT_WINDOW + dt.timedelta(minutes=1))
 
@@ -501,7 +381,7 @@ async def test_editable_until_is_null_once_the_window_has_shut(world: World) -> 
     assert response.json()["editable_until"] is None
 
 
-async def test_the_mentor_it_is_about_cannot_read_it(world: World) -> None:
+async def test_the_mentor_it_is_about_cannot_read_it(world: World) -> None:  # noqa: F811
     """Scoped in the query: the subject gets `404`, and the platform feedback
     with it — while the author, asking for the same id, gets it back.
 
@@ -532,7 +412,9 @@ async def test_the_mentor_it_is_about_cannot_read_it(world: World) -> None:
 
 
 async def test_the_window_follows_configuration(
-    world: World, db_engine: AsyncEngine, api_storage: SupabaseStorage | None
+    world: World,  # noqa: F811
+    db_engine: AsyncEngine,
+    api_storage: SupabaseStorage | None,
 ) -> None:
     """`REVIEW_EDIT_WINDOW_MINUTES` moves the guard and the field together."""
     app = build_api_app(
@@ -560,7 +442,7 @@ async def test_the_window_follows_configuration(
     assert until == created + dt.timedelta(minutes=30)
 
 
-async def test_the_window_shuts(world: World) -> None:
+async def test_the_window_shuts(world: World) -> None:  # noqa: F811
     review = (await world.review(await world.completed(world.offering_a))).json()
     await world.age(review["id"], REVIEW_EDIT_WINDOW + dt.timedelta(minutes=1))
 
@@ -573,7 +455,7 @@ async def test_the_window_shuts(world: World) -> None:
     assert response.status_code == 409
 
 
-async def test_an_edit_never_postpones_the_next_review(world: World) -> None:
+async def test_an_edit_never_postpones_the_next_review(world: World) -> None:  # noqa: F811
     """**The reason both windows read `created_at`.**
 
     `updated_at` moves on every edit, so an interval measured from it would
@@ -594,7 +476,7 @@ async def test_an_edit_never_postpones_the_next_review(world: World) -> None:
     assert response.status_code == 201
 
 
-async def test_an_edit_cannot_move_a_review_to_another_session(world: World) -> None:
+async def test_an_edit_cannot_move_a_review_to_another_session(world: World) -> None:  # noqa: F811
     """`session_id` is identity, not content.
 
     Accepting it would make the ten-minute window a way to review an ineligible
@@ -613,7 +495,7 @@ async def test_an_edit_cannot_move_a_review_to_another_session(world: World) -> 
     assert response.json()["session_id"] == review["session_id"]
 
 
-async def test_somebody_elses_review_cannot_be_edited(world: World) -> None:
+async def test_somebody_elses_review_cannot_be_edited(world: World) -> None:  # noqa: F811
     """A **real** second user, and exactly `404`.
 
     A token minted for an `auth_id` with no `users` row is refused by
@@ -642,7 +524,7 @@ async def test_somebody_elses_review_cannot_be_edited(world: World) -> None:
     assert response.status_code == 404
 
 
-async def test_a_withdrawn_review_cannot_be_edited_back(world: World) -> None:
+async def test_a_withdrawn_review_cannot_be_edited_back(world: World) -> None:  # noqa: F811
     """The one place on this path where a soft delete changes the answer."""
     review = (await world.review(await world.completed(world.offering_a))).json()
     async with world.engine.begin() as conn:
@@ -664,7 +546,7 @@ async def test_a_withdrawn_review_cannot_be_edited_back(world: World) -> None:
 # --------------------------------------------------------------------------
 
 
-async def test_a_completed_session_is_offered(world: World) -> None:
+async def test_a_completed_session_is_offered(world: World) -> None:  # noqa: F811
     session_id = await world.completed(world.offering_a)
 
     offered = await world.offered()
@@ -673,13 +555,13 @@ async def test_a_completed_session_is_offered(world: World) -> None:
     assert offered[0]["session_type_name"].startswith("CV review")
 
 
-async def test_a_reviewed_session_stops_being_offered(world: World) -> None:
+async def test_a_reviewed_session_stops_being_offered(world: World) -> None:  # noqa: F811
     await world.review(await world.completed(world.offering_a))
 
     assert await world.offered() == []
 
 
-async def test_the_picker_and_the_write_agree(world: World) -> None:
+async def test_the_picker_and_the_write_agree(world: World) -> None:  # noqa: F811
     """**One predicate, and this is the test that says so.**
 
     A list that offered a session the write then refused would be two rules for
@@ -697,7 +579,7 @@ async def test_the_picker_and_the_write_agree(world: World) -> None:
     assert (await world.review(suppressed)).status_code == 409
 
 
-async def test_the_list_narrows_to_one_mentor(world: World) -> None:
+async def test_the_list_narrows_to_one_mentor(world: World) -> None:  # noqa: F811
     mine = await world.completed(world.offering_a)
     stranger = await make_public_mentor(world.engine, uuid4().hex[:8])
     async with world.engine.begin() as conn:
@@ -712,7 +594,7 @@ async def test_the_list_narrows_to_one_mentor(world: World) -> None:
     assert [row["session_id"] for row in await world.offered(world.mentor)] == [mine]
 
 
-async def test_a_migrated_session_with_no_offering_is_still_reviewable(world: World) -> None:
+async def test_a_migrated_session_with_no_offering_is_still_reviewable(world: World) -> None:  # noqa: F811
     """`sessions.session_type_id` is nullable, so the interval cannot compare.
 
     The *one review per session* rule still caps these at one apiece, which is
@@ -725,7 +607,7 @@ async def test_a_migrated_session_with_no_offering_is_still_reviewable(world: Wo
     assert (await world.review(session_id)).status_code == 201
 
 
-async def test_the_list_comes_back_in_the_envelope(world: World) -> None:
+async def test_the_list_comes_back_in_the_envelope(world: World) -> None:  # noqa: F811
     """Every list endpoint returns `Page`, including one that will never page.
 
     `schemas/common.py` states why: a bare array has nowhere to put pagination
@@ -742,7 +624,7 @@ async def test_the_list_comes_back_in_the_envelope(world: World) -> None:
 
 
 @pytest.mark.isolated_db
-async def test_two_taps_produce_one_review(world: World, db_engine: AsyncEngine) -> None:
+async def test_two_taps_produce_one_review(world: World, db_engine: AsyncEngine) -> None:  # noqa: F811
     """**The pre-check races, and the constraint is what actually decides.**
 
     Both writers pass `already_reviewed` while neither has committed, so the
@@ -792,7 +674,7 @@ async def test_two_taps_produce_one_review(world: World, db_engine: AsyncEngine)
     assert written == 1
 
 
-async def test_a_migrated_review_suppresses_no_other_migrated_session(world: World) -> None:
+async def test_a_migrated_review_suppresses_no_other_migrated_session(world: World) -> None:  # noqa: F811
     """**The picker and the writer must agree about NULL, and this is the pin.**
 
     `within_interval` is handed a *column* by the picker and a *value* by the
@@ -827,7 +709,9 @@ async def test_a_migrated_review_suppresses_no_other_migrated_session(world: Wor
     ],
 )
 async def test_an_edit_may_omit_a_field_but_not_empty_it(
-    world: World, field: str, value: Any
+    world: World,  # noqa: F811
+    field: str,
+    value: Any,
 ) -> None:
     """`422` at the boundary, where the alternative is a `500` from the column.
 
@@ -846,7 +730,7 @@ async def test_an_edit_may_omit_a_field_but_not_empty_it(
     assert response.status_code == 422
 
 
-async def test_clearing_the_optional_feedback_is_still_allowed(world: World) -> None:
+async def test_clearing_the_optional_feedback_is_still_allowed(world: World) -> None:  # noqa: F811
     """The counter-case, without which the guard above could refuse everything.
 
     `private_review` is the one genuinely nullable column, and clearing it is
@@ -864,7 +748,7 @@ async def test_clearing_the_optional_feedback_is_still_allowed(world: World) -> 
 
 
 @pytest.mark.isolated_db
-async def test_a_withdrawal_landing_mid_edit_wins(world: World, db_engine: AsyncEngine) -> None:
+async def test_a_withdrawal_landing_mid_edit_wins(world: World, db_engine: AsyncEngine) -> None:  # noqa: F811
     """**The scope belongs in the UPDATE, not only in the SELECT before it.**
 
     Under READ COMMITTED a withdrawal can commit between the two statements, so
@@ -904,7 +788,7 @@ async def test_a_withdrawal_landing_mid_edit_wins(world: World, db_engine: Async
     assert stored != "Snuck in."
 
 
-async def test_the_mentor_is_told_a_review_landed(world: World) -> None:
+async def test_the_mentor_is_told_a_review_landed(world: World) -> None:  # noqa: F811
     """**The one review message that is not the mentee's.**
 
     Decision 11's reasoning against telling the mentor was about the *ask* —
@@ -927,7 +811,7 @@ async def test_the_mentor_is_told_a_review_landed(world: World) -> None:
     assert queued[0]["payload"]["recipient_id"] == str(world.mentor)
 
 
-async def test_an_edit_does_not_tell_the_mentor_again(world: World) -> None:
+async def test_an_edit_does_not_tell_the_mentor_again(world: World) -> None:  # noqa: F811
     """A second email for a fixed comma is worse than a slightly early first one.
 
     The author has ten minutes to correct a typo, which is also why the message
@@ -952,7 +836,7 @@ async def test_an_edit_does_not_tell_the_mentor_again(world: World) -> None:
     assert count == 1
 
 
-async def test_a_refused_review_tells_nobody(world: World) -> None:
+async def test_a_refused_review_tells_nobody(world: World) -> None:  # noqa: F811
     """The enqueue is in the writing transaction, so a review that never existed
     cannot have been announced."""
     session_id = await world.completed(world.offering_a)
@@ -977,19 +861,19 @@ async def test_a_refused_review_tells_nobody(world: World) -> None:
 AUTHORED = "/api/v1/me/authored-reviews"
 
 
-async def a_second_mentors_session(world: World) -> tuple[UUID, str]:
+async def a_second_mentors_session(world: World) -> tuple[UUID, str]:  # noqa: F811
     """A completed session of the world's mentee with a different mentor."""
     other = await make_public_mentor(world.engine, uuid4().hex[:8])
     return other, await world.completed(None, mentor=other, days_ago=2)
 
 
-async def authored(world: World, query: str = "") -> dict[str, Any]:
+async def authored(world: World, query: str = "") -> dict[str, Any]:  # noqa: F811
     response = await world.client.get(f"{AUTHORED}{query}", headers=world.headers)
     assert response.status_code == 200, response.text
     return dict(response.json())
 
 
-async def test_your_reviews_come_back_newest_first(world: World) -> None:
+async def test_your_reviews_come_back_newest_first(world: World) -> None:  # noqa: F811
     first = (await world.review(await world.completed(world.offering_a))).json()
     second = (await world.review(await world.completed(world.offering_b))).json()
 
@@ -1010,7 +894,7 @@ async def test_your_reviews_come_back_newest_first(world: World) -> None:
     assert rows[0]["editable_until"] == second["editable_until"]
 
 
-async def test_somebody_elses_reviews_never_appear(world: World) -> None:
+async def test_somebody_elses_reviews_never_appear(world: World) -> None:  # noqa: F811
     """Scoped to the author in the query (non-negotiable #5)."""
     mine = (await world.review(await world.completed(world.offering_a))).json()
     stranger = uuid4()
@@ -1036,7 +920,7 @@ async def test_somebody_elses_reviews_never_appear(world: World) -> None:
     assert [row["id"] for row in other_page.json()["data"]] == [strangers.json()["id"]]
 
 
-async def test_your_reviews_narrow_to_one_mentor(world: World) -> None:
+async def test_your_reviews_narrow_to_one_mentor(world: World) -> None:  # noqa: F811
     here = (await world.review(await world.completed(world.offering_a))).json()
     other, session_id = await a_second_mentors_session(world)
     there = (await world.review(session_id)).json()
@@ -1050,7 +934,7 @@ async def test_your_reviews_narrow_to_one_mentor(world: World) -> None:
     ]
 
 
-async def test_a_withdrawn_review_is_not_yours_to_find(world: World) -> None:
+async def test_a_withdrawn_review_is_not_yours_to_find(world: World) -> None:  # noqa: F811
     review = (await world.review(await world.completed(world.offering_a))).json()
     live = (await world.review(await world.completed(world.offering_b, days_ago=2))).json()
     async with world.engine.begin() as conn:
@@ -1061,14 +945,14 @@ async def test_a_withdrawn_review_is_not_yours_to_find(world: World) -> None:
     assert [row["id"] for row in (await authored(world))["data"]] == [live["id"]]
 
 
-async def test_editable_until_shuts_on_the_list_too(world: World) -> None:
+async def test_editable_until_shuts_on_the_list_too(world: World) -> None:  # noqa: F811
     review = (await world.review(await world.completed(world.offering_a))).json()
     await world.age(review["id"], REVIEW_EDIT_WINDOW + dt.timedelta(minutes=1))
 
     assert (await authored(world))["data"][0]["editable_until"] is None
 
 
-async def test_your_reviews_page(world: World) -> None:
+async def test_your_reviews_page(world: World) -> None:  # noqa: F811
     await world.review(await world.completed(world.offering_a))
     await world.review(await world.completed(world.offering_b))
 
@@ -1080,7 +964,7 @@ async def test_your_reviews_page(world: World) -> None:
     assert first["data"][0]["id"] != second["data"][0]["id"]
 
 
-async def test_the_page_size_has_a_hard_max(world: World) -> None:
+async def test_the_page_size_has_a_hard_max(world: World) -> None:  # noqa: F811
     at_max = await world.client.get(f"{AUTHORED}?limit={MAX_PAGE_SIZE}", headers=world.headers)
     over = await world.client.get(f"{AUTHORED}?limit={MAX_PAGE_SIZE + 1}", headers=world.headers)
 

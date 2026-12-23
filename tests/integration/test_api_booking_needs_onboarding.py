@@ -15,7 +15,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.factories import add_session
-from tests.integration.test_api_booking import a_bookable_offering, body, first_slot
+from tests.integration.helpers.api_booking import a_bookable_offering, body, first_slot
 
 from conftest import add_user, api_token, bearer, finish_onboarding, fund, give_mentee_answers
 

@@ -18,7 +18,7 @@ import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.integration.test_mentor_status_log import make_user
+from tests.integration.helpers.mentor_status_log import make_user
 
 from app.domain.interest import MAX_FEATURES_PER_ACCOUNT
 from conftest import PROBLEM_JSON, api_token, bearer

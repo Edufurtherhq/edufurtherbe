@@ -12,7 +12,7 @@ import json
 import asyncpg
 import pytest
 from alembic import command
-from tests.integration.test_migrations import ConfigFactory, MigrateTo, execute, scalar
+from tests.integration.helpers.migrations import ConfigFactory, MigrateTo, execute, scalar
 
 from app.domain.goals import MAX_GOAL_SCHOOLS, SCHOOL_NAME_MAX_LENGTH
 

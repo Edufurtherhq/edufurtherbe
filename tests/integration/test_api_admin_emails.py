@@ -16,8 +16,8 @@ import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.integration.test_api_admin_credit_reads import an_admin
-from tests.integration.test_api_admin_credits import a_user
+from tests.integration.helpers.api_admin_credit_reads import an_admin
+from tests.integration.helpers.api_admin_credits import a_user
 
 from app.api.deps import admin_emails
 from app.domain.email_registry import EMAILS

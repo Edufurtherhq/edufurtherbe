@@ -23,8 +23,9 @@ from tests.integration.factories import (
     make_public_mentor,
     token_for,
 )
+from tests.integration.helpers.account_purge import one
+from tests.integration.helpers.api_session_transitions import a_booking, url
 from tests.integration.meeting_fakes import FakeCalendar
-from tests.integration.test_api_session_transitions import a_booking, url
 
 from app.infra.auth.admin import AdminApiError
 from app.infra.db.session_writer import expire_requests
@@ -55,11 +56,6 @@ def wire(client: httpx.AsyncClient, admin: FakeAuthAdmin) -> FakeAuthAdmin:
 
 def delete_me(client: httpx.AsyncClient, headers: dict[str, str], body: Any = CONFIRM) -> Any:
     return client.request("DELETE", "/api/v1/me", json=body, headers=headers)
-
-
-async def one(engine: AsyncEngine, sql: str, **params: Any) -> Any:
-    async with engine.connect() as conn:
-        return (await conn.execute(text(sql), params)).mappings().one()
 
 
 async def a_mentee(engine: AsyncEngine, tag: str) -> tuple[UUID, dict[str, str]]:

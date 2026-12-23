@@ -10,7 +10,7 @@ import socket
 import threading
 import uuid
 import zipfile
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -53,6 +53,10 @@ from app.infra.db.engine import create_database_engine, create_session_factory
 from app.infra.db.provisioning_store import ProvisioningStore
 from app.infra.storage.supabase import SupabaseStorage
 from app.main import create_app
+
+# Before any helper is imported: pytest shows a failed assert's values only in
+# the modules it rewrites, which are test modules and conftest unless named here.
+pytest.register_assert_rewrite("tests.integration.helpers", "tests.unit.helpers")
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
@@ -678,6 +682,38 @@ WRAP_ROWS: Final = {
     "mentor_wrap_overrides": "INSERT INTO mentor_wrap_overrides (edition_id, mentor_id) "
     "VALUES (:edition, :mentor)",
 }
+
+
+async def execute_sql(
+    engine: AsyncEngine,
+    statement: str,
+    params: Mapping[str, object] | None = None,
+    /,
+    **named: object,
+) -> None:
+    """Run one statement in a transaction of its own, binding ``params`` and ``named``.
+
+    For a test's own setup and teardown on the engine under test. A database
+    reached by URL rather than by engine goes through `savepoint.run_sql`.
+    """
+    async with engine.begin() as conn:
+        await conn.execute(text(statement), {**(params or {}), **named})
+
+
+async def grant_admin(
+    conn: AsyncConnection, user_id: uuid.UUID, role: str = "super_admin", *, revoked: bool = False
+) -> None:
+    """Give ``user_id`` an admin grant of ``role``, live or already ``revoked``.
+
+    Two whole statements rather than one interpolated: `now()` is SQL, not a
+    bind value, and an f-string here is what ruff's S608 exists to stop.
+    """
+    statement = (
+        "INSERT INTO admin_users (user_id, admin_role, revoked_at) VALUES (:u, :r, now())"
+        if revoked
+        else "INSERT INTO admin_users (user_id, admin_role) VALUES (:u, :r)"
+    )
+    await conn.execute(text(statement), {"u": user_id, "r": role})
 
 
 async def add_wrap_edition(conn: AsyncConnection) -> uuid.UUID:

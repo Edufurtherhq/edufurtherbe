@@ -41,6 +41,7 @@ from app.api.schemas.sessions import (
     SessionTransitionWrite,
 )
 from app.core.errors import NO_SUCH_SESSION, NotFoundError, UpstreamError, ValidationError
+from app.core.wiring import wired
 from app.domain.attendance import call_grace, door_window, join_opens, presence_decides
 from app.domain.availability import booking_window, local_day_start
 from app.domain.enums import SessionParty, SessionStatus
@@ -241,15 +242,12 @@ def _rooms(request: Request) -> RoomsPort:
     exists, and everything else keeps working against a default that creates
     nothing. `main.py` and this module are the sanctioned wiring points.
     """
-    wired: RoomsPort | None = getattr(request.app.state, "meeting_rooms", None)
-    if wired is not None:
-        return wired
     # **Built per request rather than at startup**, so a key added to the
     # environment takes effect on the next deploy without a wiring change, and
     # so a test that sets no key gets the null adapter without unsetting
     # anything. The client it constructs is cheap; Daily is called at most twice
     # per session.
-    return rooms_for(_configured(request))
+    return wired(request.app.state, "meeting_rooms", lambda: rooms_for(_configured(request)))
 
 
 def _join_lead(request: Request) -> dt.timedelta:
@@ -299,10 +297,7 @@ def _follow_ups(request: Request) -> FollowUps:
 
 
 def _calendar(request: Request) -> CalendarPort:
-    wired: CalendarPort | None = getattr(request.app.state, "calendar", None)
-    if wired is not None:
-        return wired
-    return calendar_for(_configured(request))
+    return wired(request.app.state, "calendar", lambda: calendar_for(_configured(request)))
 
 
 async def booked_session(
@@ -482,10 +477,7 @@ def _scheduler(request: Request) -> SchedulerPort:
     needed to assert *that a reminder was published* rather than what happened
     when one was: there was no seam to put a fake in.
     """
-    wired: SchedulerPort | None = getattr(request.app.state, "scheduler", None)
-    if wired is not None:
-        return wired
-    return scheduler_for(_configured(request))
+    return wired(request.app.state, "scheduler", lambda: scheduler_for(_configured(request)))
 
 
 def _reminder_callback_url(request: Request) -> str | None:

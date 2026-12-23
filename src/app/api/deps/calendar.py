@@ -13,7 +13,7 @@ from app.api.deps.core import (
     RefuseInPreviewDep,
     SessionDep,
     _configured,
-    get_session_factory,
+    _session_factory,
 )
 from app.api.schemas.conferencing import ConferencingWrite
 from app.core.errors import (
@@ -23,6 +23,7 @@ from app.core.errors import (
     NotFoundError,
     ValidationError,
 )
+from app.core.wiring import wired
 from app.infra.clients.meetings import (
     VenueUnavailableError,
     account_email,
@@ -88,21 +89,22 @@ def _free_busy(request: Request, *, budgeted: bool = False, fail_open: bool = Tr
 
     Read off `app.state` first so a test can wire a fake, following `_rooms`.
     """
-    wired = getattr(request.app.state, "free_busy", None)
-    if wired is not None:
-        return wired
-    return free_busy_reader(
-        _configured(request),
-        # **Its own session for the one write it makes.** A dead grant has to be
-        # recorded whether the surrounding read commits or the surrounding
-        # booking rolls back, and it must never commit either of them.
-        getattr(request.app.state, "session_factory", None) or get_session_factory(),
-        # **Only the anonymous slot read is budgeted** (decision 242). Booking
-        # and suggesting a time are signed in, paid for and idempotent, and must
-        # always see the mentor's calendar: an anonymous flood draining a shared
-        # budget would otherwise let a real booking skip it.
-        budget=getattr(request.app.state, "free_busy_budget", None) if budgeted else None,
-        fail_open=fail_open,
+    return wired(
+        request.app.state,
+        "free_busy",
+        lambda: free_busy_reader(
+            _configured(request),
+            # **Its own session for the one write it makes.** A dead grant has to be
+            # recorded whether the surrounding read commits or the surrounding
+            # booking rolls back, and it must never commit either of them.
+            _session_factory(request),
+            # **Only the anonymous slot read is budgeted** (decision 242). Booking
+            # and suggesting a time are signed in, paid for and idempotent, and must
+            # always see the mentor's calendar: an anonymous flood draining a shared
+            # budget would otherwise let a real booking skip it.
+            budget=getattr(request.app.state, "free_busy_budget", None) if budgeted else None,
+            fail_open=fail_open,
+        ),
     )
 
 
@@ -130,7 +132,7 @@ def _name_of(request: Request) -> Any:
     — a bearer token on Google's userinfo endpoint — and a seam is what lets a
     test assert what was sent rather than what came back.
     """
-    return getattr(request.app.state, "calendar_account_email", None) or account_email
+    return wired(request.app.state, "calendar_account_email", lambda: account_email)
 
 
 def _token_exchange(request: Request) -> Any:
@@ -143,7 +145,7 @@ def _token_exchange(request: Request) -> Any:
     byte-for-byte — and a seam is what lets a test assert what was asked rather
     than what came back.
     """
-    return getattr(request.app.state, "calendar_exchange", None) or exchange_code
+    return wired(request.app.state, "calendar_exchange", lambda: exchange_code)
 
 
 async def calendar_consent_url(

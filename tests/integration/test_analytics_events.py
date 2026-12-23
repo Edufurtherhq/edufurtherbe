@@ -18,22 +18,23 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 from tests.integration.factories import add_session, make_public_mentor, token_for
-from tests.integration.test_api_admin_credits import a_user
-from tests.integration.test_api_admin_credits import grant as admin_grant
-from tests.integration.test_api_reviews import World, world  # noqa: F401 - world is a fixture
-from tests.integration.test_api_session_move import a_booking as a_movable_booking
-from tests.integration.test_api_session_move import move
-from tests.integration.test_api_session_transitions import a_booking, url
-from tests.integration.test_monthly_grant import LADDER, run_grant
-from tests.integration.test_monthly_grant import a_user as a_level_mentee
-from tests.integration.test_referral_unlock_attended import (
+from tests.integration.helpers.analytics_events import events
+from tests.integration.helpers.api_admin_credits import a_user
+from tests.integration.helpers.api_admin_credits import grant as admin_grant
+from tests.integration.helpers.api_reviews import World, world  # noqa: F401 - world is a fixture
+from tests.integration.helpers.api_session_move import a_booking as a_movable_booking
+from tests.integration.helpers.api_session_move import move
+from tests.integration.helpers.api_session_transitions import a_booking, url
+from tests.integration.helpers.monthly_grant import LADDER, run_grant
+from tests.integration.helpers.monthly_grant import a_user as a_level_mentee
+from tests.integration.helpers.referral_unlock_attended import (
     a_session_attended_by,
     an_onboarded_referrer,
     qualify_an_invitee,
 )
 
 from app.core.config import Settings
-from app.domain.analytics_events import GEOIP_DISABLE, AnalyticsEvent
+from app.domain.analytics_events import AnalyticsEvent
 from app.domain.enums import MentorStatusType
 from app.infra.db import chunks
 from app.infra.db.credit_grants import top_up_levels
@@ -54,32 +55,8 @@ AT = dt.datetime.now(dt.UTC).replace(microsecond=0)
 QUIET = Settings(_env_file=None)
 
 
-async def events(engine: AsyncEngine, event: str | None = None) -> list[dict[str, Any]]:
-    """The analytics payloads queued, oldest first, of one ``event`` or all."""
-    async with engine.connect() as conn:
-        found = await conn.execute(
-            text(
-                "SELECT event_type, entity_id, payload FROM outbox_events "
-                "WHERE destination = 'analytics' AND (CAST(:e AS text) IS NULL OR event_type = :e) "
-                "ORDER BY created_at, id"
-            ),
-            {"e": event},
-        )
-        rows = [dict(row) for row in found.mappings()]
-    for row in rows:
-        # The row and its payload say the same thing.
-        assert row["event_type"] == row["payload"]["event"]
-        assert str(row["entity_id"]) == row["payload"]["distinct_id"]
-        assert row["payload"]["properties"].pop(GEOIP_DISABLE) is True
-    return [row["payload"] for row in rows]
-
-
 def when(payload: dict[str, Any]) -> dt.datetime:
     return dt.datetime.fromisoformat(payload["timestamp"])
-
-
-def about(payloads: list[dict[str, Any]], session_id: Any) -> list[dict[str, Any]]:
-    return [p for p in payloads if p["properties"].get("session_id") == str(session_id)]
 
 
 # --------------------------------------------------------------------------

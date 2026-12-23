@@ -16,9 +16,8 @@ import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.integration.meeting_fakes import FakeCalendar, FakeDoor
-from tests.integration.test_api_attendance import settle
-from tests.integration.test_api_meeting_provisioning import (
+from tests.integration.helpers.api_attendance import settle
+from tests.integration.helpers.api_meeting_provisioning import (
     CUSTOM_URL,
     a_mentor_on,
     move_start,
@@ -27,6 +26,9 @@ from tests.integration.test_api_meeting_provisioning import (
     started,
     venue_of,
 )
+from tests.integration.helpers.api_session_door import attendance_of, status_of
+from tests.integration.helpers.entry_trouble import door_url
+from tests.integration.meeting_fakes import FakeCalendar, FakeDoor
 
 from app.core.config import Settings
 from app.infra.clients.meetings import MeetingRoom, VenueUnavailableError
@@ -51,22 +53,6 @@ pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 # but with margins this wide no plausible skew can move a result, which is the
 # condition that blind spot names as safe.
 # --------------------------------------------------------------------------
-
-
-async def attendance_of(engine: AsyncEngine, session_id: str) -> list[dict[str, Any]]:
-    async with engine.connect() as conn:
-        result = await conn.execute(
-            text(
-                "SELECT role, joined_at, attendance_status FROM session_participants "
-                "WHERE session_id = :i ORDER BY role"
-            ),
-            {"i": session_id},
-        )
-        return [dict(row) for row in result.mappings()]
-
-
-def door_url(session: dict[str, Any]) -> str:
-    return f"/api/v1/sessions/{session['id']}/door"
 
 
 @pytest.mark.usefixtures("door")
@@ -303,17 +289,6 @@ async def test_a_custom_venue_door_is_the_stored_address(
     assert entered.status_code == 200, entered.text
     assert entered.json() == {"meeting_url": CUSTOM_URL}
     assert door.tokens == []
-
-
-async def status_of(engine: AsyncEngine, session_id: str) -> str:
-    async with engine.connect() as conn:
-        return str(
-            (
-                await conn.execute(
-                    text("SELECT status FROM sessions WHERE id = :i"), {"i": session_id}
-                )
-            ).scalar_one()
-        )
 
 
 @pytest.mark.usefixtures("door")

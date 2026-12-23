@@ -9,7 +9,6 @@ thresholds read off real rows.
 from __future__ import annotations
 
 import datetime as dt
-from typing import Any
 from uuid import UUID, uuid4
 
 import httpx
@@ -17,33 +16,16 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.factories import admin_token, token_for
+from tests.integration.helpers.api_admin_analytics import a_user, app_for
 
-from app.core.config import Settings
 from app.infra.db.demo_seed import DEMO_DOMAIN
 from app.infra.storage.supabase import SupabaseStorage
-from conftest import add_lot, add_user, build_api_app, client_for, move_credits
+from conftest import add_lot, add_user, client_for, move_credits
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
 CREDITS = "/api/v1/admin/analytics/credits"
 NOW = dt.datetime.now(dt.UTC)
-
-
-def app_for(engine: AsyncEngine, storage: SupabaseStorage | None, *, on: bool = True) -> Any:
-    return build_api_app(engine, storage, Settings(_env_file=None, admin_analytics_enabled=on))
-
-
-async def a_user(engine: AsyncEngine, *, email: str | None = None, admin: bool = False) -> UUID:
-    async with engine.begin() as conn:
-        user = await add_user(
-            conn, email or f"{uuid4()}@example.test", primary_role="mentee", timezone="UTC"
-        )
-        if admin:
-            await conn.execute(
-                text("INSERT INTO admin_users (user_id, admin_role) VALUES (:u, 'super_admin')"),
-                {"u": user},
-            )
-    return user
 
 
 async def a_session(

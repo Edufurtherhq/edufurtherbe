@@ -20,19 +20,19 @@ from dataclasses import dataclass
 from functools import lru_cache
 from typing import Annotated
 
-import httpx
 from fastapi import File, Request, UploadFile
 from fastapi.responses import StreamingResponse
 from starlette.background import BackgroundTask
 
-from app.api.deps.core import PRIVATE_NO_STORE, UPLOAD_TIMEOUT, _configured
-from app.core.config import MIB, Settings, get_settings
+from app.api.deps.core import PRIVATE_NO_STORE, _configured, opened_storage
+from app.core.config import MIB, Settings
 from app.core.errors import (
     ConfigurationError,
     FileTooLargeError,
     FileTypeNotAllowedError,
     UpstreamError,
 )
+from app.core.wiring import wired
 from app.domain.enums import IntakeFileType
 from app.domain.intake_files import clean_filename, content_disposition, file_type
 from app.infra.storage.supabase import StorageError, SupabaseStorage, intake_storage_for
@@ -80,10 +80,7 @@ UploadField = Annotated[
 
 @lru_cache(maxsize=1)
 def _process_storage() -> SupabaseStorage:
-    storage = intake_storage_for(get_settings(), httpx.Client(timeout=UPLOAD_TIMEOUT))
-    if storage is None:
-        raise ConfigurationError("Supabase intake storage is not configured")
-    return storage
+    return opened_storage(intake_storage_for, "Supabase intake storage is not configured")
 
 
 def private_storage(request: Request) -> SupabaseStorage:
@@ -94,8 +91,7 @@ def private_storage(request: Request) -> SupabaseStorage:
     """
     if _configured(request).supabase_intake_bucket is None:
         raise ConfigurationError("SUPABASE_INTAKE_BUCKET is not set")
-    injected: SupabaseStorage | None = getattr(request.app.state, "intake_storage", None)
-    return injected or _process_storage()
+    return wired(request.app.state, "intake_storage", _process_storage)
 
 
 @dataclass(frozen=True, slots=True)

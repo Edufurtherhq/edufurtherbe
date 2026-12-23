@@ -13,11 +13,11 @@ and another test's `payments` row would otherwise count here.
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
-from tests.integration.test_mentor_status_log import make_user
+from tests.integration.helpers.mentor_status_log import make_user
 
 from app.infra.db.interest_store import waiting_for
+from conftest import execute_sql
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
@@ -30,13 +30,8 @@ async def a_person(engine: AsyncEngine, tag: str) -> UUID:
     return await make_user(engine, uuid4(), f"{tag}-{uuid4().hex[:6]}@example.com")
 
 
-async def run(engine: AsyncEngine, sql: str, **params: object) -> None:
-    async with engine.begin() as conn:
-        await conn.execute(text(sql), params)
-
-
 async def register(engine: AsyncEngine, user_id: UUID, feature: str) -> None:
-    await run(
+    await execute_sql(
         engine,
         "INSERT INTO feature_interest (user_id, feature) VALUES (:u, :f)",
         u=user_id,
@@ -51,7 +46,7 @@ async def recipients(engine: AsyncEngine, feature: str, limit: int = 100) -> lis
 
 async def stamp(engine: AsyncEngine, interest_ids: list[UUID]) -> None:
     """What a send does to a batch it enqueued, by the ids it was handed."""
-    await run(
+    await execute_sql(
         engine,
         "UPDATE feature_interest SET notified_at = now() WHERE id = ANY(:ids)",
         ids=interest_ids,
@@ -67,7 +62,7 @@ async def test_a_closed_account_is_not_contacted(db_engine: AsyncEngine) -> None
     await register(db_engine, stays, feature)
     await register(db_engine, leaves, feature)
 
-    await run(db_engine, "UPDATE users SET deleted_at = now() WHERE id = :u", u=leaves)
+    await execute_sql(db_engine, "UPDATE users SET deleted_at = now() WHERE id = :u", u=leaves)
 
     assert await recipients(db_engine, feature) == [stays]
 
@@ -80,7 +75,7 @@ async def test_somebody_already_told_is_not_told_again(db_engine: AsyncEngine) -
     await register(db_engine, told, feature)
     await register(db_engine, waiting, feature)
 
-    await run(
+    await execute_sql(
         db_engine,
         "UPDATE feature_interest SET notified_at = now() WHERE user_id = :u AND feature = :f",
         u=told,
@@ -115,7 +110,7 @@ async def test_stamping_each_batch_walks_everyone_once(db_engine: AsyncEngine) -
     being paged past, so no cursor or offset can skip anybody."""
     feature = a_feature()
     people = [await a_person(db_engine, f"batch{n}") for n in range(3)]
-    await run(
+    await execute_sql(
         db_engine,
         "INSERT INTO feature_interest (user_id, feature) "
         "SELECT unnest(CAST(:people AS uuid[])), :f",

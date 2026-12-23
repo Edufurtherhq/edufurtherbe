@@ -15,9 +15,9 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.factories import make_public_mentor, token_for
-from tests.integration.test_api_profile_owner_edits import a_user, pointers
-from tests.integration.test_api_writes import url
-from tests.integration.test_mentor_owner_view import a_stranger
+from tests.integration.helpers.api_profile_owner_edits import a_user, pointers
+from tests.integration.helpers.api_writes import url
+from tests.integration.helpers.mentor_owner_view import a_stranger
 
 pytestmark = [pytest.mark.db, pytest.mark.anyio]
 

@@ -66,8 +66,8 @@ and names every gap at once until all of these are set (decision 238,
 | Also checked | `CORS_ORIGINS` non-empty; `EDUFURTHER_DEBUG` off |
 
 `DAILY_WEBHOOK_SECRET` is in the list, so the app will not start in production
-until step 6 has a secret. **Owner to confirm:** whether to register the webhook
-before the first deploy, or set the secret first and register straight after.
+until it is set. Set it first and register the webhook straight after (step 6):
+Daily tests the endpoint as it registers, so the app must already be up.
 
 `DATABASE_URL`: statement and lock timeouts are applied as a plain `SET`, which
 works on a direct connection or a session-mode pooler, **not** the transaction
@@ -166,17 +166,26 @@ never changes QStash.
 
 ## 6. Register the Daily webhook (#405)
 
-1. In Daily, register a webhook to `POST {PUBLIC_BASE_URL}/api/v1/callbacks/daily`
-   (`src/app/api/routes/callbacks.py`).
-2. Set `DAILY_WEBHOOK_SECRET` on Railway to the HMAC secret Daily issues:
-   base64, at least 16 bytes (validator in `src/app/core/config.py`).
-3. Verify live presence: two accounts join one EduFurther video session. Within
+Production and staging are **separate Daily domains**, each with its own
+`DAILY_API_KEY`, webhook and secret.
+
+1. Make the secret ourselves: `openssl rand -base64 32` (base64, at least 16
+   bytes; validator in `src/app/core/config.py`). Set it on Railway as
+   `DAILY_WEBHOOK_SECRET` and wait for the deploy.
+2. Register the webhook with that environment's `DAILY_API_KEY`, passing **our**
+   secret as `hmac`: `POST https://api.daily.co/v1/webhooks` with
+   `{"url": "{PUBLIC_BASE_URL}/api/v1/callbacks/daily", "eventTypes":
+   ["participant.joined", "participant.left"], "hmac": "<the secret>"}`.
+   As it registers, Daily sends a signed test delivery and needs a `200`: without
+   our `hmac` it signs with a secret we do not hold, we answer `401`, and no
+   webhook is created (seen on staging, 2026-12-23).
+3. Check `GET https://api.daily.co/v1/webhooks` lists it `ACTIVE` with
+   `failedCount` 0.
+4. Verify live presence: two accounts join one EduFurther video session. Within
    about 15 seconds each sees the other as "Here now" on `/sessions/{id}`, a
    `session_room_stays` row appears, and its `left_at` fills in when one leaves.
-   Staging never had the webhook (0 stays ever on dev, so its join page shows
-   "Not in the call yet" for both); the owner chose to turn it on at cutover only.
-4. Close #405. The Daily account is shared with the legacy app (#405), so this
-   is a cutover step, not earlier.
+   Production's webhook has been live since 2026-11-07, staging's since
+   2026-12-23.
 
 ## 7. Lock the origin to the front end (#426)
 

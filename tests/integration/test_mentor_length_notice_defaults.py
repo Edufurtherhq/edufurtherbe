@@ -22,10 +22,10 @@ from sqlalchemy import Column, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from sqlalchemy.sql import visitors
 from tests.integration.factories import add_session_type
-from tests.integration.test_api_booking import a_bookable_offering, a_mentee, first_slot, key
-from tests.integration.test_api_booking import body as booking
-from tests.integration.test_api_me_session_type_writes import URL, as_mentor, body
-from tests.integration.test_booking_window_break import NOW, at, mentor_with_hours
+from tests.integration.helpers.api_booking import a_bookable_offering, a_mentee, first_slot, key
+from tests.integration.helpers.api_booking import body as booking
+from tests.integration.helpers.api_me_session_type_writes import URL, as_mentor, body
+from tests.integration.helpers.booking_window_break import NOW, at, mentor_with_hours
 
 from app.infra.db.slot_store import list_slots
 from conftest import PLATFORM_WINDOW, api_token, bearer

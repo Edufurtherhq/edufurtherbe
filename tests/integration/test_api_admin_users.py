@@ -17,8 +17,8 @@ import httpx
 import pytest
 from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
-from tests.integration.test_api_admin_credit_reads import an_admin
-from tests.integration.test_api_admin_credits import a_user
+from tests.integration.helpers.api_admin_credit_reads import an_admin
+from tests.integration.helpers.api_admin_credits import a_user
 
 from app.api.schemas.admin_users import PAGE_SIZE
 from app.api.schemas.common import MAX_QUERY_LENGTH, encode_cursor, encode_id_cursor

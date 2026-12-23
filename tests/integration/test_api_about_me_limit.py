@@ -10,8 +10,8 @@ import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.integration.test_api_profile_owner_edits import a_user, pointers
-from tests.integration.test_api_writes import url
+from tests.integration.helpers.api_profile_owner_edits import a_user, pointers
+from tests.integration.helpers.api_writes import url
 
 from app.domain.profile_text import ABOUT_ME_MAX_LENGTH
 

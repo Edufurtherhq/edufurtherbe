@@ -7,7 +7,7 @@ imported from there, not copied.
 
 import pytest
 from alembic import command
-from tests.integration.test_migrations import (
+from tests.integration.helpers.migrations import (
     MENTOR_WITH_OFFERING,
     ConfigFactory,
     MigrateTo,

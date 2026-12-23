@@ -19,7 +19,7 @@ import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.integration.test_api_me_credits import (
+from tests.integration.helpers.api_me_credits import (
     credits_of,
     onboard,
     seed_mentee,

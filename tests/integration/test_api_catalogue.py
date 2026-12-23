@@ -18,9 +18,10 @@ from uuid import UUID
 import httpx
 import pytest
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.domain.goals import FIELD_OF_STUDY_SUGGESTIONS
+from app.infra.db.catalogue_store import list_lookup
 from conftest import add_user
 
 pytestmark = pytest.mark.db
@@ -613,3 +614,22 @@ async def test_the_prefix_index_exists_in_the_database(db_engine: AsyncEngine) -
     assert definition is not None, "the migration did not create the prefix index"
     assert "lower(name)" in definition
     assert "text_pattern_ops" in definition
+
+
+@pytest.mark.asyncio
+async def test_a_wildcard_in_the_term_does_not_rank_a_later_match_as_a_prefix(
+    db_engine: AsyncEngine,
+) -> None:
+    """The ranking escapes the term as the filter does: read as wildcards,
+    `q_z` made "QAZ q_z" a prefix match and put it above the real one."""
+    async with AsyncSession(db_engine) as session:
+        await session.execute(
+            text(
+                "INSERT INTO languages (code_639_3, display_name) "
+                "VALUES ('qty', 'QAZ q_z'), ('qtz', 'q_z zebra')"
+            )
+        )
+        rows, _ = await list_lookup(session, "languages", q="q_z", limit=5)
+        await session.rollback()
+
+    assert [row["display_name"] for row in rows] == ["q_z zebra", "QAZ q_z"]

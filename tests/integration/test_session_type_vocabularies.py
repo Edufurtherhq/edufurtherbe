@@ -20,33 +20,15 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.integration.factories import add_session_type, make_public_mentor, token_for
+from tests.integration.factories import add_session_type, make_public_mentor
+from tests.integration.helpers.api_me_session_type_writes import as_mentor
+from tests.integration.helpers.session_type_vocabularies import offering_id
 
 from conftest import api_token, bearer
-
-
-async def offering_id(engine: AsyncEngine, slug: str) -> str:
-    """The catalogue id a `LookupRef` carries, so a form can write it back."""
-    async with engine.connect() as conn:
-        return str(
-            (
-                await conn.execute(
-                    text("SELECT id FROM service_offerings WHERE slug = :s"), {"s": slug}
-                )
-            ).scalar_one()
-        )
-
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
 URL = "/api/v1/me/session-types"
-
-
-async def as_mentor(engine: AsyncEngine, tag: str) -> tuple[UUID, UUID]:
-    mentor = await make_public_mentor(engine, tag)
-    auth_id = uuid4()
-    await token_for(engine, mentor, auth_id=auth_id)
-    return mentor, auth_id
 
 
 async def write_stage(

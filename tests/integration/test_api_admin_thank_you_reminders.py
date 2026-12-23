@@ -20,8 +20,8 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.integration.test_api_admin_credit_reads import an_admin
-from tests.integration.test_api_admin_credits import a_user
+from tests.integration.helpers.api_admin_credit_reads import an_admin
+from tests.integration.helpers.api_admin_credits import a_user
 from tests.integration.thank_you_fakes import (  # noqa: F401 - wired_fixture is a fixture
     AUDIENCE_ID,
     Invite,

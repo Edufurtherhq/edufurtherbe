@@ -6,7 +6,7 @@ Split from `test_migrations.py` by area, as the file-size limit asks
 
 import pytest
 from alembic import command
-from tests.integration.test_migrations import ConfigFactory, MigrateTo, scalar
+from tests.integration.helpers.migrations import ConfigFactory, MigrateTo, scalar
 
 pytestmark = pytest.mark.db
 

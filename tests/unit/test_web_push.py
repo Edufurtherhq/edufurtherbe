@@ -6,7 +6,6 @@ decrypt with them, so a payload the browser could not read fails here.
 
 from __future__ import annotations
 
-import base64
 import datetime as dt
 import os
 from typing import Any
@@ -17,7 +16,7 @@ import jwt
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
-from tests.unit.test_push_config import vapid_pair
+from tests.unit.helpers.push_config import _b64, vapid_pair
 
 from app.core.config import Settings, base64url_bytes
 from app.infra.clients.web_push import (
@@ -31,10 +30,6 @@ from app.infra.clients.web_push import (
 ENDPOINT = "https://fcm.googleapis.com/fcm/send/abc"
 SUBJECT = "mailto:ops@example.test"
 TTL = dt.timedelta(days=1)
-
-
-def _b64(data: bytes) -> str:
-    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
 
 
 class Browser:

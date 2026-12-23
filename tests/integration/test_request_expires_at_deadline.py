@@ -17,12 +17,12 @@ import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.integration.test_api_reminder_callback import (
+from tests.integration.helpers.api_reminder_callback import (
     a_pending_request,
     believing_client,
     fire,
 )
-from tests.integration.test_api_session_reminders import wire
+from tests.integration.helpers.api_session_reminders import wire
 
 from app.domain.sessions import EXPIRY_GRACE, EXPIRY_KIND
 

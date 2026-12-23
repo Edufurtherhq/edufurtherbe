@@ -94,29 +94,29 @@ def plus_guard(entry: str) -> Any:
 @pytest.mark.parametrize(
     "candidate",
     [
-        "theproductlog@gmail.com",
-        "theproductlog+mentor1@gmail.com",
-        "THEPRODUCTLOG+X@GMAIL.COM",
-        " theproductlog+a+b@gmail.com ",  # cut at the first "+"
+        "ada@gmail.com",
+        "ada+mentor1@gmail.com",
+        "ADA+X@GMAIL.COM",
+        " ada+a+b@gmail.com ",  # cut at the first "+"
     ],
 )
 def test_a_listed_address_also_passes_its_plus_variants(candidate: str) -> None:
     """Owner, 2026-12-03: one listed inbox, any number of staging accounts."""
-    assert plus_guard("theproductlog@gmail.com")(candidate)
+    assert plus_guard("ada@gmail.com")(candidate)
 
 
 @pytest.mark.parametrize(
     "candidate",
     [
-        "theproductlogx@gmail.com",
-        "theproductlog+a@other.com",
-        "other+theproductlog@gmail.com",
-        "the.productlog@gmail.com",  # no Gmail dot-folding
-        "theproductlog+a@gmail.com.evil.example",
+        "adax@gmail.com",
+        "ada+a@other.com",
+        "other+ada@gmail.com",
+        "a.da@gmail.com",  # no Gmail dot-folding
+        "ada+a@gmail.com.evil.example",
     ],
 )
 def test_a_plus_variant_must_match_the_entry_exactly_otherwise(candidate: str) -> None:
-    assert not plus_guard("theproductlog@gmail.com")(candidate)
+    assert not plus_guard("ada@gmail.com")(candidate)
 
 
 @pytest.mark.parametrize("candidate", ["a+foo@evil.com@x.com", "a@evil.com@x.com", "a+foo"])

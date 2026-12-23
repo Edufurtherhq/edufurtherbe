@@ -8,10 +8,10 @@ from uuid import UUID
 import httpx
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.integration.application_factories import an_admin, make_applicant, run_sql
+from tests.integration.application_factories import an_admin, make_applicant
 from tests.integration.factories import make_public_mentor, token_for
 
-from conftest import bearer
+from conftest import bearer, execute_sql
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
@@ -50,7 +50,7 @@ async def test_only_an_approved_mentor_has_an_approval_to_see(
     api_client: httpx.AsyncClient, db_engine: AsyncEngine, status: str
 ) -> None:
     mentor = await make_applicant(db_engine, f"seen-{status}")
-    await run_sql(
+    await execute_sql(
         db_engine,
         "UPDATE mentor_profiles SET approval_status = :s WHERE user_id = :u",
         {"s": status, "u": mentor},
@@ -89,7 +89,7 @@ async def test_approved_seen_without_a_mentor_profile_is_a_404(
     api_client: httpx.AsyncClient, db_engine: AsyncEngine
 ) -> None:
     mentor = await make_public_mentor(db_engine, "seen-gone")
-    await run_sql(
+    await execute_sql(
         db_engine, "UPDATE mentor_profiles SET deleted_at = now() WHERE user_id = :u", {"u": mentor}
     )
 
@@ -115,7 +115,7 @@ async def test_the_queue_lists_submitted_applications_oldest_submission_first(
     earlier = await make_applicant(db_engine, "queue-earlier")
     draft = await make_applicant(db_engine, "queue-draft")
     for mentor, at in ((later, "2026-10-02T00:00:00Z"), (earlier, "2026-10-01T00:00:00Z")):
-        await run_sql(
+        await execute_sql(
             db_engine,
             "UPDATE mentor_profiles SET submitted_at = CAST(:at AS text)::timestamptz "
             "WHERE user_id = :u",

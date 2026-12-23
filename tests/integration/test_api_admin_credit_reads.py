@@ -16,16 +16,26 @@ import httpx
 import pytest
 from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
-from tests.integration.test_api_admin_credits import a_user, grant
-from tests.integration.test_api_attendance import a_confirmed_session
-from tests.integration.test_api_cancellation_refunds import cancel
-from tests.integration.test_api_sessions import make_session
+from tests.integration.helpers.api_admin_credit_reads import an_admin
+from tests.integration.helpers.api_admin_credits import a_user, grant
+from tests.integration.helpers.api_attendance import a_confirmed_session
+from tests.integration.helpers.api_cancellation_refunds import cancel
+from tests.integration.helpers.api_sessions import make_session
 
 from app.core.config import Settings
 from app.domain.credit_log import ENTRY_KINDS, FILTER_KINDS
 from app.domain.credits import credit_ladder
 from app.infra.db.credit_log import credit_entries
-from conftest import TEST_CREDITS, add_lot, add_user, api_token, bearer, fund, move_credits
+from conftest import (
+    TEST_CREDITS,
+    add_lot,
+    add_user,
+    api_token,
+    bearer,
+    fund,
+    grant_admin,
+    move_credits,
+)
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
@@ -36,12 +46,6 @@ RULES = "/api/v1/admin/credit-rules"
 
 def credits_of(user_id: UUID) -> str:
     return f"{MENTEES}/{user_id}/credits"
-
-
-async def an_admin(engine: AsyncEngine, role: str = "limited_access") -> dict[str, str]:
-    auth = uuid4()
-    await a_user(engine, auth, role=role)
-    return bearer(api_token(auth))
 
 
 async def a_mentee(
@@ -323,16 +327,10 @@ async def test_an_admin_grant_names_its_admin_and_note_and_its_expiry_does_not(
 ) -> None:
     admin_auth = uuid4()
     async with db_engine.begin() as conn:
-        await add_user(
+        admin = await add_user(
             conn, "kemi@example.test", auth_id=admin_auth, first_name="Kemi", last_name="Ade"
         )
-        await conn.execute(
-            text(
-                "INSERT INTO admin_users (user_id, admin_role) "
-                "SELECT id, 'limited_access' FROM users WHERE auth_id = :a"
-            ),
-            {"a": admin_auth},
-        )
+        await grant_admin(conn, admin, "limited_access")
     mentee = await a_mentee(db_engine, "granted@example.test")
     granted = await grant(api_client, admin_auth, [mentee], quantity=2, note="Goodwill")
     assert granted.status_code == 200, granted.text

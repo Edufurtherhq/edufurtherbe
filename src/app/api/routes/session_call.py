@@ -23,8 +23,11 @@ __all__ = ["router"]
 
 router = APIRouter(prefix="/api/v1", tags=["sessions"])
 
+
 #: The call page's limit, in words, from the constants that enforce it.
-_LIMIT = f"{CALL_PAGE_REQUESTS_PER_WINDOW} in {CALL_PAGE_WINDOW_SECONDS:g} seconds"
+def _limit(what: str) -> str:
+    return f"{CALL_PAGE_REQUESTS_PER_WINDOW} {what} in {CALL_PAGE_WINDOW_SECONDS:g} seconds"
+
 
 _PARTY: dict[int | str, dict[str, str]] = {
     status.HTTP_401_UNAUTHORIZED: DOOR_RESPONSES[status.HTTP_401_UNAUTHORIZED],
@@ -43,13 +46,13 @@ CALL_TOKEN_RESPONSES: dict[int | str, dict[str, Any]] = {
             "to Meet, whose way in is `/door`."
         )
     },
-    **rate_limited(f"over {_LIMIT} tokens."),
+    **rate_limited(f"over {_limit('tokens')}."),
     status.HTTP_502_BAD_GATEWAY: {"description": "Daily could not issue a token. Try again."},
 }
 
 CALL_REPORT_RESPONSES: dict[int | str, dict[str, Any]] = {
     **_PARTY,
-    **rate_limited(f"over {_LIMIT} reports."),
+    **rate_limited(f"over {_limit('reports')}."),
 }
 
 
@@ -67,7 +70,7 @@ CALL_REPORT_RESPONSES: dict[int | str, dict[str, Any]] = {
         "when the door closes; the mentor's carries owner rights. A new "
         "attempt clears your own blocked-camera report: report it again if it "
         "is still blocked. "
-        f"At most {_LIMIT}. "
+        f"At most {_limit('tokens')}. "
         "`Cache-Control: private, no-store`."
     ),
     response_model=CallTokenRead,
@@ -96,7 +99,7 @@ async def read_call_token(token: CallTokenDep, response: Response) -> CallTokenR
         "seeing you in the room would; a later failure raises trouble again. "
         "`left` changes nothing. "
         "Kept only while arrivals are open on a confirmed Daily session; "
-        f"outside that it is logged and nothing is stored. At most {_LIMIT}."
+        f"outside that it is logged and nothing is stored. At most {_limit('reports')}."
     ),
     status_code=status.HTTP_204_NO_CONTENT,
     responses=CALL_REPORT_RESPONSES,

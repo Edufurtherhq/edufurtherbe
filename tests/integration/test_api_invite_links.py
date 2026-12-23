@@ -13,19 +13,26 @@ handle somebody just dropped, and two requests racing for one row.
 import asyncio
 import re
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import httpx
 import pytest
-from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
-from tests.integration.test_api_referrals import (
-    CLAIM,
-    COMPLETE,
+from tests.integration.helpers.api_credit_refunds import balance_of
+from tests.integration.helpers.api_invite_links import (
+    LINK,
+    claim,
+    complete,
+    create_link,
+    link_code,
+    pick,
+    scalar,
+    user_id_of,
+    users,
+)
+from tests.integration.helpers.api_referrals import (
     REFERRALS,
-    balance_of,
     invite,
-    seed,
     unlocks_of,
 )
 
@@ -36,11 +43,10 @@ from app.domain.referrals import MAX_CODE_LENGTH, RETIRED_CODE_HOLD, claim_windo
 from app.infra.db import invite_links
 from app.infra.db.invite_links import pick_handle
 from app.infra.db.referral_writer import claim_referral
-from conftest import api_token, bearer
+from conftest import api_token, bearer, execute_sql
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
-LINK = "/api/v1/me/invite-link"
 LOOKUP = "/api/v1/invites/{code}"
 NO_STORE = "private, no-store"
 #: The landing lookup's one answer for every code nobody can join through.
@@ -49,59 +55,8 @@ NOBODY = {"inviter": None}
 WINDOW = claim_window(Settings(_env_file=None, invite_claim_window_hours=168))  # type: ignore[call-arg]
 
 
-async def create_link(client: httpx.AsyncClient, auth_id: UUID) -> httpx.Response:
-    return await client.post(LINK, headers=bearer(api_token(auth_id)))
-
-
-async def link_code(client: httpx.AsyncClient, auth_id: UUID) -> str:
-    return str((await create_link(client, auth_id)).json()["code"])
-
-
-async def pick(client: httpx.AsyncClient, auth_id: UUID, handle: str) -> httpx.Response:
-    return await client.put(LINK, json={"code": handle}, headers=bearer(api_token(auth_id)))
-
-
-async def claim(client: httpx.AsyncClient, auth_id: UUID, code: str) -> httpx.Response:
-    return await client.post(CLAIM, json={"code": code}, headers=bearer(api_token(auth_id)))
-
-
-async def complete(client: httpx.AsyncClient, auth_id: UUID) -> httpx.Response:
-    return await client.post(COMPLETE, headers=bearer(api_token(auth_id)))
-
-
 async def lookup(client: httpx.AsyncClient, code: str, **kwargs: Any) -> httpx.Response:
     return await client.get(LOOKUP.format(code=code), **kwargs)
-
-
-async def users(engine: AsyncEngine, n: int, *, complete: bool = True) -> list[UUID]:
-    """``n`` signed-up users; returns their auth ids."""
-    ids = [uuid4() for _ in range(n)]
-    for auth_id in ids:
-        await seed(engine, auth_id, complete=complete)
-    return ids
-
-
-async def user_id_of(engine: AsyncEngine, auth_id: UUID) -> UUID:
-    async with engine.begin() as conn:
-        return UUID(
-            str(
-                (
-                    await conn.execute(
-                        text("SELECT id FROM users WHERE auth_id = :a"), {"a": auth_id}
-                    )
-                ).scalar_one()
-            )
-        )
-
-
-async def execute(engine: AsyncEngine, sql: str, **params: Any) -> None:
-    async with engine.begin() as conn:
-        await conn.execute(text(sql), params)
-
-
-async def scalar(engine: AsyncEngine, sql: str, **params: Any) -> Any:
-    async with engine.begin() as conn:
-        return (await conn.execute(text(sql), params)).scalar_one()
 
 
 # --------------------------------------------------------------------------
@@ -242,7 +197,7 @@ async def test_a_handle_equal_to_a_single_use_code_is_refused(
     referrals first, so the handle could never be reached either."""
     referrer, picker = await users(db_engine, 2)
     referrer_id = await user_id_of(db_engine, referrer)
-    await execute(
+    await execute_sql(
         db_engine,
         "INSERT INTO referrals (referrer_id, code) VALUES (:r, 'single-use-code')",
         r=referrer_id,
@@ -275,7 +230,7 @@ async def test_the_owner_may_take_their_retired_handle_back(
 
 
 async def _age_retirement(engine: AsyncEngine, code: str, age: Any) -> None:
-    await execute(
+    await execute_sql(
         engine,
         "UPDATE invite_link_retired_codes "
         "SET created_at = now() - CAST(:age AS interval) WHERE code = :c",
@@ -508,7 +463,7 @@ async def test_a_deleted_owner_s_link_cannot_be_claimed(
 ) -> None:
     owner, arrival = await users(db_engine, 2, complete=False)
     code = await link_code(api_client, owner)
-    await execute(db_engine, "UPDATE users SET deleted_at = now() WHERE auth_id = :a", a=owner)
+    await execute_sql(db_engine, "UPDATE users SET deleted_at = now() WHERE auth_id = :a", a=owner)
 
     assert (await claim(api_client, arrival, code)).status_code == 404
 
@@ -607,7 +562,9 @@ async def test_a_deleted_referrer_s_single_use_code_cannot_be_claimed(
     """Claim and the landing lookup agree: a deleted inviter is not found."""
     referrer, arrival = await users(db_engine, 2, complete=False)
     code = (await invite(api_client, referrer)).json()["code"]
-    await execute(db_engine, "UPDATE users SET deleted_at = now() WHERE auth_id = :a", a=referrer)
+    await execute_sql(
+        db_engine, "UPDATE users SET deleted_at = now() WHERE auth_id = :a", a=referrer
+    )
 
     assert (await claim(api_client, arrival, code)).status_code == 404
 
@@ -715,13 +672,13 @@ async def test_an_arrival_who_finished_first_qualifies_at_the_claim(
 
 async def _named(engine: AsyncEngine, auth_id: UUID, first: str, avatar: str | None) -> None:
     user_id = await user_id_of(engine, auth_id)
-    await execute(
+    await execute_sql(
         engine,
         "UPDATE users SET first_name = :f, last_name = 'Secret' WHERE id = :u",
         f=first,
         u=user_id,
     )
-    await execute(
+    await execute_sql(
         engine, "UPDATE user_profiles SET avatar_url = :a WHERE user_id = :u", a=avatar, u=user_id
     )
 
@@ -790,7 +747,7 @@ async def test_a_deleted_inviter_is_nobody(
 ) -> None:
     (owner,) = await users(db_engine, 1)
     code = await link_code(api_client, owner)
-    await execute(db_engine, "UPDATE users SET deleted_at = now() WHERE auth_id = :a", a=owner)
+    await execute_sql(db_engine, "UPDATE users SET deleted_at = now() WHERE auth_id = :a", a=owner)
 
     assert (await lookup(api_client, code)).json() == NOBODY
 
@@ -868,7 +825,7 @@ async def test_a_default_code_clashing_with_anything_taken_is_redrawn(
     await pick(api_client, holder, "clash-aaaa")
     await pick(api_client, retirer, "clash-bbbb")
     await pick(api_client, retirer, "moved-away")
-    await execute(
+    await execute_sql(
         db_engine,
         "INSERT INTO referrals (referrer_id, code) VALUES (:r, 'clash-cccc')",
         r=await user_id_of(db_engine, referrer),

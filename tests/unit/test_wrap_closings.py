@@ -5,8 +5,8 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
-from tests.unit.test_wrap_content import LETTER, MENTOR, a_file, refused
-from tests.unit.test_wrap_scenes import ACTIVE, GOODNESS, LIGHT, MUHAMMAD, REVIEW
+from tests.unit.helpers.wrap_content import LETTER, MENTOR, a_file, refused
+from tests.unit.helpers.wrap_scenes import ACTIVE, GOODNESS, LIGHT, MUHAMMAD, REVIEW
 
 from app.domain.wrap_badges import WORDSMITH_ARCHETYPE, activity_badge, day_badge, joining_badge
 from app.domain.wrap_closings import BODY_MAX_WORDS, RETURNING_FROM, Closing, earned, fitted

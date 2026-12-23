@@ -17,8 +17,8 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.factories import add_session_type
-from tests.integration.test_api_admin import make_user
-from tests.integration.test_api_me_session_type_writes import URL, as_mentee, as_mentor, body
+from tests.integration.helpers.api_admin import make_user
+from tests.integration.helpers.api_me_session_type_writes import URL, as_mentee, as_mentor, body
 
 from app.domain.session_type_limit import DEFAULT_SESSION_TYPE_LIMIT, SESSION_TYPE_LIMIT_CEILING
 from conftest import api_token, bearer

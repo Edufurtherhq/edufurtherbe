@@ -16,7 +16,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.factories import add_education
 
-from conftest import add_user, api_token, bearer
+from conftest import add_user, api_token, bearer, grant_admin
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
@@ -37,10 +37,7 @@ async def a_user(
             timezone="Africa/Lagos",
         )
         if admin is not None:
-            await conn.execute(
-                text("INSERT INTO admin_users (user_id, admin_role) VALUES (:u, :r)"),
-                {"u": user_id, "r": admin},
-            )
+            await grant_admin(conn, user_id, admin)
         return UUID(str(user_id))
 
 

@@ -11,8 +11,8 @@ control** (one is the mentor, one is the mentee).
 
 ## Measured results
 
-Run against real accounts on 2026-08-16. Consent as `digitalcontent31@gmail.com`,
-invitee `edufurtherlearning@gmail.com`.
+Run against real accounts on 2026-08-16. Consent as the owner's
+personal Gmail, invitee the platform's own Gmail account.
 
 | Question | Answer |
 |---|---|
@@ -244,7 +244,7 @@ That is a materially smaller onboarding requirement than the original design.
 guests, and patches a Meet on 20 seconds later the way #384 does
 (`conferenceDataVersion=1`, `sendUpdates=none`). `--meet-at-creation` is the
 control, with the Meet made at insert as before. Events were created as
-`edufurtherlearning@gmail.com`.
+the platform's own Gmail account.
 
 | Question | Answer |
 |---|---|
@@ -261,10 +261,10 @@ the event, or one still being made, is used rather than requested again.
 door) is the only way to it. That is #384's whole aim.
 
 **Plus-addresses knock, before #384 as much as after it.** Guests invited as
-`theproductlog+27@` and `+32@` were asked to wait, and so were they on the
+`+27` and `+32` aliases of a Gmail account were asked to wait, and so were they on the
 control. The bypass is keyed to the invited address, and a `+` alias is not a
 Google account: Meet sees the base account, which was not invited.
 
 **The first run measured nothing about guests.** It invited
-`edufurtherlearning@gmail.com`, which is the creating account. Confirm the
+the platform's own Gmail account, which is the creating account. Confirm the
 creator (`events.list` → `creator.email`) before reading a result.

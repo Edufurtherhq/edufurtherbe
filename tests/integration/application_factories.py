@@ -13,6 +13,8 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.factories import add_availability, add_session_type, make_public_mentor
 
+from conftest import grant_admin
+
 
 async def complete_application(engine: AsyncEngine, mentor: UUID) -> None:
     """Fill every item `missing_items` checks, on a mentor who already has a profile."""
@@ -67,17 +69,9 @@ async def make_applicant(engine: AsyncEngine, tag: str, *, complete: bool = True
     return mentor
 
 
-async def run_sql(engine: AsyncEngine, sql: str, params: dict[str, object]) -> None:
-    async with engine.begin() as conn:
-        await conn.execute(text(sql), params)
-
-
 async def an_admin(engine: AsyncEngine, tag: str) -> UUID:
     """A live `mentor_approval` admin, who can decide applications and is alerted."""
     admin = await make_public_mentor(engine, f"admin-{tag}")
-    await run_sql(
-        engine,
-        "INSERT INTO admin_users (user_id, admin_role) VALUES (:u, 'mentor_approval')",
-        {"u": admin},
-    )
+    async with engine.begin() as conn:
+        await grant_admin(conn, admin, "mentor_approval")
     return admin

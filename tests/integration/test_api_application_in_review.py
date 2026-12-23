@@ -16,11 +16,11 @@ import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.integration.application_factories import make_applicant, run_sql
+from tests.integration.application_factories import make_applicant
 from tests.integration.factories import token_for, until_blocked
 
 from app.infra.storage.supabase import SupabaseStorage
-from conftest import FakeStorage, bearer, image_bytes, storage_for
+from conftest import FakeStorage, bearer, execute_sql, image_bytes, storage_for
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
@@ -39,7 +39,7 @@ def api_storage(fake_storage: FakeStorage) -> SupabaseStorage:
 async def submitted(engine: AsyncEngine, tag: str) -> tuple[UUID, dict[str, str]]:
     """A complete application, submitted and pending."""
     mentor = await make_applicant(engine, tag)
-    await run_sql(
+    await execute_sql(
         engine, "UPDATE mentor_profiles SET submitted_at = now() WHERE user_id = :u", {"u": mentor}
     )
     return mentor, bearer(await token_for(engine, mentor))
@@ -173,7 +173,7 @@ async def test_a_clear_racing_a_submit_waits_for_it_and_is_refused(
     clear started meanwhile waits on it, then sees the application in review,
     instead of reading "draft" and landing after submit's help-area check."""
     mentor, auth = await submitted(db_engine, "rev-mp-race")
-    await run_sql(
+    await execute_sql(
         db_engine,
         "UPDATE mentor_profiles SET submitted_at = NULL WHERE user_id = :u",
         {"u": mentor},
@@ -204,7 +204,7 @@ async def test_a_draft_may_still_clear_its_help_areas(
     api_client: httpx.AsyncClient, db_engine: AsyncEngine
 ) -> None:
     mentor, auth = await submitted(db_engine, "rev-mp-draft")
-    await run_sql(
+    await execute_sql(
         db_engine,
         "UPDATE mentor_profiles SET submitted_at = NULL WHERE user_id = :u",
         {"u": mentor},
@@ -280,7 +280,7 @@ async def test_languages_change_while_in_review(
     """An omitted proficiency still keeps what is stored; a sent one replaces it."""
     mentor, auth = await submitted(db_engine, "rev-lang")
     english = str(await _language(db_engine, "English"))
-    await run_sql(
+    await execute_sql(
         db_engine,
         "INSERT INTO user_languages (user_id, language_id, proficiency, is_primary) "
         "VALUES (:u, :l, 'native', true)",
@@ -366,7 +366,7 @@ async def _upload_banner(
 async def _remove_banner(
     client: httpx.AsyncClient, engine: AsyncEngine, mentor: UUID, auth: dict[str, str]
 ) -> httpx.Response:
-    await run_sql(
+    await execute_sql(
         engine,
         "UPDATE user_profiles SET banner_url = 'https://cdn.example.test/b.png' WHERE user_id = :u",
         {"u": mentor},
@@ -503,7 +503,7 @@ async def test_an_invalid_value_is_a_422_in_review_too(
     pointer: str,
 ) -> None:
     mentor, auth = await submitted(db_engine, f"rev-422-{pointer.split('/')[1]}")
-    await run_sql(
+    await execute_sql(
         db_engine, "UPDATE user_profiles SET avatar_url = NULL WHERE user_id = :u", {"u": mentor}
     )
 

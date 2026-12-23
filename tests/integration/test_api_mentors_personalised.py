@@ -14,71 +14,26 @@ A signed-in mentor never sees themself, and `total` agrees with the pages.
 from __future__ import annotations
 
 import datetime as dt
-from uuid import UUID, uuid4
 
 import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.integration.factories import make_bookable_mentor, token_for
-from tests.integration.test_api_mentors import give_offering
+from tests.integration.factories import token_for
+from tests.integration.helpers.api_mentors_personalised import (
+    INTERVIEW,
+    URL,
+    a_mentee,
+    a_mentor,
+    listed,
+)
 
-from conftest import PLATFORM_WINDOW, add_user, api_token, bearer
+from conftest import PLATFORM_WINDOW, bearer
 
 pytestmark = [pytest.mark.db, pytest.mark.anyio]
 
-URL = "/api/v1/mentors"
-INTERVIEW = "interview-preparation"
 TESTS = "test-preparation"
 SCHOLARSHIPS = "scholarships-financial-aid"
-
-
-async def a_mentee(
-    engine: AsyncEngine, tag: str, goals: tuple[str, ...] = ()
-) -> tuple[UUID, dict[str, str]]:
-    """A signed-in mentee, with each slug in `goals` as a goal need."""
-    auth_id = uuid4()
-    async with engine.begin() as conn:
-        user = await add_user(
-            conn,
-            f"mentee-{tag}@example.com",
-            auth_id=auth_id,
-            primary_role="mentee",
-            timezone="UTC",
-        )
-        if goals:
-            await conn.execute(text("INSERT INTO mentee_goals (user_id) VALUES (:u)"), {"u": user})
-            for slug in goals:
-                await conn.execute(
-                    text(
-                        "INSERT INTO mentee_goal_needs (user_id, service_offering_id) "
-                        "SELECT :u, id FROM service_offerings WHERE slug = :s"
-                    ),
-                    {"u": user, "s": slug},
-                )
-    return user, bearer(api_token(auth_id))
-
-
-async def a_mentor(engine: AsyncEngine, tag: str, *offerings: str) -> UUID:
-    mentor = await make_bookable_mentor(engine, tag)
-    for slug in offerings:
-        await give_offering(engine, mentor, slug)
-    return mentor
-
-
-async def listed(
-    client: httpx.AsyncClient, headers: dict[str, str] | None = None, query: str = ""
-) -> list[str]:
-    """Every mentor id across every page, in order."""
-    ids: list[str] = []
-    cursor: str | None = None
-    while True:
-        page_query = f"?limit=2{query}" + (f"&cursor={cursor}" if cursor else "")
-        body = (await client.get(URL + page_query, headers=headers or {})).json()
-        ids += [row["id"] for row in body["data"]]
-        cursor = body["next_cursor"]
-        if cursor is None:
-            return ids
 
 
 async def test_mentors_covering_more_goals_come_first(

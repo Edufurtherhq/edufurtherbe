@@ -20,17 +20,12 @@ import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
+from tests.integration.helpers.first_sign_in import URL, token_for
 
 from conftest import add_user as add_user_row
 from conftest import api_token, bearer
 
 pytestmark = [pytest.mark.db, pytest.mark.anyio]
-
-URL = "/api/v1/me"
-
-
-def token_for(auth_id: UUID, email: str | None) -> dict[str, str]:
-    return bearer(api_token(auth_id, email=email))
 
 
 BY_AUTH_ID = text(

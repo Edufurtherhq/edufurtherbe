@@ -54,6 +54,7 @@ from app.core.errors import (
     NotFoundError,
     ValidationError,
 )
+from app.core.wiring import wired
 from app.domain.assets import AssetKind
 from app.domain.images import MAX_UPLOAD_BYTES, MAX_UPLOAD_MB
 from app.domain.member_sync import MEMBER_FIELDS
@@ -121,7 +122,6 @@ from app.infra.db.user_links import links_of
 # collision a reader resolves by scrolling, and the wrong one is a plausible
 # mistake rather than an obvious error — `bubble_id` shadowed a local the same
 # way in the M4 transform and raised `UnboundLocalError` far from the edit.
-from app.infra.storage.supabase import SupabaseStorage
 
 # --------------------------------------------------------------------------
 # Reads, bound here rather than in the routes
@@ -645,7 +645,7 @@ async def _store_image(
     # duration of a full-size round trip. This is what FastAPI does with a `def`
     # endpoint; the storage client stays synchronous because the asset migration
     # script uses the same class outside any event loop.
-    storage: SupabaseStorage = getattr(request.app.state, "storage", None) or get_storage()
+    storage = wired(request.app.state, "storage", get_storage)
     url, previous = await store_image(session, storage, kind, user_id, payload)
     await session.commit()
 
@@ -693,7 +693,7 @@ async def _removed_image(
     if previous is None:
         return
     try:
-        storage: SupabaseStorage = getattr(request.app.state, "storage", None) or get_storage()
+        storage = wired(request.app.state, "storage", get_storage)
     except ConfigurationError:
         return
     await release_image(session, storage, user_id, kind, previous)

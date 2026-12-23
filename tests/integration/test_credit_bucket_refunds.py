@@ -13,8 +13,8 @@ import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.integration.test_api_booking import a_bookable_offering, a_mentee
-from tests.integration.test_api_credit_refunds import mentor_token
+from tests.integration.helpers.api_booking import a_bookable_offering, a_mentee
+from tests.integration.helpers.api_credit_refunds import mentor_token
 
 from app.core.config import Settings
 from app.domain.credits import credit_ladder, end_of_month

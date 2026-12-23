@@ -33,7 +33,7 @@ from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 from tests.integration.factories import add_session_type, make_public_mentor, token_for
-from tests.integration.test_api_session_types import PUBLIC_FIELDS
+from tests.integration.helpers.api_session_types import PUBLIC_FIELDS
 
 from app.infra.db.session_type_store import _own_session_types, list_own_session_types
 from conftest import PLATFORM_WINDOW, add_user, bearer

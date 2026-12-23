@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import datetime as dt
-import hashlib
 import random
 import uuid
 from collections.abc import AsyncIterator
@@ -16,6 +15,7 @@ from scripts import wrap_edition as script
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from tests.integration.factories import add_session, applicant, approved
+from tests.integration.helpers.wrap_invites import unsubscribe
 
 from app.core.config import Settings
 from app.domain.messages import build_variables
@@ -23,6 +23,7 @@ from app.infra.db import wrap_email_state
 from app.infra.db.outbox import drain
 from app.infra.db.wrap_email_state import INVITE_KIND, REMINDER_KIND
 from app.infra.etl.cli import EXIT_OK, EXIT_REFUSED
+from conftest import grant_admin
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
@@ -127,11 +128,8 @@ async def people(engine: AsyncEngine, edition: Edition) -> dict[str, uuid.UUID]:
     }
     await add_session(engine, found["lettered"], starts_at=edition.start + dt.timedelta(hours=10))
     async with engine.begin() as conn:
-        await conn.execute(
-            # An admin grant is what makes an account internal (decision 329).
-            text("INSERT INTO admin_users (user_id, admin_role) VALUES (:u, 'super_admin')"),
-            {"u": found["internal"]},
-        )
+        # An admin grant is what makes an account internal (decision 329).
+        await grant_admin(conn, found["internal"])
     return found
 
 
@@ -151,21 +149,6 @@ async def test_a_dry_run_counts_and_queues_nothing(
     assert int(out["letter_mentors"]) == 1
     assert "@" not in "".join(out.values())
     assert await queued(db_engine, edition.key) == []
-
-
-async def unsubscribe(engine: AsyncEngine, user: uuid.UUID, choice: str = "unsubscribed") -> None:
-    """Record the mentor's latest Emailit choice (decision 381), an unsubscribe
-    unless told otherwise."""
-    async with engine.begin() as conn:
-        email = await conn.scalar(text("SELECT email FROM users WHERE id = :u"), {"u": user})
-        digest = hashlib.sha256(str(email).strip().lower().encode()).digest()
-        await conn.execute(
-            text(
-                "INSERT INTO marketing_choices (address_hash, choice, chosen_at) "
-                "VALUES (:h, :c, now())"
-            ),
-            {"h": digest, "c": choice},
-        )
 
 
 async def test_apply_invites_every_approved_mentor_once(

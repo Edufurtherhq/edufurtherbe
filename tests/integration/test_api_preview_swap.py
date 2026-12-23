@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -17,27 +17,31 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.api_routes import api_routes
 from tests.integration.factories import make_public_mentor
-from tests.integration.test_api_admin import make_user
-from tests.integration.test_api_preview_sessions import (
-    Admin,
-    a_user,
+from tests.integration.helpers.api_admin import make_user
+from tests.integration.helpers.api_preview_sessions import (
     age,
     an_admin,
     app_client,
     events,
     start,
 )
+from tests.integration.helpers.api_preview_swap import (
+    READ_ONLY,
+    assert_read_only,
+    blocked,
+    live_preview,
+    previewing,
+)
 
 from app.api.deps.core import PREVIEW_HEADER, get_current_user, optional_viewer
 from app.core.config import Settings
 from app.main import create_app
-from conftest import PROBLEM_JSON, api_token, bearer, client_for
+from conftest import PROBLEM_JSON, api_token, bearer, client_for, grant_admin
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
 ME = "/api/v1/me"
 ENDED = "/problems/preview-ended"
-READ_ONLY = "/problems/read-only-view-as"
 NOT_FOUND = "/problems/preview-not-found"
 
 #: Writes that resolve no caller, so a preview can never reach them: each
@@ -56,16 +60,6 @@ NO_CALLER = {
 }
 
 
-def previewing(admin: Admin, preview: str, token: str | None = None) -> dict[str, str]:
-    return bearer(token or admin.token) | {PREVIEW_HEADER: preview}
-
-
-async def live_preview(client: httpx.AsyncClient, engine: AsyncEngine) -> tuple[Admin, UUID, str]:
-    admin = await an_admin(engine)
-    user = await a_user(engine, role="mentee")
-    return admin, user, (await start(client, admin, user))["id"]
-
-
 async def preview_row(engine: AsyncEngine, preview: str) -> dict[str, Any]:
     async with engine.connect() as conn:
         row = await conn.execute(
@@ -76,29 +70,6 @@ async def preview_row(engine: AsyncEngine, preview: str) -> dict[str, Any]:
             {"p": preview},
         )
         return dict(row.mappings().one())
-
-
-async def blocked(engine: AsyncEngine, preview: str) -> list[tuple[str, str]]:
-    async with engine.connect() as conn:
-        rows = await conn.execute(
-            text(
-                "SELECT method, endpoint FROM preview_events "
-                "WHERE session_id = :s AND kind = 'blocked_write' ORDER BY created_at, id"
-            ),
-            {"s": preview},
-        )
-        return [(row.method, row.endpoint) for row in rows]
-
-
-def assert_read_only(response: httpx.Response) -> None:
-    assert response.status_code == 403, response.text
-    assert response.headers["content-type"].startswith(PROBLEM_JSON)
-    body = response.json()
-    assert (body["type"], body["title"], body["code"]) == (
-        READ_ONLY,
-        "Read only",
-        "read_only_view_as",
-    )
 
 
 def assert_preview_not_found(response: httpx.Response) -> None:
@@ -148,10 +119,7 @@ async def test_a_target_given_a_grant_since_is_still_served_without_it(
     async with app_client(db_engine) as client:
         admin, user, preview = await live_preview(client, db_engine)
         async with db_engine.begin() as conn:
-            await conn.execute(
-                text("INSERT INTO admin_users (user_id, admin_role) VALUES (:u, 'super_admin')"),
-                {"u": user},
-            )
+            await grant_admin(conn, user)
 
         me = await client.get(ME, headers=previewing(admin, preview))
         admin_route = await client.get(

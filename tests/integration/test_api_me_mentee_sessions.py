@@ -9,36 +9,15 @@ one that must.
 
 from __future__ import annotations
 
-from uuid import UUID, uuid4
-
 import httpx
 import pytest
-from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.integration.factories import add_session, make_bookable_mentor, mentee_of, token_for
-
-from conftest import bearer
+from tests.integration.factories import add_session, make_bookable_mentor, mentee_of
+from tests.integration.helpers.api_me_mentee_sessions import sign_in
 
 pytestmark = [pytest.mark.db, pytest.mark.anyio]
 
 URL = "/api/v1/me"
-
-
-async def sign_in(engine: AsyncEngine, user: UUID) -> dict[str, str]:
-    """Give an existing user a login, and return the header that uses it.
-
-    The address is replaced too: the factories use `@example.test`, which `/me`
-    refuses to serialise as a reserved domain — they were written for public
-    reads, where nobody signs in.
-    """
-    auth_id = uuid4()
-    token = await token_for(engine, user, auth_id=auth_id)
-    async with engine.begin() as conn:
-        await conn.execute(
-            text("UPDATE users SET email = :e WHERE id = :u"),
-            {"e": f"{auth_id}@example.com", "u": user},
-        )
-    return bearer(token)
 
 
 async def count(client: httpx.AsyncClient, headers: dict[str, str]) -> object:

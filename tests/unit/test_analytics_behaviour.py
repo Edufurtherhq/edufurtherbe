@@ -9,7 +9,6 @@ import logging
 import re
 from collections.abc import Callable, Iterator
 from typing import Any
-from uuid import UUID
 
 import httpx
 import pytest
@@ -24,6 +23,7 @@ from tests.posthog_fakes import (
     posthog_reader,
     rows,
 )
+from tests.unit.helpers.analytics_behaviour import ADMIN, INTERNAL, LEFT_OUT, WINDOW, person
 
 from app.core.config import Settings, env_key
 from app.core.errors import AnalyticsUpstreamError, AnalyticsWindowError, NotFoundError
@@ -57,15 +57,8 @@ from app.infra.clients.posthog_reader import (
     replay_url_for,
 )
 
-WINDOW = Window(
-    since=dt.datetime(2026, 11, 1, tzinfo=dt.UTC), until=dt.datetime(2026, 11, 8, tzinfo=dt.UTC)
-)
 SINCE, UNTIL, WEEK_BEFORE = 1793491200, 1794096000, 1792886400
 TODAY = dt.date(2026, 11, 10)
-#: An internal account (an admin or a demo address), as the database lists it.
-ADMIN = UUID("0190aaaa-0000-7000-8000-00000000000a")
-INTERNAL = (ADMIN,)
-LEFT_OUT = f"NOT has(['{ADMIN}'], distinct_id)"
 LOGIN = ["attempts", "failed", "failed_migrated"]
 
 
@@ -74,10 +67,6 @@ def no_process_settings(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     for name in Settings.model_fields:
         monkeypatch.delenv(env_key(name), raising=False)
     yield
-
-
-def person(key: str, value: str, operator: str = "exact") -> dict[str, Any]:
-    return {"type": "person", "key": key, "operator": operator, "value": [value]}
 
 
 def event(key: str, value: str) -> dict[str, Any]:

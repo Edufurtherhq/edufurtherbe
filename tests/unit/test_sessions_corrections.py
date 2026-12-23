@@ -8,7 +8,7 @@ owner confirmed (decision 365). Fixtures are shared with that module.
 from __future__ import annotations
 
 import pytest
-from tests.unit.test_sessions_transform import (
+from tests.unit.helpers.sessions_transform import (
     AS_OF,
     MENTEE,
     MENTOR,

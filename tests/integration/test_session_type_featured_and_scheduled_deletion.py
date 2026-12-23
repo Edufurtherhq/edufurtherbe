@@ -27,7 +27,8 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from tests.integration.factories import add_session_type, make_public_mentor
-from tests.integration.test_api_me_session_type_delete import URL, as_mentor, book
+from tests.integration.helpers.api_me_session_type_delete import URL, book
+from tests.integration.helpers.api_me_session_type_writes import as_mentor
 
 from app.core.config import Settings
 from app.infra.db.session_type_store import (

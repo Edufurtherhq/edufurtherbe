@@ -16,9 +16,9 @@ import httpx
 import pytest
 from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
-from tests.integration.test_api_admin_analytics_tabs import person, read
-from tests.integration.test_api_preview_sessions import app_client
-from tests.integration.test_api_preview_swap import live_preview, previewing
+from tests.integration.helpers.api_admin_analytics_tabs import person, read
+from tests.integration.helpers.api_preview_sessions import app_client
+from tests.integration.helpers.api_preview_swap import live_preview, previewing
 
 from app.api.deps import core
 from app.domain.activity import SeenToday
@@ -26,7 +26,7 @@ from app.domain.analytics import EARLIEST_DAY, Period, history_from
 from app.infra.db.demo_seed import DEMO_DOMAIN
 from app.infra.db.user_activity import activity
 from app.infra.storage.supabase import SupabaseStorage
-from conftest import add_user, api_token, bearer
+from conftest import add_user, api_token, bearer, grant_admin
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
@@ -38,10 +38,7 @@ async def signed_in(engine: AsyncEngine, *, admin: bool = False) -> tuple[UUID, 
     async with engine.begin() as conn:
         user = await add_user(conn, f"{auth}@example.test", auth_id=auth, timezone="UTC")
         if admin:
-            await conn.execute(
-                text("INSERT INTO admin_users (user_id, admin_role) VALUES (:u, 'super_admin')"),
-                {"u": user},
-            )
+            await grant_admin(conn, user)
     return user, api_token(auth)
 
 

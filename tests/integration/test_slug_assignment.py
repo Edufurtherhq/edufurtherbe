@@ -14,9 +14,9 @@ import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
-from tests.integration.test_api_writes import url
-from tests.integration.test_first_sign_in import URL, token_for
-from tests.integration.test_identity_load import record as load_record
+from tests.integration.helpers.api_writes import url
+from tests.integration.helpers.first_sign_in import URL, token_for
+from tests.integration.helpers.identity_load import record as load_record
 
 from app.domain.transform import transform_users
 from app.infra.db.account_purge import purge_account, restore_account

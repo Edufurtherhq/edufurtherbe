@@ -20,14 +20,14 @@ import pytest_asyncio
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.factories import add_session, token_for
-from tests.integration.test_api_preview_sessions import an_admin, start
-from tests.integration.test_api_preview_swap import assert_read_only, blocked, previewing
+from tests.integration.helpers.api_preview_sessions import an_admin, start
+from tests.integration.helpers.api_preview_swap import assert_read_only, blocked, previewing
 from tests.integration.thank_you_fakes import (  # noqa: F401 - wired_fixture is a fixture
     Wired,
     an_invite,
     wired_fixture,
 )
-from tests.unit.test_video_host import PUBLIC_PEM
+from tests.unit.helpers.video_host import PUBLIC_PEM
 
 from app.api.deps.core import NO_SUCH_ENDPOINT
 from app.domain.thank_you_reveal import (

@@ -18,7 +18,14 @@ from pydantic import SecretStr
 from sqlalchemy import Integer, literal, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from tests.integration.factories import token_for
-from tests.integration.test_mentor_status_log import ADMIN, PAUSE_BODY, add_mentor, make_user
+from tests.integration.helpers.mentor_status_log import ADMIN, PAUSE_BODY, add_mentor, make_user
+from tests.integration.helpers.pause_return_date import (
+    ZONE,
+    a_mentor,
+    local_today,
+    pause_url,
+    profile,
+)
 
 from app.core.config import Settings
 from app.domain.enums import PauseReason
@@ -35,25 +42,6 @@ from conftest import api_token, bearer
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
-ZONE = "Pacific/Auckland"
-
-
-async def a_mentor(engine: AsyncEngine, tag: str, zone: str = ZONE) -> tuple[UUID, dict[str, str]]:
-    """A paused-capable approved mentor, in `zone`.
-
-    **`zone` exists for the tests that write a timestamp with the database's
-    clock and then assert against the process's** — see `midday_zone`. Everything
-    else keeps `ZONE`, where the awkward offset is the point.
-    """
-    auth_id = uuid4()
-    mentor = await make_user(engine, auth_id, f"{tag}@example.com")
-    await add_mentor(engine, mentor, approved=True)
-    async with engine.begin() as conn:
-        await conn.execute(
-            text("UPDATE users SET timezone = :z WHERE id = :u"), {"z": zone, "u": mentor}
-        )
-    return mentor, bearer(api_token(auth_id))
-
 
 async def headers_of(engine: AsyncEngine, user_id: UUID) -> dict[str, str]:
     return bearer(await token_for(engine, user_id))
@@ -61,22 +49,6 @@ async def headers_of(engine: AsyncEngine, user_id: UUID) -> dict[str, str]:
 
 #: The same reason `PAUSE_BODY` sends, for the store's own calls.
 REASON = PauseReason(PAUSE_BODY["reason"])
-
-
-def local_today() -> dt.date:
-    return dt.datetime.now(ZoneInfo(ZONE)).date()
-
-
-def pause_url(mentor: UUID) -> str:
-    return f"/api/v1/users/{mentor}/mentor-profile/pause"
-
-
-async def profile(
-    client: httpx.AsyncClient, mentor: UUID, headers: dict[str, str]
-) -> dict[str, Any]:
-    response = await client.get(f"/api/v1/users/{mentor}/mentor-profile", headers=headers)
-    assert response.status_code == 200, response.text
-    return dict(response.json())
 
 
 async def unlistings(engine: AsyncEngine, mentor: UUID) -> int:

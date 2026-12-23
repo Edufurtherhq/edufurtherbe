@@ -20,22 +20,12 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.factories import add_session, make_bookable_mentor, token_for
-from tests.integration.test_api_writes import make_user, url
+from tests.integration.helpers.api_me_origin_country import country, me
+from tests.integration.helpers.api_writes import make_user, url
 
 from conftest import api_token, bearer
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
-
-
-async def country(engine: AsyncEngine, code: str) -> tuple[UUID, str]:
-    """The catalogue's own id and name for ``code``."""
-    async with engine.connect() as conn:
-        row = (
-            await conn.execute(
-                text("SELECT id, display_name FROM countries WHERE code = :c"), {"c": code}
-            )
-        ).one()
-    return row.id, row.display_name
 
 
 async def set_origin(engine: AsyncEngine, user: UUID, code: str) -> None:
@@ -48,12 +38,6 @@ async def set_origin(engine: AsyncEngine, user: UUID, code: str) -> None:
             ),
             {"u": user, "c": code},
         )
-
-
-async def me(client: httpx.AsyncClient, headers: dict[str, str]) -> dict[str, object]:
-    response = await client.get("/api/v1/me", headers=headers)
-    assert response.status_code == 200, response.text
-    return response.json()  # type: ignore[no-any-return]
 
 
 async def test_a_saved_origin_reads_back_on_me_with_the_catalogues_label(

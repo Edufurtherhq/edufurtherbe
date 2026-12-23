@@ -19,61 +19,11 @@ import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
+from tests.integration.helpers.api_admin import ADMIN, add_institution, make_user, queued_for
 
-from conftest import add_user, api_token, bearer
+from conftest import api_token, bearer
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
-
-ADMIN = "/api/v1/admin"
-
-
-async def make_user(
-    engine: AsyncEngine,
-    auth_id: UUID,
-    email: str,
-    *,
-    role: str | None = None,
-    revoked: bool = False,
-) -> UUID:
-    async with engine.begin() as conn:
-        user_id = await add_user(
-            conn,
-            email,
-            auth_id=auth_id,
-            first_name="Ada",
-            primary_role="mentee",
-            timezone="UTC",
-        )
-        if role:
-            await conn.execute(
-                text(
-                    "INSERT INTO admin_users (user_id, admin_role, revoked_at) "
-                    "VALUES (:u, :r, now())"
-                    if revoked
-                    else "INSERT INTO admin_users (user_id, admin_role) VALUES (:u, :r)"
-                ),
-                {"u": user_id, "r": role},
-            )
-    return user_id
-
-
-async def add_institution(
-    engine: AsyncEngine, name: str, *, status: str = "pending_review", creator: UUID | None = None
-) -> UUID:
-    async with engine.begin() as conn:
-        if creator is None:
-            creator = await add_user(
-                conn, f"creator-{uuid4()}@example.com", primary_role="mentee", timezone="UTC"
-            )
-        return (
-            await conn.execute(
-                text(
-                    "INSERT INTO institutions (name, source, status, created_by) "
-                    "VALUES (:n, 'manual', :s, :b) RETURNING id"
-                ),
-                {"n": name, "s": status, "b": creator},
-            )
-        ).scalar_one()
 
 
 async def add_education(engine: AsyncEngine, user_id: UUID, institution_id: UUID) -> None:
@@ -246,28 +196,6 @@ async def test_mentor_approval_may_decide(
 # --------------------------------------------------------------------------
 # Telling the applicant
 # --------------------------------------------------------------------------
-
-
-async def queued_for(engine: AsyncEngine, user_id: UUID) -> list[tuple[str, Any]]:
-    async with engine.begin() as conn:
-        return [
-            # `enqueue` flattens variables into the payload beside the
-            # recipient rather than nesting them, so the extras are what is left
-            # once the recipient is removed.
-            (
-                str(row["event_type"]),
-                {k: v for k, v in row["payload"].items() if k != "recipient_id"},
-            )
-            for row in (
-                await conn.execute(
-                    text(
-                        "SELECT event_type, payload FROM outbox_events "
-                        "WHERE payload ->> 'recipient_id' = :u ORDER BY created_at, id"
-                    ),
-                    {"u": str(user_id)},
-                )
-            ).mappings()
-        ]
 
 
 async def an_admin_and_an_applicant(engine: AsyncEngine, tag: str) -> tuple[UUID, UUID]:

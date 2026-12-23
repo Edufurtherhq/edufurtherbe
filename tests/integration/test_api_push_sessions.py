@@ -11,18 +11,19 @@ import datetime as dt
 import json
 import math
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import httpx
 import pytest
 from pydantic import SecretStr
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
+from tests.integration.helpers.api_notifications import Recorder, a_booking, queued
+from tests.integration.helpers.api_push_messages import FakePush
+from tests.integration.helpers.api_push_sessions import browser, pushed
+from tests.integration.helpers.api_reminder_callback import PATH, believing_client, signed_headers
 from tests.integration.message_helpers import Person, book, person, send
-from tests.integration.test_api_notifications import Recorder, a_booking, queued
-from tests.integration.test_api_push_messages import FakePush, _configure
-from tests.integration.test_api_reminder_callback import PATH, believing_client, signed_headers
-from tests.unit.test_push_config import SUBJECT, vapid_pair
+from tests.unit.helpers.push_config import SUBJECT, vapid_pair
 
 from app.core.config import Settings
 from app.domain.notifications import Channel
@@ -40,29 +41,6 @@ def tags(campaign: str) -> str:
 
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
-
-FCM = "https://fcm.googleapis.com/fcm/send/"
-
-
-async def browser(engine: AsyncEngine, user: UUID) -> str:
-    """A subscribed browser for `user`, written as `push_store.subscribe` would."""
-    endpoint = FCM + uuid4().hex
-    async with engine.begin() as conn:
-        await conn.execute(
-            text(
-                "INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth) "
-                "VALUES (:u, :e, :p, :a)"
-            ),
-            {"u": user, "e": endpoint, "p": "B" + "p" * 86, "a": "a" * 22},
-        )
-    return endpoint
-
-
-def pushed(client: httpx.AsyncClient, *, on: bool = True) -> FakePush:
-    app = _configure(client, push=on)
-    fake = FakePush()
-    app.state.web_push = fake if on else None
-    return fake
 
 
 async def booked(

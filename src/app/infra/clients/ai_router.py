@@ -45,6 +45,7 @@ from app.domain.writing_assist import (
     WritingAssistant,
 )
 from app.infra.http.client import shared
+from app.infra.http.retry import backoff_for, doubling_backoff
 
 logger = logging.getLogger(__name__)
 
@@ -204,7 +205,11 @@ class AIRouterAssistant:
                     return None
             if attempt == MAX_RETRIES:
                 break
-            pause = _backoff(response, attempt)
+            pause = (
+                doubling_backoff(attempt + 1, base=BACKOFF_SECONDS)
+                if response is None
+                else backoff_for(response, attempt + 1, base=BACKOFF_SECONDS)
+            )
             if deadline - self._clock() - pause < MIN_ATTEMPT_SECONDS:
                 break
             self._sleep(pause)
@@ -227,17 +232,6 @@ def _retryable(response: httpx.Response) -> bool:
     if status == httpx.codes.CONFLICT:
         return _code(response) == _RETRIED_CONFLICT
     return status == httpx.codes.TOO_MANY_REQUESTS or status >= httpx.codes.INTERNAL_SERVER_ERROR
-
-
-def _backoff(response: httpx.Response | None, attempt: int) -> float:
-    """The router's `Retry-After` in seconds when it sends one, doubling otherwise."""
-    fallback = BACKOFF_SECONDS * 2.0**attempt
-    if response is None:
-        return fallback
-    try:
-        return max(0.0, float(response.headers.get("Retry-After", "")))
-    except ValueError:
-        return fallback
 
 
 def _result(response: httpx.Response, task: str) -> AssistResult | None:

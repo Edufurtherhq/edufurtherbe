@@ -14,7 +14,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.factories import add_question
-from tests.integration.test_intake_schema import add_answer, add_option, form
+from tests.integration.helpers.intake_schema import add_answer, add_option, form
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
