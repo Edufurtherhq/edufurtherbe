@@ -10,11 +10,11 @@ import httpx
 import pytest
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import AsyncEngine
+from tests.integration.helpers.intake_files import intake_client, intake_settings
 from tests.integration.message_helpers import ROOT, Person
 
 from app.core.config import Settings
-from conftest import PDF_BYTES, FakeStorage, build_api_app, client_for
-from conftest import storage_for as real_storage_over
+from conftest import PDF_BYTES, FakeStorage
 
 BUCKET = "private-files"
 
@@ -28,21 +28,12 @@ def fake() -> FakeStorage:
 
 
 def file_settings(**overrides: Any) -> Settings:
-    return Settings(_env_file=None, supabase_intake_bucket=BUCKET, **overrides)
-
-
-async def files_app(
-    engine: AsyncEngine, fake: FakeStorage, settings: Settings
-) -> AsyncIterator[httpx.AsyncClient]:
-    app = build_api_app(engine, None, settings)
-    app.state.intake_storage = real_storage_over(fake)
-    async with client_for(app) as client:
-        yield client
+    return intake_settings(BUCKET, **overrides)
 
 
 @pytest_asyncio.fixture
 async def client(db_engine: AsyncEngine, fake: FakeStorage) -> AsyncIterator[httpx.AsyncClient]:
-    async for each in files_app(db_engine, fake, file_settings()):
+    async for each in intake_client(db_engine, fake, file_settings()):
         yield each
 
 

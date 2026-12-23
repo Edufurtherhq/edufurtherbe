@@ -22,11 +22,11 @@ from tests.integration.helpers.api_message_files import (  # noqa: F401 - fixtur
     download,
     fake,
     file_settings,
-    files_app,
     send_file,
     upload,
     uploaded,
 )
+from tests.integration.helpers.intake_files import intake_client
 from tests.integration.message_helpers import ROOT, book, pair, person, scalar, thread
 from tests.script_fakes import BorrowedEngine, patch_engine
 
@@ -121,7 +121,7 @@ async def test_a_file_over_the_limit_is_a_typed_refusal(
     fake: FakeStorage,  # noqa: F811
 ) -> None:
     me = await person(db_engine, "up-big")
-    async for each in files_app(
+    async for each in intake_client(
         db_engine, fake, file_settings(intake_file_max_bytes=len(PDF_BYTES))
     ):
         exact = await upload(each, me)
@@ -139,7 +139,7 @@ async def test_the_hourly_limit_is_counted_apart_from_intake(
     fake: FakeStorage,  # noqa: F811
 ) -> None:
     me = await person(db_engine, "up-rate")
-    async for each in files_app(db_engine, fake, file_settings(intake_uploads_per_hour=2)):
+    async for each in intake_client(db_engine, fake, file_settings(intake_uploads_per_hour=2)):
         allowed = [await upload(each, me) for _ in range(2)]
         over = await upload(each, me)
         intake = await each.post(
@@ -161,7 +161,7 @@ async def test_unsent_uploads_are_bounded_per_person(
     fake: FakeStorage,  # noqa: F811
 ) -> None:
     mentor, me = await pair(db_engine, "up-pending")
-    async for each in files_app(db_engine, fake, file_settings(intake_uploads_per_hour=50)):
+    async for each in intake_client(db_engine, fake, file_settings(intake_uploads_per_hour=50)):
         # A sent file is not pending: it does not count.
         sent = await send_file(each, me, mentor, await uploaded(each, me))
         held = [await upload(each, me) for _ in range(MAX_PENDING_UPLOADS)]
@@ -180,7 +180,7 @@ async def test_an_unconfigured_bucket_refuses_as_misconfigured(
     fake: FakeStorage,  # noqa: F811
 ) -> None:
     me = await person(db_engine, "up-nobucket")
-    async for each in files_app(db_engine, fake, Settings(_env_file=None)):
+    async for each in intake_client(db_engine, fake, Settings(_env_file=None)):
         response = await upload(each, me)
 
     assert response.status_code == 500
@@ -632,7 +632,7 @@ async def test_an_upload_past_its_hours_neither_sends_nor_counts_before_the_swee
     """The cap, the attach and the sweep read one rule: an upload past
     `INTAKE_FILE_UNUSED_HOURS` is done with, whether or not the sweep ran."""
     mentor, me = await pair(db_engine, "expired")
-    async for each in files_app(db_engine, fake, file_settings(intake_uploads_per_hour=50)):
+    async for each in intake_client(db_engine, fake, file_settings(intake_uploads_per_hour=50)):
         stale = [await uploaded(each, me) for _ in range(MAX_PENDING_UPLOADS)]
         async with db_engine.begin() as conn:
             await conn.execute(

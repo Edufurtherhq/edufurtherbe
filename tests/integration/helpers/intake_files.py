@@ -38,8 +38,8 @@ BUCKET = "intake-files"
 UPLOAD = "/api/v1/me/intake-files"
 
 
-def intake_settings(**overrides: Any) -> Settings:
-    return Settings(_env_file=None, supabase_intake_bucket=BUCKET, **overrides)
+def intake_settings(bucket: str = BUCKET, **overrides: Any) -> Settings:
+    return Settings(_env_file=None, supabase_intake_bucket=bucket, **overrides)
 
 
 async def intake_client(

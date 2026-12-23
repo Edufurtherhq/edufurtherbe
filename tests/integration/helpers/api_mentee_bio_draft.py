@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-import base64
-import datetime as dt
-import hashlib
 import json
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -12,11 +9,11 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import httpx
-import jwt
 import pytest
 from pydantic import SecretStr
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
+from tests.integration.helpers.qstash import BASE, SIGNING_KEY, qstash_headers
 from tests.integration.scheduler_fakes import FakeScheduler
 
 from app.domain.writing_assist import (
@@ -26,12 +23,6 @@ from app.domain.writing_assist import (
 from conftest import add_user, api_token, bearer, give_mentee_answers
 
 PATH = "/api/v1/callbacks/bio-drafts"
-
-
-BASE = "https://api.example.test"
-
-
-SIGNING_KEY = "not-a-real-signing-key-for-local-tests"
 
 
 DRAFT = "A curious student from Nigeria, aiming for Canada."
@@ -135,19 +126,7 @@ async def bio_of(engine: AsyncEngine, person: Person) -> dict[str, Any]:
 
 
 def signed(body: bytes, *, key: str = SIGNING_KEY, path: str = PATH) -> dict[str, str]:
-    now = dt.datetime.now(dt.UTC)
-    token = jwt.encode(
-        {
-            "iss": "Upstash",
-            "sub": f"{BASE}{path}",
-            "exp": int((now + dt.timedelta(minutes=5)).timestamp()),
-            "nbf": int(now.timestamp()),
-            "body": base64.urlsafe_b64encode(hashlib.sha256(body).digest()).decode(),
-        },
-        key,
-        algorithm="HS256",
-    )
-    return {"Upstash-Signature": token, "Content-Type": "application/json"}
+    return qstash_headers(body, path=path, key=key)
 
 
 async def deliver(world: World, person: Person) -> httpx.Response:

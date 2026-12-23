@@ -21,7 +21,8 @@ from tests.integration.factories import (
     make_bookable_mentor,
     make_public_mentor,
 )
-from tests.integration.helpers.api_mentors import give_offering, set_study_country
+from tests.integration.helpers.api_mentor_search import give_offering
+from tests.integration.helpers.api_mentors import set_study_country
 
 from conftest import add_user, legacy_id
 
