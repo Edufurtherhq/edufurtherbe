@@ -49,7 +49,7 @@ from app.infra.db.thank_you_invites import (
     invite_candidates,
 )
 from app.infra.etl.cli import EXIT_REFUSED
-from conftest import add_user
+from conftest import add_user, execute_sql
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
@@ -112,11 +112,6 @@ def pair_of(found: InviteCandidates, mentor: UUID, mentee: UUID) -> PairStats | 
     )
 
 
-async def sql(engine: AsyncEngine, statement: str, **params: Any) -> None:
-    async with engine.begin() as conn:
-        await conn.execute(text(statement), params)
-
-
 async def invites_of(engine: AsyncEngine, mentee: UUID) -> list[dict[str, Any]]:
     async with engine.connect() as conn:
         rows = await conn.execute(
@@ -140,7 +135,7 @@ async def test_a_pairs_stats_are_read(db_engine: AsyncEngine) -> None:
     await session_at(db_engine, mentor, mentee, last)
     await session_at(db_engine, mentor, mentee, NOW - dt.timedelta(days=30))
     await session_at(db_engine, mentor, mentee, NOW - dt.timedelta(days=400))
-    await sql(
+    await execute_sql(
         db_engine,
         "INSERT INTO reviews (reviewed_by, reviewed_for, communication_rating, "
         "knowledge_rating, practicality_rating, support_rating, valuable_rating, "
@@ -170,7 +165,7 @@ async def test_a_pairs_stats_are_read(db_engine: AsyncEngine) -> None:
 async def test_a_withdrawn_review_does_not_count(db_engine: AsyncEngine) -> None:
     mentor, mentee = await person(db_engine, "mentor"), await person(db_engine, "mentee")
     await session_at(db_engine, mentor, mentee, NOW - dt.timedelta(days=3))
-    await sql(
+    await execute_sql(
         db_engine,
         "INSERT INTO reviews (reviewed_by, reviewed_for, communication_rating, "
         "knowledge_rating, practicality_rating, support_rating, valuable_rating, "
@@ -207,9 +202,13 @@ async def test_a_pairs_minutes_are_its_completed_sessions_counted_minutes(
     mentor, mentee = await person(db_engine, "mentor"), await person(db_engine, "mentee")
     await session_at(db_engine, mentor, mentee, NOW - dt.timedelta(days=5), minutes=45)
     measured = await session_at(db_engine, mentor, mentee, NOW - dt.timedelta(days=400), minutes=60)
-    await sql(db_engine, "UPDATE sessions SET measured_minutes = 75 WHERE id = :s", s=measured)
+    await execute_sql(
+        db_engine, "UPDATE sessions SET measured_minutes = 75 WHERE id = :s", s=measured
+    )
     shorter = await session_at(db_engine, mentor, mentee, NOW - dt.timedelta(days=9), minutes=30)
-    await sql(db_engine, "UPDATE sessions SET measured_minutes = 10 WHERE id = :s", s=shorter)
+    await execute_sql(
+        db_engine, "UPDATE sessions SET measured_minutes = 10 WHERE id = :s", s=shorter
+    )
     for status in ("cancelled", "no_show"):
         await session_at(
             db_engine, mentor, mentee, NOW - dt.timedelta(days=6), status=status, minutes=50
@@ -245,7 +244,7 @@ async def test_a_deleted_person_is_left_out(db_engine: AsyncEngine, who: str) ->
     mentor, mentee = await person(db_engine, "mentor"), await person(db_engine, "mentee")
     await session_at(db_engine, mentor, mentee, NOW - dt.timedelta(days=5))
     gone = mentor if who == "mentor" else mentee
-    await sql(db_engine, "UPDATE users SET deleted_at = now() WHERE id = :u", u=gone)
+    await execute_sql(db_engine, "UPDATE users SET deleted_at = now() WHERE id = :u", u=gone)
 
     found = await candidates(db_engine)
 
@@ -273,7 +272,9 @@ async def a_chosen_pair(
 ) -> tuple[list[PairStats], InviteCandidates, UUID, UUID]:
     mentor = await person(engine, "mentor", first=mentor_first)
     mentee = await person(engine, "mentee", first="Tobi")
-    await sql(engine, "UPDATE users SET slug = :s WHERE id = :u", s=f"grace-{mentor.hex}", u=mentor)
+    await execute_sql(
+        engine, "UPDATE users SET slug = :s WHERE id = :u", s=f"grace-{mentor.hex}", u=mentor
+    )
     await session_at(engine, mentor, mentee, NOW - dt.timedelta(days=5))
     found = await candidates(engine)
     pair = pair_of(found, mentor, mentee)
@@ -922,7 +923,9 @@ async def test_names_reach_emailit_escaped_for_html(db_engine: AsyncEngine) -> N
     hostile = '<a href="https://evil.example">Grace</a> & O\'Brien'
     escaped = "&lt;a href=&quot;https://evil.example&quot;&gt;Grace&lt;/a&gt; &amp; O'Brien"
     chosen, found, _, mentee = await a_chosen_pair(db_engine, mentor_first=hostile)
-    await sql(db_engine, "UPDATE users SET first_name = :n WHERE id = :u", n=hostile, u=mentee)
+    await execute_sql(
+        db_engine, "UPDATE users SET first_name = :n WHERE id = :u", n=hostile, u=mentee
+    )
     found = await candidates(db_engine)
     audiences = FakeAudiences()
 

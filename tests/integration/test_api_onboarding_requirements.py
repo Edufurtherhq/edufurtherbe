@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.helpers.api_onboarding_completion import PATH, balance_of, seed
 
 from app.domain.credits import end_of_month
-from conftest import add_lot, api_token, bearer
+from conftest import add_lot, api_token, bearer, execute_sql
 
 pytestmark = [pytest.mark.db, pytest.mark.anyio]
 
@@ -28,11 +28,6 @@ UNDO = {
     "degree": "UPDATE mentee_goals SET degree_goal_id = NULL WHERE user_id = :u",
     "field": "UPDATE mentee_goals SET field_of_study = NULL WHERE user_id = :u",
 }
-
-
-async def run(engine: AsyncEngine, sql: str, user_id: UUID) -> None:
-    async with engine.begin() as conn:
-        await conn.execute(text(sql), {"u": user_id})
 
 
 async def onboarding_on_me(client: httpx.AsyncClient, auth_id: UUID) -> object:
@@ -47,7 +42,7 @@ async def test_each_missing_answer_is_refused_and_named(
 ) -> None:
     auth_id = uuid4()
     user_id = await seed(db_engine, auth_id)
-    await run(db_engine, UNDO[code], user_id)
+    await execute_sql(db_engine, UNDO[code], u=user_id)
 
     response = await api_client.post(PATH, headers=bearer(api_token(auth_id)))
 
@@ -86,11 +81,11 @@ async def test_a_retired_help_area_does_not_count(
     try:
         response = await api_client.post(PATH, headers=bearer(api_token(auth_id)))
     finally:
-        await run(
+        await execute_sql(
             db_engine,
             "UPDATE service_offerings SET is_active = true WHERE id IN "
             "(SELECT service_offering_id FROM mentee_goal_needs WHERE user_id = :u)",
-            user_id,
+            u=user_id,
         )
 
     assert response.status_code == 409
@@ -143,7 +138,7 @@ async def test_me_and_the_refusal_agree(
 ) -> None:
     auth_id = uuid4()
     user_id = await seed(db_engine, auth_id)
-    await run(db_engine, UNDO[code], user_id)
+    await execute_sql(db_engine, UNDO[code], u=user_id)
 
     refusal = await api_client.post(PATH, headers=bearer(api_token(auth_id)))
 
@@ -171,10 +166,10 @@ async def test_a_user_finished_under_the_old_rule_stays_complete(
     the current rule would ask, so the client can send them to finish it."""
     auth_id = uuid4()
     user_id = await seed(db_engine, auth_id, answers=False)
-    await run(
+    await execute_sql(
         db_engine,
         "INSERT INTO user_onboarding (user_id, completed_at) VALUES (:u, now())",
-        user_id,
+        u=user_id,
     )
 
     assert await onboarding_on_me(api_client, auth_id) == {
@@ -207,7 +202,7 @@ async def test_a_retry_stays_200_after_an_answer_is_cleared(
     user_id = await seed(db_engine, auth_id)
     headers = bearer(api_token(auth_id))
     first = await api_client.post(PATH, headers=headers)
-    await run(db_engine, UNDO["field"], user_id)
+    await execute_sql(db_engine, UNDO["field"], u=user_id)
 
     again = await api_client.post(PATH, headers=headers)
 
@@ -225,10 +220,10 @@ async def test_a_migrated_user_holding_the_starter_retries_to_200(
     and the month, already paid level 1, owes nothing."""
     auth_id = uuid4()
     user_id = await seed(db_engine, auth_id, answers=False)
-    await run(
+    await execute_sql(
         db_engine,
         "INSERT INTO user_onboarding (user_id, completed_at) VALUES (:u, now())",
-        user_id,
+        u=user_id,
     )
     async with db_engine.begin() as conn:
         await add_lot(
@@ -255,10 +250,10 @@ async def test_a_finished_user_is_answered_without_the_check_and_paid_nothing(
     otherwise answer `201` and send the first-credits email again."""
     auth_id = uuid4()
     user_id = await seed(db_engine, auth_id, answers=False)
-    await run(
+    await execute_sql(
         db_engine,
         "INSERT INTO user_onboarding (user_id, completed_at) VALUES (:u, now())",
-        user_id,
+        u=user_id,
     )
 
     response = await api_client.post(PATH, headers=bearer(api_token(auth_id)))

@@ -16,9 +16,10 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.helpers.account_purge import DAY, FakeAdmin, FakeStorage, deleted, purge
-from tests.integration.helpers.api_invite_links import execute, pick, scalar, user_id_of, users
+from tests.integration.helpers.api_invite_links import pick, scalar, user_id_of, users
 
 from app.domain.referrals import CODE_LENGTH
+from conftest import execute_sql
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
@@ -96,7 +97,7 @@ async def test_a_purged_invitee_s_address_leaves_their_referral(
     referrer_id = await user_id_of(db_engine, referrer)
     invitee_id = await user_id_of(db_engine, invitee)
     other_id = await user_id_of(db_engine, other_invitee)
-    await execute(
+    await execute_sql(
         db_engine,
         "INSERT INTO referrals (referrer_id, code, invitee_email, invitee_user_id, signed_up_at) "
         "VALUES (:r, 'purge-claimed', 'invitee@example.test', :i, now()), "

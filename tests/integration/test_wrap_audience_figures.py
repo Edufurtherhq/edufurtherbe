@@ -6,7 +6,6 @@ import datetime as dt
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from tests.integration.factories import (
     add_session,
@@ -25,7 +24,7 @@ from app.infra.db.wrap_figures import (
     mentor_figures,
     quote_candidates,
 )
-from conftest import add_user
+from conftest import add_user, execute_sql
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
@@ -59,11 +58,6 @@ async def a_mentee(engine: AsyncEngine, *, domain: str = "example.test") -> UUID
         return await add_user(conn, f"wrap-mentee-{uuid4()}@{domain}", first_name="Ada")
 
 
-async def sql(engine: AsyncEngine, statement: str, **params: object) -> None:
-    async with engine.begin() as conn:
-        await conn.execute(text(statement), params)
-
-
 async def figures(engine: AsyncEngine) -> dict[UUID, MentorWrap]:
     async with AsyncSession(engine) as session:
         return {w.mentor_id: w for w in await audience_figures(session, WINDOW, year=YEAR, now=NOW)}
@@ -77,7 +71,7 @@ async def test_the_audience_is_mentors_who_held_a_session_in_the_window(
     await add_session(db_engine, outside, starts_at=at("2023-01-01", 0))
     await add_session(db_engine, cancelled, starts_at=at("2022-05-04"), status="cancelled")
     await add_session(db_engine, deleted, starts_at=at("2022-05-04"))
-    await sql(db_engine, "UPDATE users SET deleted_at = now() WHERE id = :u", u=deleted)
+    await execute_sql(db_engine, "UPDATE users SET deleted_at = now() WHERE id = :u", u=deleted)
 
     assert set(await figures(db_engine)) == {held}
 
@@ -127,14 +121,14 @@ async def test_a_mentor_s_counts_minutes_and_calendar(db_engine: AsyncEngine) ->
     await add_session(db_engine, mentor, mentee=ada, minutes=30, starts_at=at("2022-03-09"))
     # 23:30 UTC on Tue 31 May is Wed 1 June in Lagos.
     await add_session(db_engine, mentor, mentee=bo, minutes=60, starts_at=at("2022-05-31", 23))
-    await sql(
+    await execute_sql(
         db_engine,
         "UPDATE sessions SET starts_at = starts_at + interval '30 minutes', measured_minutes = 0 "
         "WHERE mentee_id = :b",
         b=bo,
     )
     # Measured longer than booked: the longer counts.
-    await sql(db_engine, "UPDATE sessions SET measured_minutes = 50 WHERE id = :s", s=first)
+    await execute_sql(db_engine, "UPDATE sessions SET measured_minutes = 50 WHERE id = :s", s=first)
     # Held before the window: all time only.
     await add_session(db_engine, mentor, minutes=60, starts_at=at("2021-06-01"))
 
@@ -156,19 +150,19 @@ async def test_topics_come_from_the_session_type_else_the_legacy_topic(
     await add_session_type(db_engine, mentor, service_offering="test-preparation")
     typed = await add_session(db_engine, mentor, starts_at=at("2022-02-01"))
     legacy = [await add_session(db_engine, mentor, starts_at=at("2022-02-02")) for _ in range(3)]
-    await sql(
+    await execute_sql(
         db_engine,
         "UPDATE sessions SET session_type_id = NULL, topic = :t WHERE id = ANY(:ids)",
         t=" Statement of Purpose ",
         ids=legacy[:2],
     )
-    await sql(
+    await execute_sql(
         db_engine,
         "UPDATE sessions SET session_type_id = NULL, topic = 'something new' WHERE id = :s",
         s=legacy[2],
     )
     # A typed session's own offerings win over any legacy text it carries.
-    await sql(
+    await execute_sql(
         db_engine, "UPDATE sessions SET topic = 'Statement of Purpose' WHERE id = :s", s=typed
     )
 
@@ -231,7 +225,7 @@ async def test_the_rating_is_every_published_review_before_the_window_ends(
     for overall, written in (
         (5, "2022-06-01"), (4, "2022-07-01"), (3, "2021-07-01"), (1, "2023-01-01")
     ):  # fmt: skip
-        await sql(
+        await execute_sql(
             db_engine,
             "INSERT INTO reviews (reviewed_by, reviewed_for, communication_rating, "
             "knowledge_rating, practicality_rating, support_rating, valuable_rating, "
@@ -275,7 +269,7 @@ async def test_quote_candidates_are_warm_published_reviews_of_a_quotable_length(
         (10, long_enough.replace("Goodness", "Later"), at("2023-01-01", 0)),
     ]
     for score, words, written in cases:
-        await sql(
+        await execute_sql(
             db_engine,
             "INSERT INTO reviews (reviewed_by, reviewed_for, communication_rating, "
             "knowledge_rating, practicality_rating, support_rating, valuable_rating, "
@@ -347,7 +341,7 @@ async def test_a_top_topic_tie_goes_to_the_topic_with_more_bookings(
         )
     )  # fmt: skip
     for topic, ids in legacy.items():
-        await sql(
+        await execute_sql(
             db_engine,
             "UPDATE sessions SET session_type_id = NULL, topic = :t WHERE id = ANY(:ids)",
             t=topic,
@@ -375,7 +369,7 @@ async def test_a_mentee_no_show_alone_does_not_make_a_letter_mentor(
 async def review(
     engine: AsyncEngine, mentor: UUID, words: str, written: str, overall: int = 5, nps: int = 9
 ) -> None:
-    await sql(
+    await execute_sql(
         engine,
         "INSERT INTO reviews (reviewed_by, reviewed_for, communication_rating, "
         "knowledge_rating, practicality_rating, support_rating, valuable_rating, "
@@ -448,7 +442,7 @@ async def test_the_joining_badge_is_by_first_approval_else_joining_the_platform(
     # Re-approved in the edition's year: the first approval counts.
     for mentor, when in ((early, "2020-02-01"), (early, "2022-03-01"), (late, "2021-01-05")):
         await status_event(db_engine, mentor, "approved", by=None, at=at(when))
-    await sql(
+    await execute_sql(
         db_engine,
         "UPDATE users SET created_at = :at WHERE id = :u",
         at=at("2022-02-01"),
@@ -470,7 +464,7 @@ async def test_member_since_is_the_first_approval_like_the_joining_stamp(
     # the member-since page, its months and the stamp all say the same date.
     mentor = await make_public_mentor(db_engine, f"wrap-since-{uuid4()}")
     await add_session(db_engine, mentor, starts_at=at("2022-04-04"))
-    await sql(
+    await execute_sql(
         db_engine, "UPDATE users SET created_at = :at WHERE id = :u", at=at("2020-07-25"), u=mentor
     )
     await status_event(db_engine, mentor, "approved", by=None, at=at("2021-01-04"))

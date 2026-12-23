@@ -21,12 +21,12 @@ from tests.integration.helpers.api_mentee_bio_draft import (
     a_mentee,
     bio_of,
     deliver,
-    run_sql,
     world,  # noqa: F401  (the fixture the end-to-end test uses)
 )
 from tests.integration.scheduler_fakes import FakeScheduler
 
 from app.infra.db.bio_draft_store import owed_bio_drafts
+from conftest import execute_sql
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
@@ -37,7 +37,7 @@ NOW = dt.datetime(2026, 11, 25, 12, 0, tzinfo=dt.UTC)
 async def finished(engine: AsyncEngine, **kwargs: object) -> Person:
     """A mentee who finished onboarding (in the legacy app, or before drafts)."""
     person = await a_mentee(engine, **kwargs)  # type: ignore[arg-type]
-    await run_sql(
+    await execute_sql(
         engine,
         "INSERT INTO user_onboarding (user_id, completed_at) VALUES (:u, now())",
         u=person.id,
@@ -54,7 +54,7 @@ async def test_a_finished_mentee_with_an_empty_or_blank_bio_is_owed(db_engine: A
     empty = await finished(db_engine)
     blank = await finished(db_engine, about_me="   ")
     no_profile = await finished(db_engine)
-    await run_sql(db_engine, "DELETE FROM user_profiles WHERE user_id = :u", u=no_profile.id)
+    await execute_sql(db_engine, "DELETE FROM user_profiles WHERE user_id = :u", u=no_profile.id)
 
     assert {str(empty.id), str(blank.id), str(no_profile.id)} <= await owed(db_engine)
 
@@ -62,7 +62,7 @@ async def test_a_finished_mentee_with_an_empty_or_blank_bio_is_owed(db_engine: A
 async def test_anyone_not_owed_a_draft_is_left_out(db_engine: AsyncEngine) -> None:
     own_bio = await finished(db_engine, about_me="I wrote this myself.")
     drafted = await finished(db_engine)
-    await run_sql(
+    await execute_sql(
         db_engine,
         "UPDATE user_profiles SET about_me = 'A draft.', about_me_drafted_at = now(), "
         "about_me_prompt_version = 'bio_draft-v1' WHERE user_id = :u",
@@ -72,7 +72,7 @@ async def test_anyone_not_owed_a_draft_is_left_out(db_engine: AsyncEngine) -> No
     mentor = await finished(db_engine, mentor=True)
     no_goal = await finished(db_engine, goal=False)
     deleted = await finished(db_engine)
-    await run_sql(db_engine, "UPDATE users SET deleted_at = now() WHERE id = :u", u=deleted.id)
+    await execute_sql(db_engine, "UPDATE users SET deleted_at = now() WHERE id = :u", u=deleted.id)
 
     left_out = {str(p.id) for p in (own_bio, drafted, unfinished, mentor, no_goal, deleted)}
     assert not left_out & await owed(db_engine)

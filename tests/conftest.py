@@ -10,7 +10,7 @@ import socket
 import threading
 import uuid
 import zipfile
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -682,6 +682,22 @@ WRAP_ROWS: Final = {
     "mentor_wrap_overrides": "INSERT INTO mentor_wrap_overrides (edition_id, mentor_id) "
     "VALUES (:edition, :mentor)",
 }
+
+
+async def execute_sql(
+    engine: AsyncEngine,
+    statement: str,
+    params: Mapping[str, object] | None = None,
+    /,
+    **named: object,
+) -> None:
+    """Run one statement in a transaction of its own, binding ``params`` and ``named``.
+
+    For a test's own setup and teardown on the engine under test. A database
+    reached by URL rather than by engine goes through `savepoint.run_sql`.
+    """
+    async with engine.begin() as conn:
+        await conn.execute(text(statement), {**(params or {}), **named})
 
 
 async def grant_admin(

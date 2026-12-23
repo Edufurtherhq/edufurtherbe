@@ -29,7 +29,6 @@ from tests.integration.helpers.api_mentee_bio_draft import (
     a_mentee,
     bio_of,
     deliver,
-    run_sql,
     signed,
     world,  # noqa: F401 - fixtures
 )
@@ -41,6 +40,7 @@ from app.domain.writing_assist import (
     AssistResult,
     Task,
 )
+from conftest import execute_sql
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
@@ -100,7 +100,7 @@ async def test_an_account_finished_before_queues_nothing(world: World) -> None: 
     """Marked complete by the ETL: not their first completion, so it pays
     nothing (the 1st pays their level) and no bio appears."""
     person = await a_mentee(world.engine)
-    await run_sql(
+    await execute_sql(
         world.engine,
         "INSERT INTO user_onboarding (user_id, completed_at) "
         "VALUES (:u, now() - interval '90 days')",
@@ -309,7 +309,7 @@ async def test_a_written_bio_is_never_touched(world: World) -> None:  # noqa: F8
 async def test_a_bio_already_drafted_is_never_redrafted(world: World) -> None:  # noqa: F811
     """Provenance set over an empty text still means a draft happened."""
     person = await a_mentee(world.engine)
-    await run_sql(
+    await execute_sql(
         world.engine,
         "UPDATE user_profiles SET about_me = '', about_me_drafted_at = now(), "
         "about_me_prompt_version = 'bio_draft-v1' WHERE user_id = :u",
@@ -322,7 +322,7 @@ async def test_a_bio_already_drafted_is_never_redrafted(world: World) -> None:  
 
 async def test_a_goal_gone_is_no_draft(world: World) -> None:  # noqa: F811
     person = await a_mentee(world.engine)
-    await run_sql(world.engine, "DELETE FROM mentee_goals WHERE user_id = :u", u=person.id)
+    await execute_sql(world.engine, "DELETE FROM mentee_goals WHERE user_id = :u", u=person.id)
 
     assert (await deliver(world, person)).json() == {"drafted": False}
     assert world.assistant.calls == []
@@ -330,7 +330,7 @@ async def test_a_goal_gone_is_no_draft(world: World) -> None:  # noqa: F811
 
 async def test_a_mentor_profile_since_is_no_draft(world: World) -> None:  # noqa: F811
     person = await a_mentee(world.engine)
-    await run_sql(
+    await execute_sql(
         world.engine,
         "INSERT INTO mentor_profiles (user_id, headline) VALUES (:u, 'Mentor')",
         u=person.id,
@@ -342,7 +342,9 @@ async def test_a_mentor_profile_since_is_no_draft(world: World) -> None:  # noqa
 
 async def test_a_deleted_account_is_no_draft(world: World) -> None:  # noqa: F811
     person = await a_mentee(world.engine)
-    await run_sql(world.engine, "UPDATE users SET deleted_at = now() WHERE id = :u", u=person.id)
+    await execute_sql(
+        world.engine, "UPDATE users SET deleted_at = now() WHERE id = :u", u=person.id
+    )
 
     assert (await deliver(world, person)).json() == {"drafted": False}
     assert world.assistant.calls == []
@@ -377,7 +379,7 @@ async def test_a_person_typing_during_the_call_wins(world: World) -> None:  # no
 
     def type_a_bio() -> None:
         asyncio.run_coroutine_threadsafe(
-            run_sql(
+            execute_sql(
                 world.engine,
                 "UPDATE user_profiles SET about_me = 'Typed just now.' WHERE user_id = :u",
                 u=person.id,
@@ -404,7 +406,7 @@ async def test_a_mentor_profile_made_during_the_call_gets_no_bio(world: World) -
 
     def become_a_mentor() -> None:
         asyncio.run_coroutine_threadsafe(
-            run_sql(
+            execute_sql(
                 world.engine,
                 "INSERT INTO mentor_profiles (user_id, headline) VALUES (:u, 'Mentor')",
                 u=person.id,
@@ -424,7 +426,9 @@ async def test_an_account_deleted_during_the_call_gets_no_bio(world: World) -> N
 
     def delete_the_account() -> None:
         asyncio.run_coroutine_threadsafe(
-            run_sql(world.engine, "UPDATE users SET deleted_at = now() WHERE id = :u", u=person.id),
+            execute_sql(
+                world.engine, "UPDATE users SET deleted_at = now() WHERE id = :u", u=person.id
+            ),
             loop,
         ).result(timeout=10)
 

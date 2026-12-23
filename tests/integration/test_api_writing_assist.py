@@ -26,7 +26,7 @@ from app.domain.profile_text import ABOUT_ME_MAX_LENGTH
 from app.domain.writing_assist import TASKS, AssistCall, AssistResult, Task
 from app.infra.db.locks import LockNamespace
 from app.infra.db.writing_assist_store import record_call
-from conftest import PROBLEM_JSON, add_user, api_token, bearer
+from conftest import PROBLEM_JSON, add_user, api_token, bearer, execute_sql
 
 pytestmark = [pytest.mark.db, pytest.mark.anyio]
 
@@ -87,11 +87,6 @@ async def a_person(engine: AsyncEngine, tag: str) -> Person:
     return Person(user_id, email, bearer(api_token(auth_id)))
 
 
-async def run_sql(engine: AsyncEngine, sql: str, **params: object) -> None:
-    async with engine.begin() as conn:
-        await conn.execute(text(sql), params)
-
-
 async def scalar(engine: AsyncEngine, sql: str, **params: object) -> Any:
     async with engine.connect() as conn:
         return (await conn.execute(text(sql), params)).scalar()
@@ -99,26 +94,26 @@ async def scalar(engine: AsyncEngine, sql: str, **params: object) -> Any:
 
 async def a_mentee_with_a_goal(engine: AsyncEngine, tag: str) -> Person:
     person = await a_person(engine, tag)
-    await run_sql(
+    await execute_sql(
         engine,
         "INSERT INTO user_profiles (user_id, origin_country_id) "
         "SELECT :u, id FROM countries WHERE code = 'NG'",
         u=person.id,
     )
-    await run_sql(
+    await execute_sql(
         engine,
         "INSERT INTO mentee_goals (user_id, degree_goal_id, field_of_study, target_start_term, "
         "notes) SELECT :u, id, 'Public Health', 'Fall 2027', 'Call me on 0803 555 0101' "
         "FROM degree_levels ORDER BY sort_order LIMIT 1",
         u=person.id,
     )
-    await run_sql(
+    await execute_sql(
         engine,
         "INSERT INTO mentee_goal_countries (user_id, country_id, priority) "
         "SELECT :u, id, 1 FROM countries WHERE code = 'CA'",
         u=person.id,
     )
-    await run_sql(
+    await execute_sql(
         engine,
         "INSERT INTO mentee_goal_needs (user_id, service_offering_id) "
         "SELECT :u, id FROM service_offerings ORDER BY sort_order LIMIT 2",
@@ -129,7 +124,7 @@ async def a_mentee_with_a_goal(engine: AsyncEngine, tag: str) -> Person:
 
 async def a_mentor(engine: AsyncEngine, tag: str) -> Person:
     person = await a_person(engine, tag)
-    await run_sql(
+    await execute_sql(
         engine,
         "INSERT INTO mentor_profiles (user_id, headline, primary_study_program, "
         "years_of_experience, primary_study_country_id) "
@@ -137,7 +132,7 @@ async def a_mentor(engine: AsyncEngine, tag: str) -> Person:
         "WHERE code = 'GB'",
         u=person.id,
     )
-    await run_sql(
+    await execute_sql(
         engine,
         "INSERT INTO mentor_service_offerings (mentor_user_id, service_offering_id) "
         "SELECT :u, id FROM service_offerings ORDER BY sort_order LIMIT 1",
@@ -344,7 +339,7 @@ async def test_a_deleted_mentor_profile_is_no_mentor_profile(
     api_client: httpx.AsyncClient, db_engine: AsyncEngine
 ) -> None:
     person = await a_mentor(db_engine, "deleted")
-    await run_sql(
+    await execute_sql(
         db_engine, "UPDATE mentor_profiles SET deleted_at = now() WHERE user_id = :u", u=person.id
     )
 
@@ -359,11 +354,11 @@ async def test_mentee_bio_needs_a_goal_or_a_profile(
     assert (await ask(api_client, bare, **DRAFT_MENTEE)).status_code == 404
 
     profiled = await a_person(db_engine, "profiled")
-    await run_sql(db_engine, "INSERT INTO user_profiles (user_id) VALUES (:u)", u=profiled.id)
+    await execute_sql(db_engine, "INSERT INTO user_profiles (user_id) VALUES (:u)", u=profiled.id)
     assert (await ask(api_client, profiled, **DRAFT_MENTEE)).status_code == 200
 
     goaled = await a_person(db_engine, "goaled")
-    await run_sql(db_engine, "INSERT INTO mentee_goals (user_id) VALUES (:u)", u=goaled.id)
+    await execute_sql(db_engine, "INSERT INTO mentee_goals (user_id) VALUES (:u)", u=goaled.id)
     assert (await ask(api_client, goaled, **DRAFT_MENTEE)).status_code == 200
 
 
@@ -461,7 +456,7 @@ async def test_the_limit_refuses_at_exactly_n_and_counts_per_field(
     api_client: httpx.AsyncClient, db_engine: AsyncEngine, assistant: FakeAssistant
 ) -> None:
     person = await a_mentor(db_engine, "limit")
-    await run_sql(db_engine, "INSERT INTO user_profiles (user_id) VALUES (:u)", u=person.id)
+    await execute_sql(db_engine, "INSERT INTO user_profiles (user_id) VALUES (:u)", u=person.id)
 
     answers = [(await ask(api_client, person, **DRAFT_MENTOR)).status_code for _ in range(LIMIT)]
     refused = await ask(api_client, person, **DRAFT_MENTOR)
@@ -488,7 +483,7 @@ async def test_a_call_leaves_the_window_after_a_day(
         timedelta(hours=1),
         timedelta(minutes=1),
     ):
-        await run_sql(
+        await execute_sql(
             db_engine,
             "INSERT INTO writing_assist_requests (user_id, field, created_at) "
             "VALUES (:u, 'mentee_bio', now() - CAST(:age AS interval))",
@@ -501,7 +496,7 @@ async def test_a_call_leaves_the_window_after_a_day(
     assert refused.status_code == 429
     assert 1 <= int(refused.headers["Retry-After"]) <= 61
 
-    await run_sql(
+    await execute_sql(
         db_engine,
         "UPDATE writing_assist_requests SET created_at = now() - interval '25 hours' "
         "WHERE user_id = :u AND created_at > now() - interval '24 hours' "
@@ -532,19 +527,19 @@ async def test_the_count_reads_the_index(db_engine: AsyncEngine) -> None:
     """The guardrail, on the statement the limit really runs (captured, then
     EXPLAINed with its own parameters), at a row count far past real use."""
     person = await a_mentee_with_a_goal(db_engine, "explain")
-    await run_sql(
+    await execute_sql(
         db_engine,
         "INSERT INTO users (email, auth_id, first_name, primary_role, timezone) "
         "SELECT 'bulk' || n || '@example.test', gen_random_uuid(), 'Bulk', 'mentee', 'UTC' "
         "FROM generate_series(1, 300) n",
     )
-    await run_sql(
+    await execute_sql(
         db_engine,
         "INSERT INTO writing_assist_requests (user_id, field, created_at) "
         "SELECT u.id, CASE WHEN n % 2 = 0 THEN 'mentee_bio' ELSE 'mentor_about' END, "
         "now() - n * interval '1 hour' FROM users u, generate_series(1, 40) n",
     )
-    await run_sql(db_engine, "ANALYZE writing_assist_requests")
+    await execute_sql(db_engine, "ANALYZE writing_assist_requests")
 
     captured: list[tuple[str, Any]] = []
 
