@@ -19,7 +19,7 @@ import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.integration.test_api_attendance import a_confirmed_session, join_url, settle
+from tests.integration.helpers.api_attendance import a_confirmed_session, join_url, settle
 from tests.integration.test_api_credit_refunds import balance_of
 from tests.integration.test_api_reminder_callback import a_pending_request
 

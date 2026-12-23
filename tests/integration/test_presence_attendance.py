@@ -20,8 +20,8 @@ import pytest
 from pydantic import SecretStr
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
-from tests.integration.test_api_attendance import settle
-from tests.integration.test_api_meeting_provisioning import (
+from tests.integration.helpers.api_attendance import settle
+from tests.integration.helpers.api_meeting_provisioning import (
     a_mentor_on,
     started,
 )

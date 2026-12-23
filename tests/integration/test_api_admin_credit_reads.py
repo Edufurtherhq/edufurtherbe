@@ -16,8 +16,8 @@ import httpx
 import pytest
 from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
+from tests.integration.helpers.api_attendance import a_confirmed_session
 from tests.integration.test_api_admin_credits import a_user, grant
-from tests.integration.test_api_attendance import a_confirmed_session
 from tests.integration.test_api_cancellation_refunds import cancel
 from tests.integration.test_api_sessions import make_session
 

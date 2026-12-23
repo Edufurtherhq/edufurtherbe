@@ -10,13 +10,13 @@ from typing import Any
 import httpx
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.integration.meeting_fakes import FakeDoor
-from tests.integration.test_api_meeting_provisioning import (
+from tests.integration.helpers.api_meeting_provisioning import (
     a_mentor_on,
     move_start,
     pressed_in_time,
     started,
 )
+from tests.integration.meeting_fakes import FakeDoor
 from tests.integration.test_entry_trouble import by_role, join_url, presses, trouble
 from tests.integration.test_presence_in_room import a_daily_call, joined, send
 

@@ -20,8 +20,8 @@ import pytest
 from pydantic import SecretStr
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+from tests.integration.helpers.api_meeting_provisioning import a_mentor_on, book, venue_of
 from tests.integration.meeting_fakes import FakeCalendar, FakeRooms
-from tests.integration.test_api_meeting_provisioning import a_mentor_on, book, venue_of
 from tests.integration.test_api_response_deadline import a_request, make_overdue
 from tests.off_the_loop import guarded
 

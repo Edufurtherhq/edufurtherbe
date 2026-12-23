@@ -18,8 +18,8 @@ import pytest
 from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.factories import add_availability, add_session, add_session_type
+from tests.integration.helpers.next_available_session_type import two_offerings
 from tests.integration.test_mentor_next_available import FakeCalendar, refresh
-from tests.integration.test_next_available_session_type import two_offerings
 
 pytestmark = [pytest.mark.db, pytest.mark.anyio]
 
