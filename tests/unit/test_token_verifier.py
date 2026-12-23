@@ -6,13 +6,13 @@ from __future__ import annotations
 import asyncio
 import threading
 from datetime import UTC, datetime, timedelta
-from types import SimpleNamespace
 from uuid import uuid4
 
 import jwt
 import pytest
 from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import SecretStr
+from tests.unit.helpers.app_state import request_with
 
 from app.api.deps import core as deps_core
 from app.api.deps.core import get_claims
@@ -120,12 +120,10 @@ async def test_verification_runs_off_the_event_loop() -> None:
             seen.append(threading.get_ident())
             return TokenClaims(subject=uuid4(), email=None)
 
-    request = SimpleNamespace(
-        app=SimpleNamespace(state=SimpleNamespace(token_verifier=Recording()))
-    )
+    request = request_with(token_verifier=Recording())
     credentials = HTTPAuthorizationCredentials(scheme="Bearer", credentials="t")
 
-    await get_claims(request, credentials)  # type: ignore[arg-type]
+    await get_claims(request, credentials)
 
     assert seen and seen[0] != loop_thread
     assert asyncio.get_running_loop()

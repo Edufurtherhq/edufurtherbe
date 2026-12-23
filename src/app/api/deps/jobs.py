@@ -18,6 +18,7 @@ from app.core.errors import (
     AuthenticationError,
     ValidationError,
 )
+from app.core.wiring import wired
 from app.domain.notifications import (
     LAST_REMINDER_KIND,
     REMINDER_OFFSETS,
@@ -54,6 +55,12 @@ from app.infra.db.session_writer import (
 )
 from app.infra.jobs.manifest import RUNTIME_JOB_NAMES, schedule_id
 from app.infra.jobs.runner import RuntimeJobs
+
+
+def qstash_message_id(request: Request) -> str | None:
+    """QStash's id for this delivery, logged with its outcome so the line can be
+    matched to the delivery in QStash's console."""
+    return request.headers.get("Upstash-Message-Id")
 
 
 async def verified_qstash_body(request: Request, url: str | None) -> bytes:
@@ -141,7 +148,7 @@ async def reminder_callback(request: Request, session: SessionDep) -> bool:
     # **Committed before anything is sent**, as the sweep does: if the send dies
     # the row stays pending and the hourly sweep delivers it instead.
     await session.commit()
-    notifier = getattr(request.app.state, "notifier", None) or live_notifier(settings)
+    notifier = wired(request.app.state, "notifier", lambda: live_notifier(settings))
     # An expiry's emails are not drained here: `SendWhatWasQueued` sends exactly
     # the rows this request queued once the response has gone, and a drain by
     # session would also send that session's other pending rows.
@@ -255,7 +262,7 @@ async def runtime_job_delivery(job_name: str, request: Request) -> RuntimeJobRea
     if payload.job_id != schedule_id(settings.environment, job_name):
         raise ValidationError("job_id does not match this environment and endpoint")
 
-    message_id = request.headers.get("Upstash-Message-Id")
+    message_id = qstash_message_id(request)
     logger.info(
         "runtime job delivery",
         extra={
@@ -264,7 +271,7 @@ async def runtime_job_delivery(job_name: str, request: Request) -> RuntimeJobRea
             "upstash_message_id": message_id,
         },
     )
-    runner = getattr(request.app.state, "runtime_jobs", None) or RuntimeJobs(settings)
+    runner = wired(request.app.state, "runtime_jobs", lambda: RuntimeJobs(settings))
     result = await runner.run(job_name, job_id=payload.job_id, message_id=message_id)
     return RuntimeJobRead(
         job=result.name, job_id=result.job_id, status=result.status, counts=result.counts

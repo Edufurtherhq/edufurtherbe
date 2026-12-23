@@ -39,6 +39,7 @@ from app.core.errors import (
     VideoAlreadyReceivedError,
     VideoUploadUnavailableError,
 )
+from app.core.wiring import wired
 from app.domain.enums import UploadRefusal, VideoProvider
 from app.domain.notifications import Notification
 from app.domain.thank_you_videos import (
@@ -79,14 +80,12 @@ logger = logging.getLogger(__name__)
 
 def video_host(request: Request) -> VideoHostPort:
     """The host `main.py` wired, else the one the settings choose."""
-    wired: VideoHostPort | None = getattr(request.app.state, "video_host", None)
-    return wired if wired is not None else video_host_for(_configured(request))
+    return wired(request.app.state, "video_host", lambda: video_host_for(_configured(request)))
 
 
 def audiences(request: Request) -> AudiencesPort:
     """The marketing provider `main.py` wired, else the one the settings choose."""
-    wired: AudiencesPort | None = getattr(request.app.state, "audiences", None)
-    return wired if wired is not None else audiences_for(_configured(request))
+    return wired(request.app.state, "audiences", lambda: audiences_for(_configured(request)))
 
 
 async def _opened(session: AsyncSession, token: str) -> tuple[bytes, OpenInvite]:

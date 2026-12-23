@@ -25,7 +25,7 @@ from pydantic import ValidationError as PydanticValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps.core import SessionDep, _configured, logger
-from app.api.deps.jobs import verified_qstash_body
+from app.api.deps.jobs import qstash_message_id, verified_qstash_body
 from app.api.deps.sessions import _scheduler, callback_url
 from app.api.deps.writing_assist import writing_assistant
 from app.core.errors import ValidationError
@@ -133,7 +133,7 @@ async def bio_draft_callback(request: Request, session: SessionDep) -> bool:
         extra={
             "user_id": str(user_id),
             "outcome": outcome,
-            "upstash_message_id": request.headers.get("Upstash-Message-Id"),
+            "upstash_message_id": qstash_message_id(request),
         },
     )
     return outcome == "drafted"

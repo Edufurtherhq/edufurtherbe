@@ -35,6 +35,7 @@ from app.api.schemas.admin_analytics import (
 )
 from app.api.schemas.admin_analytics_supply import AnalyticsSupplyRead
 from app.core.errors import AnalyticsUpstreamError, NotFoundError
+from app.core.wiring import wired
 from app.domain.analytics import (
     Alert,
     Feature,
@@ -146,8 +147,9 @@ AnalyticsAskDep = Annotated[AnalyticsAsk, Depends(analytics_ask)]
 
 def analytics_reader(request: Request) -> AnalyticsReader:
     """The reader wired on `app.state`, else the one settings choose."""
-    wired: AnalyticsReader | None = getattr(request.app.state, "analytics_reader", None)
-    return wired if wired is not None else analytics_reader_for(_configured(request))
+    return wired(
+        request.app.state, "analytics_reader", lambda: analytics_reader_for(_configured(request))
+    )
 
 
 AnalyticsReaderDep = Annotated[AnalyticsReader, Depends(analytics_reader)]

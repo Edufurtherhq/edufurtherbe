@@ -396,12 +396,14 @@ async def test_an_opt_out_that_could_not_be_restored_is_not_retried(
     user_id, email = await member(db_engine)
     await queue(db_engine, user_id)
 
-    await drain(
-        db_engine, FakeAudiences(fail_for=[email], error=OptOutRestoreFailedError("restore it"))
-    )
+    # Long, so the stored detail is seen cut as every other failure's is.
+    said = "restore it by hand. " * 30
+
+    await drain(db_engine, FakeAudiences(fail_for=[email], error=OptOutRestoreFailedError(said)))
 
     [row] = await rows_of(db_engine, user_id)
     assert (row["status"], row["attempts"]) == ("failed", 1)
+    assert row["error_detail"] == said[:500]
     assert row["attempts"] < MAX_ATTEMPTS
 
 

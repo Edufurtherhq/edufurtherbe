@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import logging
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID, uuid4
@@ -142,6 +143,23 @@ async def test_every_browser_of_the_recipient_gets_who_sent_it_never_what(
         [(laptop, expected, PUSH_TTL, "normal"), (phone, expected, PUSH_TTL, "normal")],
         key=lambda sent: sent[0],
     )
+
+
+async def test_the_push_is_logged_with_qstashs_message_id(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The id is how a delivery in QStash's console is matched to its log line."""
+    mentor, mentee = await pair(world.engine, "push-log")
+    message = await said(world, mentee, mentor)
+    body = json.dumps({"message_id": message["id"]}).encode()
+    headers = signed(body, path=PATH) | {"Upstash-Message-Id": "msg-42"}
+
+    with caplog.at_level(logging.INFO):
+        response = await world.client.post(PATH, content=body, headers=headers)
+
+    assert response.status_code == 200, response.text
+    [logged] = [record for record in caplog.records if record.message == "message push"]
+    assert vars(logged)["upstash_message_id"] == "msg-42"
 
 
 async def test_a_message_read_before_the_job_is_not_pushed(world: World) -> None:

@@ -151,7 +151,9 @@ def test_a_send_that_refuses_still_logs_its_broken_override(
     client = httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(200)))
     notifier = (
         LoopsNotifier("key", client=client)
-        .with_settings(Settings(email_templates={"credits_renewed": "loops:tmpl_credits"}))
+        .with_settings(
+            Settings(_env_file=None, email_templates={"credits_renewed": "loops:tmpl_credits"})
+        )
         .with_templates(
             StaticTemplates(
                 {"tmpl_credits": frozenset({"emailType", "emailSubject", "creditCount"})}

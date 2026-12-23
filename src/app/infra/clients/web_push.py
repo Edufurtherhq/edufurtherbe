@@ -28,6 +28,7 @@ import jwt
 from cryptography.hazmat.primitives.asymmetric import ec
 
 from app.core.config import Settings, base64url_bytes
+from app.core.wiring import wired
 from app.domain.push import PushMessage, is_push_service
 from app.infra.http.client import shared
 
@@ -197,4 +198,4 @@ def live_web_push(settings: Settings) -> WebPushPort | None:
 def sender_for(state: Any, settings: Settings) -> WebPushPort | None:
     """The sender an app uses: its `web_push` seam, else `live_web_push`. The
     one place a request, a callback or the middleware chooses it."""
-    return getattr(state, "web_push", None) or live_web_push(settings)
+    return wired(state, "web_push", lambda: live_web_push(settings))

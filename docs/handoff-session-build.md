@@ -492,7 +492,7 @@ that column moves a fifth time.
 ## The platform Google account stays a consumer Gmail — decided 2026-08-17
 
 **Measured, not assumed:** the ADR 0012 spike created a calendar, created an event, invited two
-external guests and minted a Meet link from `edufurtherlearning@gmail.com` — a consumer account —
+external guests and minted a Meet link from the platform's own Gmail — a consumer account —
 and **the invitations arrived**.
 
 Google's published limits are the Workspace ones: 600 API requests per minute per user, creation

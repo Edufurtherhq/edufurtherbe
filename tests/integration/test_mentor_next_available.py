@@ -14,13 +14,15 @@ pinned by the runtime-job unit tests; what is tested here is what it runs.
 from __future__ import annotations
 
 import datetime as dt
+import re
 from typing import Any
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
-from sqlalchemy import Column, text
+from sqlalchemy import Column, DateTime, literal, select, text
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from sqlalchemy.sql import visitors
 from tests.integration.factories import (
@@ -43,8 +45,10 @@ from tests.integration.helpers.mentor_next_available import (
 from app.domain.availability import UtcInterval
 from app.infra.clients.meetings import VenueUnavailableError
 from app.infra.db.calendar_store import MentorFreeBusy
+from app.infra.db.next_available_state import days_after, free_within, next_available_state
 from app.infra.db.next_available_store import JITTER
 from app.infra.db.public_visibility import mentor_is_public
+from conftest import PLATFORM_WINDOW
 
 pytestmark = [pytest.mark.db, pytest.mark.anyio]
 
@@ -508,3 +512,29 @@ async def test_the_job_reader_raises_where_a_slot_read_fails_open(
         assert await reader(fail_open=True).busy(session, mentor, now, later) == ()
         with pytest.raises(VenueUnavailableError):
             await reader(fail_open=False).busy(session, mentor, now, later)
+
+
+@pytest.mark.asyncio
+async def test_a_window_is_24_hour_days_across_a_clock_change(db_engine: AsyncEngine) -> None:
+    """Booking counts `timedelta` days, so the card must in any session zone.
+    New York's clocks go forward on 14 March 2027, inside this window."""
+    start = dt.datetime(2027, 3, 10, 12, tzinfo=dt.UTC)
+    async with db_engine.connect() as conn:
+        await conn.execute(text("SET LOCAL TIME ZONE 'America/New_York'"))
+        end = await conn.scalar(select(days_after(literal(start, DateTime(timezone=True)), 7)))
+
+    assert end == start + dt.timedelta(days=7)
+
+
+def test_every_window_on_the_card_is_counted_in_hours() -> None:
+    """The state and the search filter both go through `days_after`: a
+    `make_interval` naming days would follow the session's clock changes."""
+    for expression in (next_available_state(PLATFORM_WINDOW), free_within(PLATFORM_WINDOW, 7)):
+        sql = str(
+            select(expression).compile(
+                dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+            )
+        )
+        intervals = re.findall(r"make_interval\((\d+), (\d+), (\d+), (.)", sql)
+        assert intervals, sql
+        assert set(intervals) == {("0", "0", "0", "0")}, sql

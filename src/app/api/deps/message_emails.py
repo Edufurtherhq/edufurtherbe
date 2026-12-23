@@ -21,7 +21,7 @@ from pydantic import BaseModel, ConfigDict
 from pydantic import ValidationError as PydanticValidationError
 
 from app.api.deps.core import CurrentUserDep, SessionDep, logger
-from app.api.deps.jobs import verified_qstash_body
+from app.api.deps.jobs import qstash_message_id, verified_qstash_body
 from app.api.deps.sessions import _scheduler, callback_url
 from app.api.schemas.message_settings import MessageSettingsRead, MessageSettingsWrite
 from app.core.errors import ValidationError
@@ -94,7 +94,7 @@ async def message_email_callback(request: Request, session: SessionDep) -> bool:
         extra={
             "recipient_id": str(recipient),
             "outcome": outcome.reason,
-            "upstash_message_id": request.headers.get("Upstash-Message-Id"),
+            "upstash_message_id": qstash_message_id(request),
         },
     )
     return outcome.queued is not None
