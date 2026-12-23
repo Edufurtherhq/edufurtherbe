@@ -23,6 +23,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 from tests.integration.factories import until_blocked
 from tests.integration.helpers.api_booking import a_mentee
+from tests.integration.helpers.api_credit_refunds import balance_of
 from tests.integration.helpers.api_session_reminders import wire
 from tests.integration.helpers.api_session_suggestions import (
     another_slot,
@@ -34,7 +35,6 @@ from tests.integration.helpers.api_session_suggestions import (
     suggestion_of,
 )
 from tests.integration.helpers.api_session_transitions import a_booking
-from tests.integration.test_api_credit_refunds import balance_of
 
 from app.core.config import Settings
 from app.core.errors import ConflictError

@@ -7,7 +7,7 @@ Split from `test_migrations.py` by area, as the file-size limit asks
 import asyncpg
 import pytest
 from alembic import command
-from tests.integration.test_migrations import ConfigFactory, MigrateTo, execute, scalar
+from tests.integration.helpers.migrations import ConfigFactory, MigrateTo, execute, scalar
 
 from app.domain.email_lines import LINE_HARD_MAX, LINE_KEY_MAX_LENGTH
 from app.domain.enums import EmailEditAction, EmailLine

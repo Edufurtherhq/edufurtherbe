@@ -32,7 +32,7 @@ from tests.integration.thank_you_fakes import (  # noqa: F401 - wired_fixture is
     row,
     wired_fixture,
 )
-from tests.unit.test_video_host import PUBLIC_PEM
+from tests.unit.helpers.video_host import PUBLIC_PEM
 
 from app.domain.enums import ThankYouInviteStatus
 from app.domain.thank_you_videos import (

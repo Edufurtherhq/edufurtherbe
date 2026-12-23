@@ -18,6 +18,7 @@ import pytest
 from scripts.top_up_levels import run
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
+from tests.integration.helpers.api_referrals import balance_of
 from tests.integration.helpers.referral_unlock_attended import (
     ATTENDED,
     ONBOARDED,
@@ -25,7 +26,6 @@ from tests.integration.helpers.referral_unlock_attended import (
     a_session_attended_by,
     an_onboarded_referrer,
 )
-from tests.integration.test_api_referrals import balance_of
 
 from app.core.config import Settings
 from app.domain.credits import lifted_by_attending

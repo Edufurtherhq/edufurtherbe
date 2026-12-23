@@ -43,7 +43,7 @@ from tests.integration.thank_you_fakes import (  # noqa: F401 - wired_fixture is
     row,
     wired_fixture,
 )
-from tests.unit.test_video_host import SECRET, ready_body, sign
+from tests.unit.helpers.video_host import SECRET, ready_body, sign
 
 from app.core.config import Settings
 from app.domain.enums import VideoProvider

@@ -6,7 +6,7 @@ Split from `test_migrations.py` by area, as the file-size limit asks
 
 import asyncpg
 import pytest
-from tests.integration.test_migrations import MigrateTo, execute, scalar
+from tests.integration.helpers.migrations import MigrateTo, execute, scalar
 
 from app.domain.seen_items import KEY_MAX_LENGTH
 

@@ -16,7 +16,7 @@ from tests.integration.thank_you_fakes import (  # noqa: F401 - wired_fixture is
     row,
     wired_fixture,
 )
-from tests.unit.test_video_host import ready_body, sign
+from tests.unit.helpers.video_host import ready_body, sign
 
 WEBHOOK = "/api/v1/callbacks/mux"
 

@@ -16,6 +16,7 @@ import httpx
 import pytest
 from sqlalchemy import Interval, bindparam, text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
+from tests.integration.helpers.api_referrals import invite
 from tests.integration.test_api_invite_links import (
     claim,
     link_code,
@@ -23,7 +24,6 @@ from tests.integration.test_api_invite_links import (
     user_id_of,
     users,
 )
-from tests.integration.test_api_referrals import invite
 
 from app.core.config import Settings
 from app.core.errors import InviteForNewAccountsError

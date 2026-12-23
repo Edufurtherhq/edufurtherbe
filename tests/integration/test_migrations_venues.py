@@ -6,7 +6,7 @@ Split from `test_migrations.py` by area when it reached the file-size limit
 
 import pytest
 from alembic import command
-from tests.integration.test_migrations import (
+from tests.integration.helpers.migrations import (
     MENTOR_WITH_OFFERING,
     ConfigFactory,
     MigrateTo,

@@ -12,29 +12,17 @@ mentee could answer. `test_choice_questions` covers the rest.
 
 from __future__ import annotations
 
-from uuid import UUID, uuid4
-
 import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.integration.factories import add_session_type, make_public_mentor, token_for
+from tests.integration.factories import add_session_type, make_public_mentor
+from tests.integration.helpers.api_me_intake import as_mentor, url
 
 from app.domain.intake import MAX_QUESTIONS
 from conftest import api_token, bearer
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
-
-
-def url(session_type: UUID) -> str:
-    return f"/api/v1/me/session-types/{session_type}/questions"
-
-
-async def as_mentor(engine: AsyncEngine, tag: str) -> tuple[UUID, UUID]:
-    mentor = await make_public_mentor(engine, tag)
-    auth_id = uuid4()
-    await token_for(engine, mentor, auth_id=auth_id)
-    return mentor, auth_id
 
 
 def body(**overrides: object) -> dict[str, object]:
