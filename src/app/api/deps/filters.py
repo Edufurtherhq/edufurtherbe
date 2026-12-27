@@ -10,11 +10,14 @@ from pydantic import StringConstraints
 from app.api.schemas.common import StorableText
 from app.core.errors import ValidationError
 
-__all__ = ["CatalogueKeys", "checked_filter"]
+__all__ = ["MAX_FILTER_VALUES", "CatalogueKeys", "checked_filter"]
 
 #: An input bound on one value. Slugs and codes are all far shorter; this only
 #: keeps what a 422 echoes back short.
 MAX_KEY_LENGTH = 60
+#: And how many values one such filter takes: not any catalogue's size, which
+#: would be a second copy of a number that moves.
+MAX_FILTER_VALUES = 10
 
 #: Such a filter as a request sends it; each endpoint wraps it in its own
 #: `Query`, which holds the description and how many it takes.

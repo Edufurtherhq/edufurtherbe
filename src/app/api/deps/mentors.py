@@ -9,8 +9,8 @@ from typing import Annotated, Any
 from fastapi import Depends, Query
 
 from app.api.deps.core import BookingWindowDep, CurrentUserDep, OptionalViewerDep, SessionDep
-from app.api.deps.filters import CatalogueKeys, checked_filter
-from app.api.deps.offerings import MAX_OFFERING_FILTERS, live_slugs
+from app.api.deps.filters import MAX_FILTER_VALUES, CatalogueKeys, checked_filter
+from app.api.deps.offerings import live_slugs
 from app.api.deps.pagination import PageCursor, PageLimit
 from app.api.deps.session_types import _with_forms
 from app.api.schemas.common import (
@@ -152,10 +152,6 @@ MIN_AVAILABLE_WITHIN_DAYS = 1
 MAX_AVAILABLE_WITHIN_DAYS = 14
 
 
-#: An input bound: the 422 comes before a query with a list as long as a URL.
-MAX_COUNTRY_FILTERS = 10
-
-
 async def mentor_page(
     session: SessionDep,
     viewer: OptionalViewerDep,
@@ -176,7 +172,7 @@ async def mentor_page(
     offering: Annotated[
         CatalogueKeys,
         Query(
-            max_length=MAX_OFFERING_FILTERS,
+            max_length=MAX_FILTER_VALUES,
             description=(
                 "A service-offering slug from `/api/v1/catalog/service-offerings`. "
                 "Repeatable, and **any** one matches: "
@@ -188,7 +184,7 @@ async def mentor_page(
     country: Annotated[
         CatalogueKeys,
         Query(
-            max_length=MAX_COUNTRY_FILTERS,
+            max_length=MAX_FILTER_VALUES,
             description=(
                 "Where the mentor mainly studied (`primary_study_country`): an "
                 "upper-case ISO 3166-1 alpha-2 code, such as `GB`. Repeatable, and "
@@ -211,7 +207,7 @@ async def mentor_page(
                 "(a time exactly at that instant does not match). A mentor whose "
                 "state is `refreshing` or `none` does not match, so one who was just "
                 "booked or changed their hours is left out until the next refresh, "
-                "a few minutes later. Combines with `offering` and `q`, and `total` "
+                "a few minutes later. Combines with every other filter and `q`, and `total` "
                 "counts with it. Booking still reads live slots."
             ),
         ),

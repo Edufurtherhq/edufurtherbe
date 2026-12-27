@@ -8,27 +8,25 @@ import httpx
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.factories import make_bookable_mentor, make_public_mentor, set_origin
-from tests.integration.helpers.api_mentor_search import give_offering, set_headline, walk
+from tests.integration.helpers.api_mentor_search import (
+    TESTS,
+    URL,
+    give_offering,
+    set_headline,
+    soon,
+    store_next_free,
+    walk,
+)
 from tests.integration.helpers.api_mentors import set_study_country
 from tests.integration.helpers.api_mentors_personalised import a_mentee, listed
 
 pytestmark = [pytest.mark.db, pytest.mark.anyio]
-
-URL = "/api/v1/mentors"
-TESTS = "test-preparation"
 
 
 async def studied_in(engine: AsyncEngine, tag: str, code: str) -> UUID:
     mentor = await make_bookable_mentor(engine, tag)
     await set_study_country(engine, mentor, code)
     return mentor
-
-
-async def found(client: httpx.AsyncClient, query: str) -> set[str]:
-    """Every mentor listed, having checked that `total` counted the same ones."""
-    total, seen = await walk(client, query)
-    assert total == len(seen) == len(set(seen))
-    return set(seen)
 
 
 async def test_a_country_lists_only_mentors_who_studied_there(
@@ -40,13 +38,13 @@ async def test_a_country_lists_only_mentors_who_studied_there(
     unset = await make_public_mentor(db_engine, "country-unset")
     await set_origin(db_engine, unset, "GB")  # from there, but did not study there
 
-    assert await found(api_client, "country=GB") == {str(britain)}
-    assert await found(api_client, "country=GB&country=CA&country=GB") == {
+    assert await walk(api_client, "country=GB") == {str(britain)}
+    assert await walk(api_client, "country=GB&country=CA&country=GB") == {
         str(britain),
         str(canada),
     }
-    assert await found(api_client, "country=DE") == set()
-    assert str(unset) in await found(api_client, "country=")
+    assert await walk(api_client, "country=DE") == set()
+    assert str(unset) in await walk(api_client, "country=")
 
 
 async def test_it_combines_with_every_other_filter(
@@ -59,11 +57,12 @@ async def test_it_combines_with_every_other_filter(
         await give_offering(db_engine, mentor, TESTS)
         await set_headline(db_engine, mentor, "Chemistry tutor")
 
-    assert await found(api_client, "country=GB") == {str(both), str(there)}
-    assert await found(api_client, f"country=GB&offering={TESTS}") == {str(both)}
-    assert await found(api_client, "country=GB&q=chemistry") == {str(both)}
-    # Nobody has a stored free time, so nobody is free soon.
-    assert await found(api_client, "country=GB&available_within_days=7") == set()
+    assert await walk(api_client, "country=GB") == {str(both), str(there)}
+    assert await walk(api_client, f"country=GB&offering={TESTS}") == {str(both)}
+    assert await walk(api_client, "country=GB&q=chemistry") == {str(both)}
+    for mentor in (there, elsewhere):
+        await store_next_free(db_engine, mentor, soon(2))
+    assert await walk(api_client, "country=GB&available_within_days=7") == {str(there)}
 
 
 async def test_the_goal_ranking_is_narrowed_too(
