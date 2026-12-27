@@ -30,14 +30,14 @@ from app.infra.db.session_stats import held_figures
 from app.infra.db.wrap_figures import REVIEWS_SINCE, counted, over_sessions
 from app.infra.db.wrap_platform import mentee_countries
 
-__all__ = ["site_stats"]
+__all__ = ["public_mentors", "site_stats"]
 
 
 def _members() -> Any:
     return select(func.count()).select_from(User).where(counted_and_live(User))
 
 
-def _public_mentors(column: Any) -> Any:
+def public_mentors(column: Any) -> Any:
     """``column`` of each mentor's profile a stranger may open."""
     return (
         select(column)
@@ -56,7 +56,7 @@ def _universities() -> Any:
         .where(
             VISIBLE,
             education_live(),
-            EducationEntry.user_id.in_(_public_mentors(MentorProfile.user_id)),
+            EducationEntry.user_id.in_(public_mentors(MentorProfile.user_id)),
         )
     )
 
@@ -75,7 +75,7 @@ async def site_stats(session: AsyncSession, now: dt.datetime) -> dict[str, Any]:
             select(
                 _members().scalar_subquery(),
                 _universities().scalar_subquery(),
-                _public_mentors(
+                public_mentors(
                     func.count(MentorProfile.primary_study_country_id.distinct())
                 ).scalar_subquery(),
                 reviews_written(ever),

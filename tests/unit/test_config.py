@@ -583,3 +583,14 @@ def test_a_thank_you_link_expiry_that_is_not_a_date_is_refused_at_start_up(
     monkeypatch.setenv("THANK_YOU_EXPIRES_ON", "31/01/2027")
     with pytest.raises(PydanticValidationError, match="THANK_YOU_EXPIRES_ON"):
         Settings(_env_file=None)
+
+
+def test_hidden_site_reviews_are_ids_and_a_typo_stops_the_start() -> None:
+    first, second = "01a28faf-0a8e-780a-ad46-ee9d73198c13", "01a294cc-fd99-713c-9dbe-55c215474eb0"
+
+    parsed = Settings(_env_file=None, site_review_hidden_ids=f" {first}, {second} ")
+
+    assert [str(i) for i in parsed.site_review_hidden_ids] == [first, second]
+    assert Settings(_env_file=None, site_review_hidden_ids="  ").site_review_hidden_ids == []
+    with pytest.raises(PydanticValidationError, match="site_review_hidden_ids"):
+        Settings(_env_file=None, site_review_hidden_ids="not-an-id")

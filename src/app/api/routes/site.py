@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Response
+from fastapi import APIRouter, Response, status
 
-from app.api.deps import SiteStatsDep
+from app.api.deps import SiteReviewsDep, SiteStatsDep
+from app.api.deps.site import DEFAULT_SITE_REVIEWS, MAX_SITE_REVIEWS
 from app.api.errors import rate_limited
-from app.api.schemas.site import SiteStatsRead
+from app.api.schemas.common import Page
+from app.api.schemas.site import SiteReviewRead, SiteStatsRead
 
 router = APIRouter(prefix="/api/v1/site", tags=["public"])
+
+_LIMITED = rate_limited("too many reads of the site's pages this minute.")
 
 
 @router.get(
@@ -23,7 +27,35 @@ router = APIRouter(prefix="/api/v1/site", tags=["public"])
         "Counted at most every ten minutes, at `as_of`; `Cache-Control: public, "
         "max-age=` says the time this answer has left."
     ),
-    responses={**rate_limited("too many reads of the site's pages this minute.")},
+    responses={**_LIMITED},
 )
 async def read_site_stats(stats: SiteStatsDep, response: Response) -> SiteStatsRead:
     return stats.sent(response)
+
+
+@router.get(
+    "/reviews",
+    response_model=Page[SiteReviewRead],
+    summary="Reviews to quote",
+    description=(
+        "Mentors' newest published reviews that read well as a quote, for the "
+        "public site.\n\n"
+        "**Public**, no token, and the same answer for everyone. Only reviews "
+        "rated 4 or 5, of 40 to 320 characters, about a mentor whose profile is "
+        "public, by somebody who still has an account. The author is a first "
+        "name and at most an initial.\n\n"
+        "A review withdrawn, or a mentor who stops being public, is gone within "
+        "ten minutes; `Cache-Control: public, max-age=` says the time this "
+        "answer has left.\n\n"
+        f"`limit` is {DEFAULT_SITE_REVIEWS} by default, 1 to {MAX_SITE_REVIEWS}. "
+        "`next_cursor` is always `null`; an empty `data` is a real answer."
+    ),
+    responses={
+        **_LIMITED,
+        status.HTTP_422_UNPROCESSABLE_CONTENT: {
+            "description": f"`limit` is not a whole number from 1 to {MAX_SITE_REVIEWS}."
+        },
+    },
+)
+async def read_site_reviews(reviews: SiteReviewsDep, response: Response) -> Page[SiteReviewRead]:
+    return Page(data=reviews.sent(response), next_cursor=None)
