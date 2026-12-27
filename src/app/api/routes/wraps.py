@@ -193,5 +193,4 @@ async def read_platform_wrap(wrap: PlatformWrapDep, response: Response) -> Platf
 async def read_public_platform_wrap(
     wrap: PublicPlatformWrapDep, response: Response
 ) -> PlatformWrapRead:
-    response.headers["Cache-Control"] = f"public, max-age={wrap.max_age}"
-    return wrap.page
+    return wrap.sent(response)

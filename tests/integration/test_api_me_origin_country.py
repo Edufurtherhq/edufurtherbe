@@ -13,31 +13,23 @@ name, and stays exactly that.
 
 from __future__ import annotations
 
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import httpx
 import pytest
-from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.integration.factories import add_session, make_bookable_mentor, token_for
+from tests.integration.factories import (
+    add_session,
+    make_bookable_mentor,
+    set_origin,
+    token_for,
+)
 from tests.integration.helpers.api_me_origin_country import country, me
 from tests.integration.helpers.api_writes import make_user, url
 
 from conftest import api_token, bearer
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
-
-
-async def set_origin(engine: AsyncEngine, user: UUID, code: str) -> None:
-    async with engine.begin() as conn:
-        await conn.execute(
-            text(
-                "INSERT INTO user_profiles (user_id, origin_country_id) "
-                "VALUES (:u, (SELECT id FROM countries WHERE code = :c)) "
-                "ON CONFLICT (user_id) DO UPDATE SET origin_country_id = EXCLUDED.origin_country_id"
-            ),
-            {"u": user, "c": code},
-        )
 
 
 async def test_a_saved_origin_reads_back_on_me_with_the_catalogues_label(

@@ -758,3 +758,33 @@ async def add_question(
                 ).scalar_one()
             )
     return question, option_ids
+
+
+async def a_review(
+    engine: AsyncEngine, *, about: UUID, by: UUID, value: int = 5, words: str = "Fine."
+) -> UUID:
+    """A published review of a mentor; ``value`` is its headline rating."""
+    async with engine.begin() as conn:
+        written = await conn.execute(
+            text(
+                "INSERT INTO reviews (reviewed_by, reviewed_for, communication_rating, "
+                "knowledge_rating, practicality_rating, support_rating, valuable_rating, "
+                "nps_recommend_score, public_review) "
+                "VALUES (:by, :about, 3, 3, 3, 3, :value, 9, :words) RETURNING id"
+            ),
+            {"by": by, "about": about, "value": value, "words": words},
+        )
+        return UUID(str(written.scalar_one()))
+
+
+async def set_origin(engine: AsyncEngine, user: UUID, code: str) -> None:
+    """Where ``user`` is from, on a profile made here if they have none."""
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO user_profiles (user_id, origin_country_id) "
+                "VALUES (:u, (SELECT id FROM countries WHERE code = :c)) "
+                "ON CONFLICT (user_id) DO UPDATE SET origin_country_id = EXCLUDED.origin_country_id"
+            ),
+            {"u": user, "c": code},
+        )

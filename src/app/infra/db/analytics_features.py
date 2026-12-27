@@ -38,7 +38,12 @@ from app.domain.analytics_behaviour import (
 from app.domain.availability import BookingWindow
 from app.domain.enums import MentorStatusType, PrimaryRole, SessionStatus
 from app.domain.mentor_stats import Window
-from app.infra.db.analytics_scope import Measure, counted_session, counted_user
+from app.infra.db.analytics_scope import (
+    Measure,
+    counted_public_mentor,
+    counted_session,
+    counted_user,
+)
 from app.infra.db.analytics_sessions import is_request, requests
 from app.infra.db.chat_store import pair
 from app.infra.db.models.availability import MentorNextAvailability
@@ -49,7 +54,7 @@ from app.infra.db.models.sessions import Session, SessionEvent
 from app.infra.db.models.user import User
 from app.infra.db.next_available_state import free_within
 from app.infra.db.predicates import during, has_primary_role
-from app.infra.db.public_visibility import mentor_is_public, taking_bookings
+from app.infra.db.public_visibility import taking_bookings
 from app.infra.db.session_stats import completed
 
 #: How soon a chat's first message must be answered to count.
@@ -313,7 +318,7 @@ def mentor_supply(booking_window: BookingWindow) -> tuple[Any, Any]:
     listed mentors, now."""
 
     def listed(extra: Any = None) -> Any:
-        where = [*mentor_is_public(), counted_user(MentorProfile.user_id)]
+        where = counted_public_mentor()
         if extra is not None:
             where.append(extra)
         return _scalar(
