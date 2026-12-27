@@ -12,6 +12,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.api import errors
 from app.api.deps.core import PREVIEW_HEADER, READ_ONLY_METHODS, get_session_factory
+from app.api.deps.site import SITE_READS_PER_MINUTE
 from app.api.edge_proxy import EdgeProxyMiddleware
 from app.api.limits import BodyLimitMiddleware
 from app.api.per_viewer import PerViewerHeadersMiddleware
@@ -62,6 +63,7 @@ from app.api.routes import (
     session_call,
     session_types,
     sessions,
+    site,
     slots,
     thank_you_videos,
     user_attributes,
@@ -640,6 +642,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     # Its pages, each kept five minutes, so the page budget only meters misses.
     application.state.platform_wrap_public_cache = TabCache()
+    # The public site's pages (PRD 36): one budget for every read, and the
+    # pages themselves, each kept ten minutes.
+    application.state.site_reads_budget = SlidingWindow(SITE_READS_PER_MINUTE, window_seconds=60.0)
+    application.state.site_cache = TabCache()
     # The call page's tokens and reports, per person and endpoint (decision 393).
     application.state.call_page_windows = KeyedSlidingWindows(
         CALL_PAGE_REQUESTS_PER_WINDOW, CALL_PAGE_WINDOW_SECONDS, max_keys=CALL_PAGE_KEYS
@@ -687,6 +693,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(user_attributes.router)
     application.include_router(availability.router)
     application.include_router(slots.router)
+    application.include_router(site.router)
     application.include_router(thank_you_videos.router)
     application.include_router(session_types.router)
     application.include_router(me_session_types.router)

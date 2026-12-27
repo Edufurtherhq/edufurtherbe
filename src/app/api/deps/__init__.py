@@ -225,6 +225,7 @@ from app.api.deps.sessions import (
     _rooms,
     _scheduler,
 )
+from app.api.deps.site import SiteStatsDep
 from app.api.deps.writing_assist import AssistedTextDep
 
 __all__ = [
@@ -386,6 +387,7 @@ __all__ = [
     "SettingsDep",
     "ShareRecordedDep",
     "SimilarMentorsDep",
+    "SiteStatsDep",
     "SlotsDep",
     "StartedPreviewDep",
     "SubmittedApplicationDep",

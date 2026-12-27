@@ -629,7 +629,7 @@ def minutes_total(among: Any = None) -> Any:
     return func.coalesce(total if among is None else total.filter(among), 0)
 
 
-def _held_figures(counterpart: Any, among: Any = None) -> tuple[Any, Any, Any]:
+def held_figures(counterpart: Any, among: Any = None) -> tuple[Any, Any, Any]:
     """Count, counted minutes and distinct ``counterpart`` of the sessions a
     statement reads, or of those matching ``among`` (a `FILTER`, so several
     windows share one scan): one definition for both sides, labelled by each
@@ -651,7 +651,7 @@ def _delivered_figures(mentor: Any, window: Window | None) -> Any:
     One statement for the all-time profile and every dashboard window, so the
     two can only differ in which sessions they read.
     """
-    sessions, minutes, mentees = _held_figures(Session.mentee_id)
+    sessions, minutes, mentees = held_figures(Session.mentee_id)
     return select(
         sessions.label("completed_sessions"),
         minutes.label("mentoring_minutes"),
@@ -665,7 +665,7 @@ def mentee_window_figures(mentee: Any, window: Window | None) -> tuple[Any, Any,
     mentee received, their minutes and distinct mentors, starting inside
     ``window`` (all time for ``None``), as aggregates over a scan of
     ``Session`` rows; each is filtered, so one scan serves every window."""
-    return _held_figures(Session.mentor_id, held(mentee, window, SessionParty.MENTEE))
+    return held_figures(Session.mentor_id, held(mentee, window, SessionParty.MENTEE))
 
 
 def mentee_missed(mentee: Any, window: Window) -> Any:

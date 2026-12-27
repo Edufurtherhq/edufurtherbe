@@ -33,6 +33,7 @@ from app.api.deps.core import (
     in_preview,
     within_window,
 )
+from app.api.deps.public_pages import KeptPage, kept_page
 from app.api.schemas.wrap_platform import PlatformWrapRead
 from app.api.schemas.wraps import (
     WrapGoalsWrite,
@@ -46,9 +47,8 @@ from app.core.errors import (
     ValidationError,
     WrapLetterSealedError,
 )
-from app.domain.analytics import TabCache
 from app.domain.enums import WrapKind
-from app.domain.rate_limits import SlidingWindow, retry_after_seconds
+from app.domain.rate_limits import SlidingWindow
 from app.domain.wrap_content import FillError
 from app.domain.wrap_letters import check_goals, quiz_answer
 from app.domain.wrap_scenes import scenes
@@ -77,7 +77,6 @@ __all__ = [
     "OwnLetterDep",
     "PatchedStateDep",
     "PlatformWrapDep",
-    "PublicPage",
     "PublicPlatformWrapDep",
     "SealedStateDep",
     "SetGoalsDep",
@@ -311,15 +310,9 @@ def _within(budget: SlidingWindow, name: str) -> None:
     )
 
 
-@dataclass(frozen=True, slots=True)
-class PublicPage:
-    """The public page, and how many more seconds a cache may keep it."""
-
-    page: PlatformWrapRead
-    max_age: int
-
-
-async def public_platform_wrap(year: WrapYear, request: Request, session: SessionDep) -> PublicPage:
+async def public_platform_wrap(
+    year: WrapYear, request: Request, session: SessionDep
+) -> KeptPage[PlatformWrapRead]:
     """``year``'s Platform wrap for anyone, or `404`: no reviewer's name, and
     only mentors whose profile is public. Writes nothing.
 
@@ -337,18 +330,21 @@ async def public_platform_wrap(year: WrapYear, request: Request, session: Sessio
     if found is None:
         raise NotFoundError(NO_PLATFORM_WRAP)
     edition, flags = found
-    cache: TabCache = request.app.state.platform_wrap_public_cache
     key = ("platform_wrap", edition.id, edition.status, json.dumps(flags, sort_keys=True))
-    now = _now()
-    kept = cache.get(key, now)
-    if isinstance(kept, tuple):
-        page, until = kept
-        return PublicPage(page, retry_after_seconds((until - now).total_seconds()))
-    _within(request.app.state.platform_wrap_public_budget, "page")
-    page = PlatformWrapRead.model_validate(await platform_payload(session, *found, public=True))
-    keep_for = dt.timedelta(seconds=PUBLIC_WRAP_SECONDS)
-    cache.put(key, (page, now + keep_for), now, keep_for=keep_for)
-    return PublicPage(page, PUBLIC_WRAP_SECONDS)
+
+    async def build() -> PlatformWrapRead:
+        _within(request.app.state.platform_wrap_public_budget, "page")
+        return PlatformWrapRead.model_validate(
+            await platform_payload(session, edition, flags, public=True)
+        )
+
+    return await kept_page(
+        request.app.state.platform_wrap_public_cache,
+        key,
+        build,
+        now=_now(),
+        seconds=PUBLIC_WRAP_SECONDS,
+    )
 
 
-PublicPlatformWrapDep = Annotated[PublicPage, Depends(public_platform_wrap)]
+PublicPlatformWrapDep = Annotated[KeptPage[PlatformWrapRead], Depends(public_platform_wrap)]
