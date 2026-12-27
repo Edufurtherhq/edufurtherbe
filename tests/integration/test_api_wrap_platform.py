@@ -29,8 +29,8 @@ from tests.integration.helpers.api_wraps import move, switch
 from tests.integration.helpers.wrap_edition_script import APP, call
 
 from app.api.deps import wraps as wraps_deps
+from app.api.deps.public_pages import KeptPages
 from app.core.config import Settings
-from app.domain.analytics import TabCache
 from app.domain.rate_limits import SlidingWindow
 from app.infra.etl.cli import EXIT_OK
 from conftest import PROBLEM_JSON, add_user, bearer, build_api_app, client_for
@@ -524,7 +524,7 @@ async def test_the_public_page_past_its_budget_is_429_with_retry_after(
 
     async with client_for(app) as client:
         assert (await client.get(f"{BASE}/public/{day.year}")).status_code == 200
-        app.state.platform_wrap_public_cache = TabCache()
+        app.state.platform_wrap_public_pages = KeptPages()
         refused = await client.get(f"{BASE}/public/{day.year}")
 
     assert refused.status_code == 429, refused.text

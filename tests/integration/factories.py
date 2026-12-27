@@ -775,3 +775,16 @@ async def a_review(
             {"by": by, "about": about, "value": value, "words": words},
         )
         return UUID(str(written.scalar_one()))
+
+
+async def set_origin(engine: AsyncEngine, user: UUID, code: str) -> None:
+    """Where ``user`` is from, on a profile made here if they have none."""
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO user_profiles (user_id, origin_country_id) "
+                "VALUES (:u, (SELECT id FROM countries WHERE code = :c)) "
+                "ON CONFLICT (user_id) DO UPDATE SET origin_country_id = EXCLUDED.origin_country_id"
+            ),
+            {"u": user, "c": code},
+        )

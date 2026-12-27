@@ -12,6 +12,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.api import errors
 from app.api.deps.core import PREVIEW_HEADER, READ_ONLY_METHODS, get_session_factory
+from app.api.deps.public_pages import KeptPages
 from app.api.deps.site import SITE_READS_PER_MINUTE
 from app.api.edge_proxy import EdgeProxyMiddleware
 from app.api.limits import BodyLimitMiddleware
@@ -80,7 +81,6 @@ from app.core.config import (
 )
 from app.core.errors import ConfigurationError
 from app.core.wiring import wired
-from app.domain.analytics import TabCache
 from app.domain.attendance import (
     CALL_PAGE_KEYS,
     CALL_PAGE_REQUESTS_PER_WINDOW,
@@ -641,11 +641,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         10 * resolved.platform_wrap_public_per_minute, window_seconds=60.0
     )
     # Its pages, each kept five minutes, so the page budget only meters misses.
-    application.state.platform_wrap_public_cache = TabCache()
+    application.state.platform_wrap_public_pages = KeptPages()
     # The public site's pages (PRD 36): one budget for every read, and the
     # pages themselves, each kept ten minutes.
     application.state.site_reads_budget = SlidingWindow(SITE_READS_PER_MINUTE, window_seconds=60.0)
-    application.state.site_cache = TabCache()
+    application.state.site_pages = KeptPages()
     # The call page's tokens and reports, per person and endpoint (decision 393).
     application.state.call_page_windows = KeyedSlidingWindows(
         CALL_PAGE_REQUESTS_PER_WINDOW, CALL_PAGE_WINDOW_SECONDS, max_keys=CALL_PAGE_KEYS

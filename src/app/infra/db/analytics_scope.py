@@ -20,9 +20,11 @@ from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.mentor_stats import Window
+from app.infra.db.models.mentoring import MentorProfile
 from app.infra.db.models.sessions import Session
 from app.infra.db.models.user import User
 from app.infra.db.predicates import live
+from app.infra.db.public_visibility import mentor_is_public
 
 
 def _internal(user: Any) -> Any:
@@ -55,7 +57,18 @@ def sendable(user: Any) -> Any:
     person): counted, and not deleted, since nothing about a person who asked
     to go leaves for a vendor (PRD 30 section 8). The live outbox insert and
     the backfill both read this, so they cannot disagree."""
+    return counted_and_live(user)
+
+
+def counted_and_live(user: Any) -> Any:
+    """``user`` (`User` or an alias) has an account now, and is counted."""
     return and_(live(user), ~_internal(user))
+
+
+def counted_public_mentor() -> list[Any]:
+    """A mentor the public can see and the numbers count. For a statement over
+    `mentor_profiles` joined to its `users` row, as `mentor_is_public` needs."""
+    return [*mentor_is_public(), counted_user(MentorProfile.user_id)]
 
 
 def counted_session() -> Any:

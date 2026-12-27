@@ -19,6 +19,7 @@ import httpx
 import pytest
 from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
+from tests.integration.factories import set_origin
 
 from app.core.errors import RateLimitedError
 from app.domain.enums import WritingAssistField, WritingAssistMode
@@ -89,12 +90,7 @@ async def a_person(engine: AsyncEngine, tag: str) -> Person:
 
 async def a_mentee_with_a_goal(engine: AsyncEngine, tag: str) -> Person:
     person = await a_person(engine, tag)
-    await execute_sql(
-        engine,
-        "INSERT INTO user_profiles (user_id, origin_country_id) "
-        "SELECT :u, id FROM countries WHERE code = 'NG'",
-        u=person.id,
-    )
+    await set_origin(engine, person.id, "NG")
     await execute_sql(
         engine,
         "INSERT INTO mentee_goals (user_id, degree_goal_id, field_of_study, target_start_term, "

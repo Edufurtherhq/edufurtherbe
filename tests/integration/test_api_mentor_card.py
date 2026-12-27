@@ -23,6 +23,7 @@ from tests.integration.factories import (
     add_completed_sessions,
     add_education,
     make_bookable_mentor,
+    set_origin,
 )
 
 pytestmark = [pytest.mark.db, pytest.mark.anyio]
@@ -414,15 +415,7 @@ async def test_the_card_says_where_a_mentor_is_from(
     """
     await make_bookable_mentor(db_engine, "card-origin")
     mentor = await _only_mentor(db_engine)
-    async with db_engine.begin() as conn:
-        await conn.execute(
-            text(
-                "INSERT INTO user_profiles (user_id, origin_country_id) "
-                "SELECT :u, id FROM countries WHERE display_name = 'Nigeria' "
-                "ON CONFLICT (user_id) DO UPDATE SET origin_country_id = EXCLUDED.origin_country_id"
-            ),
-            {"u": mentor},
-        )
+    await set_origin(db_engine, mentor, "NG")
 
     assert (await card(api_client))["origin_country"] == "Nigeria"
 

@@ -43,7 +43,7 @@ from app.infra.db.predicates import application_approved, blank
 from app.infra.db.public_visibility import mentor_exists, mentor_is_public
 from app.infra.db.review_stats import published
 from app.infra.db.wrap_editions import edition_by_key
-from app.infra.db.wrap_figures import counted, held_rows, offerings, zone_of
+from app.infra.db.wrap_figures import counted, held_rows, offerings, over_sessions, zone_of
 from app.infra.db.wrap_letters import edition_block, quotes, seen
 
 __all__ = [
@@ -73,12 +73,7 @@ async def _by_year(session: AsyncSession) -> list[YearCount]:
     held = {
         int(y): int(n)
         for y, n in (
-            await session.execute(
-                select(year, func.count())
-                .join(User, User.id == Session.mentor_id)
-                .where(*counted(None))
-                .group_by(year)
-            )
+            await session.execute(over_sessions(counted(None), year, func.count()).group_by(year))
         ).all()
     }
     asked_year = func.date_part("year", func.timezone("UTC", Session.created_at))

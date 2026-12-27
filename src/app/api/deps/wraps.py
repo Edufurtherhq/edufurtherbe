@@ -31,9 +31,8 @@ from app.api.deps.core import (
     SessionDep,
     _configured,
     in_preview,
-    within_window,
 )
-from app.api.deps.public_pages import KeptPage, kept_page
+from app.api.deps.public_pages import KeptPage, KeptPages, within_public_budget
 from app.api.schemas.wrap_platform import PlatformWrapRead
 from app.api.schemas.wraps import (
     WrapGoalsWrite,
@@ -48,7 +47,6 @@ from app.core.errors import (
     WrapLetterSealedError,
 )
 from app.domain.enums import WrapKind
-from app.domain.rate_limits import SlidingWindow
 from app.domain.wrap_content import FillError
 from app.domain.wrap_letters import check_goals, quiz_answer
 from app.domain.wrap_scenes import scenes
@@ -298,18 +296,6 @@ async def platform_wrap(
 PlatformWrapDep = Annotated[PlatformWrapRead, Depends(platform_wrap)]
 
 
-def _within(budget: SlidingWindow, name: str) -> None:
-    """Spend one of ``budget``, or refuse `429` with `Retry-After`; the first
-    refusal of a spell is logged once."""
-    within_window(
-        budget,
-        "too many requests; try again shortly",
-        on_first_refusal=lambda: logger.warning(
-            "public platform wrap over its %s budget; refusing until it frees", name
-        ),
-    )
-
-
 async def public_platform_wrap(
     year: WrapYear, request: Request, session: SessionDep
 ) -> KeptPage[PlatformWrapRead]:
@@ -325,7 +311,9 @@ async def public_platform_wrap(
     """
     if not _platform_on(request):
         raise NotFoundError(NO_SUCH_ENDPOINT)
-    _within(request.app.state.platform_wrap_public_lookups, "lookups")
+    within_public_budget(
+        request.app.state.platform_wrap_public_lookups, "public platform wrap lookups"
+    )
     found = await public_edition(session, year)
     if found is None:
         raise NotFoundError(NO_PLATFORM_WRAP)
@@ -333,18 +321,15 @@ async def public_platform_wrap(
     key = ("platform_wrap", edition.id, edition.status, json.dumps(flags, sort_keys=True))
 
     async def build() -> PlatformWrapRead:
-        _within(request.app.state.platform_wrap_public_budget, "page")
+        within_public_budget(
+            request.app.state.platform_wrap_public_budget, "public platform wrap pages"
+        )
         return PlatformWrapRead.model_validate(
             await platform_payload(session, edition, flags, public=True)
         )
 
-    return await kept_page(
-        request.app.state.platform_wrap_public_cache,
-        key,
-        build,
-        now=_now(),
-        seconds=PUBLIC_WRAP_SECONDS,
-    )
+    pages: KeptPages = request.app.state.platform_wrap_public_pages
+    return await pages.page(key, build, clock=_now, seconds=PUBLIC_WRAP_SECONDS)
 
 
 PublicPlatformWrapDep = Annotated[KeptPage[PlatformWrapRead], Depends(public_platform_wrap)]

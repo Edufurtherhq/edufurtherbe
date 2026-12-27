@@ -23,7 +23,10 @@ from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.emailit_fakes import FakeAudiences
-from tests.integration.factories import add_session
+from tests.integration.factories import (
+    a_review,
+    add_session,
+)
 from tests.integration.helpers.account_purge import factory
 from tests.script_fakes import FakeEngine
 
@@ -132,14 +135,7 @@ async def test_a_pairs_stats_are_read(db_engine: AsyncEngine) -> None:
     await session_at(db_engine, mentor, mentee, last)
     await session_at(db_engine, mentor, mentee, NOW - dt.timedelta(days=30))
     await session_at(db_engine, mentor, mentee, NOW - dt.timedelta(days=400))
-    await execute_sql(
-        db_engine,
-        "INSERT INTO reviews (reviewed_by, reviewed_for, communication_rating, "
-        "knowledge_rating, practicality_rating, support_rating, valuable_rating, "
-        "nps_recommend_score, public_review) VALUES (:by, :for_, 3, 3, 3, 3, 3, 9, 'Kind.')",
-        by=mentee,
-        for_=mentor,
-    )
+    await a_review(db_engine, about=mentor, by=mentee, value=3, words="Kind.")
 
     found = await candidates(db_engine)
 

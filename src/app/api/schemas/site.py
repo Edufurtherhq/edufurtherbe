@@ -12,7 +12,7 @@ __all__ = ["SiteStatsRead"]
 class SiteStatsRead(BaseModel):
     """Raw numbers, all time; the site rounds and words them."""
 
-    community_members: int = Field(description="Accounts not deleted.")
+    community_members: int = Field(description="Accounts not deleted, internal ones left out.")
     mentoring_minutes: int = Field(description="Minutes of the held sessions.")
     sessions_held: int
     mentees_helped: int = Field(description="Distinct mentees with a held session.")
@@ -27,6 +27,6 @@ class SiteStatsRead(BaseModel):
         description="Catalogue schools on approved, listed mentors' profiles, each once."
     )
     mentor_countries: int = Field(
-        description="Study countries of approved, listed mentors, each once."
+        description="Primary study countries of approved, listed mentors, each once."
     )
     as_of: dt.datetime = Field(description="When these were counted.")

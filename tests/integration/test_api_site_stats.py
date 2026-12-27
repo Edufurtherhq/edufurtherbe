@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 from typing import Any
 from uuid import UUID, uuid4
@@ -15,15 +16,21 @@ from tests.integration.factories import (
     add_session,
     make_institution,
     make_public_mentor,
+    set_origin,
 )
-from tests.integration.helpers.api_admin_analytics_supply import mentee
+from tests.integration.helpers.api_admin_analytics_supply import account_deleted, mentee
+from tests.integration.helpers.api_mentors import set_study_country
 
+from app.api.deps import site as site_deps
+from app.api.deps.public_pages import KeptPages
 from app.core.config import Settings
 from app.domain.mentor_stats import Window
 from app.domain.rate_limits import SlidingWindow
 from app.infra.db.demo_seed import DEMO_DOMAIN
+from app.infra.db.site_stats import site_stats
+from app.infra.db.wrap_figures import REVIEWS_SINCE
 from app.infra.db.wrap_platform import platform_year
-from conftest import build_api_app, client_for, execute_sql
+from conftest import build_api_app, client_for
 
 pytestmark = [pytest.mark.db, pytest.mark.anyio]
 
@@ -47,24 +54,8 @@ async def a_mentee(
 ) -> UUID:
     domain = DEMO_DOMAIN if internal else "example.test"
     user = await mentee(engine, countries=goals, email=f"site-{uuid4().hex[:8]}@{domain}")
-    await execute_sql(
-        engine,
-        "INSERT INTO user_profiles (user_id, origin_country_id) "
-        "SELECT :u, id FROM countries WHERE code = :c",
-        u=user,
-        c=origin,
-    )
+    await set_origin(engine, user, origin)
     return user
-
-
-async def study_in(engine: AsyncEngine, mentor: UUID, country: str) -> None:
-    await execute_sql(
-        engine,
-        "UPDATE mentor_profiles SET primary_study_country_id = "
-        "(SELECT id FROM countries WHERE code = :c) WHERE user_id = :u",
-        u=mentor,
-        c=country,
-    )
 
 
 async def stats(engine: AsyncEngine) -> dict[str, Any]:
@@ -89,8 +80,9 @@ async def test_every_figure(db_engine: AsyncEngine) -> None:
     await add_education(db_engine, ada, institution_id=bristol)
     await add_education(db_engine, ada, institution_id=leeds)
     await add_education(db_engine, abe, institution_id=bristol)
-    await study_in(db_engine, ada, "GB")
-    await study_in(db_engine, abe, "CA")
+    await set_study_country(db_engine, ada, "GB")
+    await set_study_country(db_engine, abe, "CA")
+    await set_study_country(db_engine, await make_public_mentor(db_engine, "site-cleo"), "GB")
     zeb = await a_mentee(db_engine, origin="NG", goals=("GB", "CA"))
     yaa = await a_mentee(db_engine, origin="GH", goals=("GB",))
     await a_mentee(db_engine, origin="KE", goals=("DE",))  # never met anyone
@@ -103,7 +95,7 @@ async def test_every_figure(db_engine: AsyncEngine) -> None:
     await a_review(db_engine, about=abe, by=yaa, value=4)
 
     assert await stats(db_engine) == {
-        "community_members": 5,
+        "community_members": 6,
         "mentoring_minutes": 135,
         "sessions_held": 3,
         "mentees_helped": 2,
@@ -116,22 +108,30 @@ async def test_every_figure(db_engine: AsyncEngine) -> None:
     }
 
 
-async def test_an_internal_account_changes_no_number(db_engine: AsyncEngine) -> None:
-    demo = await make_public_mentor(db_engine, "site-demo", email=f"site-demo@{DEMO_DOMAIN}")
-    await add_education(
-        db_engine, demo, institution_id=await make_institution(db_engine, "Site Demo School")
-    )
-    await study_in(db_engine, demo, "FR")
-    staff = await a_mentee(db_engine, origin="GH", goals=("GB",), internal=True)
-    await add_session(db_engine, demo, mentee=staff)
-    await a_review(db_engine, about=demo, by=staff)
+@pytest.mark.parametrize(
+    ("demo_mentor", "staff_mentee"), [(True, True), (True, False), (False, True)]
+)
+async def test_an_internal_account_changes_no_number(
+    db_engine: AsyncEngine, demo_mentor: bool, staff_mentee: bool
+) -> None:
+    """Whichever side of the session is internal, the real side adds only itself."""
+    email = f"site-mentor@{DEMO_DOMAIN if demo_mentor else 'example.test'}"
+    mentor = await make_public_mentor(db_engine, "site-demo", email=email)
+    mentee_id = await a_mentee(db_engine, origin="GH", goals=("GB",), internal=staff_mentee)
+    if demo_mentor:
+        school = await make_institution(db_engine, "Site Demo School")
+        await add_education(db_engine, mentor, institution_id=school)
+        await set_study_country(db_engine, mentor, "FR")
+    await add_session(db_engine, mentor, mentee=mentee_id)
+    await a_review(db_engine, about=mentor, by=mentee_id)
 
-    assert await stats(db_engine) == NOTHING
+    real = [demo_mentor, staff_mentee].count(False)
+    assert await stats(db_engine) == {**NOTHING, "community_members": real}
 
 
 async def test_a_deleted_account_is_not_a_member(db_engine: AsyncEngine) -> None:
     gone = await a_mentee(db_engine)
-    await execute_sql(db_engine, "UPDATE users SET deleted_at = now() WHERE id = :u", u=gone)
+    await account_deleted(db_engine, gone)
 
     assert (await stats(db_engine))["community_members"] == 0
 
@@ -144,7 +144,7 @@ async def test_a_mentor_nobody_can_see_adds_no_school_or_country(
     await add_education(
         db_engine, mentor, institution_id=await make_institution(db_engine, "Site Hidden School")
     )
-    await study_in(db_engine, mentor, "FR")
+    await set_study_country(db_engine, mentor, "FR")
 
     found = await stats(db_engine)
 
@@ -168,7 +168,7 @@ async def test_the_numbers_are_the_wraps_own(db_engine: AsyncEngine) -> None:
     await add_session(db_engine, mentor, mentee=helped, minutes=50)
     await add_session(db_engine, mentor, mentee=helped, minutes=25, days_ago=400)
     await a_review(db_engine, about=mentor, by=helped, value=4)
-    ever = Window(dt.datetime(2000, 1, 1, tzinfo=dt.UTC), dt.datetime.now(dt.UTC))
+    ever = Window(REVIEWS_SINCE, dt.datetime.now(dt.UTC))
     async with AsyncSession(db_engine) as session:
         figures, _ = await platform_year(session, ever)
 
@@ -204,12 +204,39 @@ async def test_the_numbers_are_kept_ten_minutes(
     assert again.json() == first.json()
 
 
-async def test_too_many_reads_are_429(db_engine: AsyncEngine) -> None:
+async def test_a_burst_on_an_empty_cache_counts_once(
+    db_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    counts = 0
+
+    async def counting(session: AsyncSession, now: dt.datetime) -> dict[str, Any]:
+        nonlocal counts
+        counts += 1
+        await asyncio.sleep(0.05)
+        return await site_stats(session, now)
+
+    monkeypatch.setattr(site_deps, "site_stats", counting)
+
+    async with client_for(build_api_app(db_engine, None, Settings(_env_file=None))) as client:
+        answers = await asyncio.gather(*(client.get(URL) for _ in range(20)))
+
+    assert [a.status_code for a in answers] == [200] * 20
+    assert counts == 1
+
+
+async def test_past_the_budget_a_read_is_429_and_counts_nothing(
+    db_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
     app = build_api_app(db_engine, None, Settings(_env_file=None))
     app.state.site_reads_budget = SlidingWindow(1, window_seconds=60.0)
 
+    async def never(*_: object) -> dict[str, Any]:
+        raise AssertionError("counted past the budget")
+
     async with client_for(app) as client:
         assert (await client.get(URL)).status_code == 200
+        app.state.site_pages = KeptPages()
+        monkeypatch.setattr(site_deps, "site_stats", never)
         refused = await client.get(URL)
 
     assert refused.status_code == 429, refused.text
