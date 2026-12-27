@@ -17,7 +17,10 @@ from tests.integration.factories import (
     set_origin,
     token_for,
 )
-from tests.integration.helpers.api_mentor_search import give_offering
+from tests.integration.helpers.api_mentor_search import (
+    TESTS,
+    give_offering,
+)
 from tests.integration.helpers.api_mentors import set_study_country
 
 from app.infra.db.mentor_match_store import mentee_answers
@@ -28,7 +31,6 @@ pytestmark = [pytest.mark.db, pytest.mark.anyio]
 
 URL = "/api/v1/me/mentor-matches"
 INTERVIEW = "interview-preparation"
-TESTS = "test-preparation"
 
 
 async def a_mentee(

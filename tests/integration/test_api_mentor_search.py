@@ -1029,9 +1029,7 @@ async def test_the_total_is_how_many_mentors_the_pages_list(
     await make_public_mentor(db_engine, "total-not-bookable")  # listed: counted (#219)
     await make_public_mentor(db_engine, "total-unlisted", listed=False)
 
-    total, seen = await walk(api_client, "")
-
-    assert total == len(seen) == 4
+    assert len(await walk(api_client, "")) == 4
 
 
 async def test_the_total_counts_only_what_the_offering_filter_lists(
@@ -1042,9 +1040,7 @@ async def test_the_total_counts_only_what_the_offering_filter_lists(
         if n:
             await give_offering(db_engine, mentor, "test-preparation")
 
-    total, seen = await walk(api_client, "offering=test-preparation")
-
-    assert total == len(seen) == 2
+    assert len(await walk(api_client, "offering=test-preparation")) == 2
 
 
 async def test_the_total_counts_only_what_a_search_matches(
@@ -1055,9 +1051,7 @@ async def test_the_total_counts_only_what_a_search_matches(
         if n:
             await set_headline(db_engine, mentor, "Chemistry tutor")
 
-    total, seen = await walk(api_client, "q=chemistry")
-
-    assert total == len(seen) == 2
+    assert len(await walk(api_client, "q=chemistry")) == 2
 
 
 async def test_no_mentors_is_a_total_of_zero(api_client: httpx.AsyncClient) -> None:

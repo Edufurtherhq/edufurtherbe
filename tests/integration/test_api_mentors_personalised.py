@@ -20,6 +20,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.factories import token_for
+from tests.integration.helpers.api_mentor_search import TESTS
 from tests.integration.helpers.api_mentors_personalised import (
     INTERVIEW,
     URL,
@@ -32,7 +33,6 @@ from conftest import PLATFORM_WINDOW, bearer
 
 pytestmark = [pytest.mark.db, pytest.mark.anyio]
 
-TESTS = "test-preparation"
 SCHOLARSHIPS = "scholarships-financial-aid"
 
 
