@@ -48,6 +48,7 @@ inconsistency is deliberate.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 from uuid import UUID
 
@@ -372,3 +373,10 @@ async def list_lookup(
     # claims to describe.
     rows = [dict(r) for r in (await session.execute(statement.limit(limit + 1))).mappings()]
     return rows[:limit], len(rows) > limit
+
+
+async def known_country_codes(session: AsyncSession, codes: Sequence[str]) -> set[str]:
+    """Which of ``codes`` name a country the catalogue lists."""
+    if not codes:
+        return set()
+    return set(await session.scalars(select(Country.code).where(Country.code.in_(codes))))

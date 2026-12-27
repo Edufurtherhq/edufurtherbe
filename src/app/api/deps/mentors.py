@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import datetime as dt
+from functools import partial
 from typing import Annotated, Any
 
 from fastapi import Depends, Query
 
 from app.api.deps.core import BookingWindowDep, CurrentUserDep, OptionalViewerDep, SessionDep
-from app.api.deps.offerings import MAX_OFFERING_FILTERS, OfferingSlugs, live_slugs
+from app.api.deps.filters import CatalogueKeys, checked_filter
+from app.api.deps.offerings import MAX_OFFERING_FILTERS, live_slugs
 from app.api.deps.pagination import PageCursor, PageLimit
 from app.api.deps.session_types import _with_forms
 from app.api.schemas.common import (
@@ -40,6 +42,7 @@ from app.domain.mentor_stats import (
     trend_windows,
     year_windows,
 )
+from app.infra.db.catalogue_store import known_country_codes
 from app.infra.db.chat_store import chat_of
 from app.infra.db.chat_writer import can_message
 from app.infra.db.featured_store import (
@@ -55,6 +58,7 @@ from app.infra.db.mentor_public_store import (
 )
 from app.infra.db.mentor_schools import mentor_schools
 from app.infra.db.mentor_search_store import (
+    MentorFilters,
     count_mentors,
     mentor_card,
     search_mentors,
@@ -148,6 +152,10 @@ MIN_AVAILABLE_WITHIN_DAYS = 1
 MAX_AVAILABLE_WITHIN_DAYS = 14
 
 
+#: An input bound: the 422 comes before a query with a list as long as a URL.
+MAX_COUNTRY_FILTERS = 10
+
+
 async def mentor_page(
     session: SessionDep,
     viewer: OptionalViewerDep,
@@ -166,7 +174,7 @@ async def mentor_page(
     cursor: PageCursor = None,
     limit: PageLimit = None,
     offering: Annotated[
-        OfferingSlugs,
+        CatalogueKeys,
         Query(
             max_length=MAX_OFFERING_FILTERS,
             description=(
@@ -174,6 +182,18 @@ async def mentor_page(
                 "Repeatable, and **any** one matches: "
                 "`?offering=a&offering=b` lists mentors who give either. A "
                 "`q` search is narrowed to those mentors. An unknown or retired slug is a `422`."
+            ),
+        ),
+    ] = None,
+    country: Annotated[
+        CatalogueKeys,
+        Query(
+            max_length=MAX_COUNTRY_FILTERS,
+            description=(
+                "Where the mentor mainly studied (`primary_study_country`): an "
+                "upper-case ISO 3166-1 alpha-2 code, such as `GB`. Repeatable, and "
+                "**any** one matches. Combines with every other filter and `q`. An "
+                "unknown code is a `422`."
             ),
         ),
     ] = None,
@@ -214,7 +234,11 @@ async def mentor_page(
     # precisely because the two agreed. Now this decides and the store trusts.
     term = (q or "").strip() or None
 
-    slugs = await live_slugs(session, offering)
+    filters = MentorFilters(
+        offerings=await live_slugs(session, offering),
+        countries=await checked_filter(country, partial(known_country_codes, session), "country"),
+        within_days=available_within_days,
+    )
 
     # Counted on the first page only: on the search path the count is a second
     # sequential scan, and a client paging on already has the number.
@@ -222,10 +246,9 @@ async def mentor_page(
         await count_mentors(
             session,
             q=term,
-            offerings=slugs,
+            filters=filters,
             viewer=viewer,
             window=window,
-            within_days=available_within_days,
         )
         if cursor is None
         else None
@@ -261,10 +284,9 @@ async def mentor_page(
             window=window,
             limit=clamp_limit(limit),
             offset=offset,
-            offerings=slugs,
+            filters=filters,
             viewer=viewer,
             goal_day=goal_day,
-            within_days=available_within_days,
         )
         next_cursor = next_goal_cursor(offset + len(rows)) if has_more else None
         return rows, has_more, next_cursor, total
@@ -279,10 +301,9 @@ async def mentor_page(
             limit=clamp_limit(limit),
             q=term,
             offset=offset,
-            offerings=slugs,
+            filters=filters,
             viewer=viewer,
             goal_day=goal_day,
-            within_days=available_within_days,
         )
         # `next_offset_cursor`, not `encode_offset_cursor`: past the depth cap
         # there is no next page, and minting one the decoder then refuses ends a
@@ -295,9 +316,8 @@ async def mentor_page(
         window=window,
         limit=clamp_limit(limit),
         after=decode_browse_cursor(cursor),
-        offerings=slugs,
+        filters=filters,
         viewer=viewer,
-        within_days=available_within_days,
     )  # `goal_day` is not passed: a browse cursor continues bookable first, then newest.
     next_cursor = (
         encode_browse_cursor(rows[-1]["taking_bookings"], rows[-1]["cursor_id"])

@@ -16,18 +16,19 @@ what `/slots` answers, freshly, one click later. The one exception is opt-in:
 while the card vouches for it, so a mentor just booked drops out rather than
 showing a stale time.
 
-**Two filters.** Service offering, any of: a mentor who gives *at least one*
+**Three filters** (`MentorFilters`). Service offering, any of: a mentor who gives *at least one*
 of the slugs asked for appears, because chips in one category widen — a mentee
 who picks two kinds of help wants mentors for either. It is an `EXISTS` because
 `mentor_service_offerings` is one-to-many and a join would list a mentor once
 per matching slug. And free within N days (`within_days`): the card's own stored
 time, only while the card vouches for it (`next_available_state.free_within`).
-Both apply in `_who()`, so browse, search and the count cannot disagree.
+And country, any of: where the mentor mainly studied (`primary_study_country`).
+All apply in `_who()`, so browse, search and the count cannot disagree.
 
-School, degree, country of study and country of origin are still to come. They
-were held back because a query parameter is additive and a sort order is not
-(rule #21). Three of those four read through `education_entries`, also
-one-to-many, so they arrive as `EXISTS` clauses too.
+School, degree and country of origin are still to come. They were held back
+because a query parameter is additive and a sort order is not (rule #21). The
+first two read through `education_entries`, also one-to-many, so they arrive as
+`EXISTS` clauses too.
 
 **Ordered by `mentor_profiles.id`, not `users.id`.** Both are UUIDv7 and both are
 therefore time-ordered, but they order different events: when somebody signed up
@@ -39,6 +40,7 @@ from __future__ import annotations
 
 import datetime as dt
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from functools import reduce
 from typing import Any
 from uuid import UUID
@@ -90,6 +92,8 @@ from app.infra.db.review_stats import card_summary
 from app.infra.db.session_stats import held_count
 
 __all__ = [
+    "EVERY_MENTOR",
+    "MentorFilters",
     "bookable_cards",
     "completed_sessions",
     "count_mentors",
@@ -405,9 +409,20 @@ def completed_sessions() -> Any:
     return held_count(MentorProfile.user_id, None, correlate=MentorProfile)
 
 
-def _who(
-    offerings: Sequence[str], viewer: UUID | None = None, free: Any | None = None
-) -> Select[Any]:
+@dataclass(frozen=True, slots=True)
+class MentorFilters:
+    """What a list of mentors is narrowed to, each arriving checked: live
+    offering slugs, known country codes, and days in range."""
+
+    offerings: Sequence[str] = ()
+    countries: Sequence[str] = ()
+    within_days: int | None = None
+
+
+EVERY_MENTOR = MentorFilters()
+
+
+def _who(filters: MentorFilters, window: BookingWindow, viewer: UUID | None = None) -> Select[Any]:
     """Which mentors are visible — the joins and predicates, and no card.
 
     Extracted so browse, search and the count cannot drift on *who is visible*.
@@ -422,7 +437,7 @@ def _who(
     where a page runs it for twenty-one.
 
     **The next-free row is joined here, not in `_card()`**, because the
-    `within_days` filter (`free`) reads it. One row per mentor at most
+    `within_days` filter reads it. One row per mentor at most
     (`uq_mentor_next_availability_mentor_user_id`), so the outer join cannot
     repeat a mentor, and a count that never reads it has it removed by the
     planner.
@@ -448,19 +463,19 @@ def _who(
             MentorNextAvailability.mentor_user_id == MentorProfile.user_id,
         )
         .where(*mentor_is_live())
-        .where(*([offers_any(MentorProfile.user_id, offerings)] if offerings else []))
+        .where(
+            *([offers_any(MentorProfile.user_id, filters.offerings)] if filters.offerings else [])
+        )
         # **A signed-in mentor is never listed to themself.** Here rather than
         # in one mode, so browse, the goal ranking, search and `total` all
         # agree — a count that still included the viewer would promise a
         # mentor the pages never show.
         .where(*([MentorProfile.user_id != viewer] if viewer is not None else []))
-        .where(*([free] if free is not None else []))
+        .where(*([_STUDY_COUNTRY.c.code.in_(filters.countries)] if filters.countries else []))
+        .where(
+            *([free_within(window, filters.within_days)] if filters.within_days is not None else [])
+        )
     )
-
-
-def _free(window: BookingWindow, within_days: int | None) -> Any | None:
-    """The `within_days` filter, or `None` when the request did not ask."""
-    return None if within_days is None else free_within(window, within_days)
 
 
 def _card(
@@ -529,11 +544,10 @@ def _bookable_first() -> Any:
 def _page(
     after: tuple[bool, UUID] | None,
     limit: int,
-    offerings: Sequence[str],
+    filters: MentorFilters,
     window: BookingWindow,
     viewer: UUID | None = None,
     offset: int = 0,
-    within_days: int | None = None,
 ) -> Select[Any]:
     """One page of mentors, bookable first, then newest first (#220).
 
@@ -543,7 +557,7 @@ def _page(
     reach for the visible one when building the next token.
     """
     return (
-        _card(_scope(None, offerings, viewer, _free(window, within_days)), window)
+        _card(_scope(None, filters, window, viewer), window)
         .where(
             *(
                 [
@@ -566,9 +580,9 @@ def _page(
 
 def _scope(
     term: str | None,
-    offerings: Sequence[str],
+    filters: MentorFilters,
+    window: BookingWindow,
     viewer: UUID | None = None,
-    free: Any | None = None,
 ) -> Select[Any]:
     """Who a request lists, before any ordering or paging.
 
@@ -576,7 +590,7 @@ def _scope(
     different set from the pages it sits beside — a count that forgot the text
     match or the filter would still return a plausible number.
     """
-    base = _who(offerings, viewer, free)
+    base = _who(filters, window, viewer)
     return base if term is None else base.where(_search_match(term))
 
 
@@ -585,9 +599,8 @@ def _matched(
     day: dt.date,
     offset: int,
     limit: int,
-    offerings: Sequence[str],
+    filters: MentorFilters,
     window: BookingWindow,
-    within_days: int | None = None,
 ) -> Select[Any]:
     """One page of mentors for a mentee with goals: most goals covered first.
 
@@ -603,7 +616,7 @@ def _matched(
     """
     overlap = goal_overlap_count(MentorProfile.user_id, viewer)
     return (
-        _card(_scope(None, offerings, viewer, _free(window, within_days)), window)
+        _card(_scope(None, filters, window, viewer), window)
         .order_by(
             _bookable_first(), overlap.desc(), daily_shuffle(viewer, day), MentorProfile.id.desc()
         )
@@ -628,7 +641,9 @@ def bookable_cards(viewer: UUID, window: BookingWindow) -> Select[Any]:
     does, narrowed by `taking_bookings()`: matching suggests only mentors who
     can be booked (decision 265). No order and no limit; the caller ranks.
     """
-    return _card(_scope(None, (), viewer), window, _matching_facts).where(taking_bookings())
+    return _card(_scope(None, EVERY_MENTOR, window, viewer), window, _matching_facts).where(
+        taking_bookings()
+    )
 
 
 def _matching_facts(qualification: Any) -> list[Any]:
@@ -646,10 +661,9 @@ def _ranked(
     term: str,
     offset: int,
     limit: int,
-    offerings: Sequence[str],
+    filters: MentorFilters,
     window: BookingWindow,
     viewer: UUID | None = None,
-    within_days: int | None = None,
 ) -> Select[Any]:
     """One page of mentors matching `term`, best first.
 
@@ -670,7 +684,7 @@ def _ranked(
     tier = case(*((condition, len(tiers) - n) for n, (condition, _) in enumerate(tiers)), else_=0)
     rank = case(*((condition, score) for condition, score in tiers), else_=0)
     return (
-        _card(_scope(term, offerings, viewer, _free(window, within_days)), window)
+        _card(_scope(term, filters, window, viewer), window)
         .add_columns(rank.label("rank"))
         .order_by(_bookable_first(), tier.desc(), rank.desc(), MentorProfile.id.desc())
         .offset(offset)
@@ -685,11 +699,10 @@ async def search_mentors(
     after: tuple[bool, UUID] | None = None,
     q: str | None = None,
     offset: int = 0,
-    offerings: Sequence[str] = (),
+    filters: MentorFilters = EVERY_MENTOR,
     viewer: UUID | None = None,
     goal_day: dt.date | None = None,
     window: BookingWindow,
-    within_days: int | None = None,
 ) -> tuple[list[dict[str, Any]], bool]:
     """One page of listed mentors, and whether another follows.
 
@@ -722,16 +735,13 @@ async def search_mentors(
     """
     # `q` arrives normalised: a blank search is `None` by the time it gets here.
     # Re-deciding would be a second copy of the rule, and the copy that drifts is
-    # the one nobody is looking at.
-    #
-    # `offerings` arrives validated as live slugs, and `within_days` in range;
-    # the store only applies them.
+    # the one nobody is looking at. `filters` arrives checked the same way.
     if q is not None:
-        statement = _ranked(q, offset, limit, offerings, window, viewer, within_days)
+        statement = _ranked(q, offset, limit, filters, window, viewer)
     elif viewer is not None and goal_day is not None:
-        statement = _matched(viewer, goal_day, offset, limit, offerings, window, within_days)
+        statement = _matched(viewer, goal_day, offset, limit, filters, window)
     else:
-        statement = _page(after, limit, offerings, window, viewer, offset, within_days)
+        statement = _page(after, limit, filters, window, viewer, offset)
 
     rows = [dict(r) for r in (await session.execute(statement)).mappings()]
     page, has_more = rows[:limit], len(rows) > limit
@@ -746,10 +756,9 @@ async def count_mentors(
     session: AsyncSession,
     *,
     q: str | None = None,
-    offerings: Sequence[str] = (),
+    filters: MentorFilters = EVERY_MENTOR,
     viewer: UUID | None = None,
     window: BookingWindow,
-    within_days: int | None = None,
 ) -> int:
     """How many mentors `search_mentors` would list across every page.
 
@@ -763,9 +772,7 @@ async def count_mentors(
     qualification lateral, the review and session subqueries — runs per mentor
     counted.
     """
-    statement = _scope(q, offerings, viewer, _free(window, within_days)).with_only_columns(
-        func.count(MentorProfile.id)
-    )
+    statement = _scope(q, filters, window, viewer).with_only_columns(func.count(MentorProfile.id))
     return int((await session.execute(statement)).scalar_one())
 
 
@@ -780,7 +787,7 @@ async def mentor_card(
     caller's check: the featured rotation picks only from `bookable_mentors()`.
     """
     statement = (
-        _card(_scope(None, ()), window)
+        _card(_scope(None, EVERY_MENTOR, window), window)
         .add_columns(UserProfile.about_me)
         .where(MentorProfile.user_id == user_id)
     )
@@ -832,7 +839,7 @@ async def similar_mentors(
 
     shared = shared_offering_count(MentorProfile.user_id, mine).label("shared_offerings")
     statement = (
-        _card(_scope(None, mine), window)
+        _card(_scope(None, MentorFilters(offerings=mine), window), window)
         .add_columns(shared)
         .where(MentorProfile.user_id != mentor_user_id)
         .order_by(

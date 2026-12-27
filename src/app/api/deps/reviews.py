@@ -17,7 +17,8 @@ from app.api.deps.core import (
     SessionDep,
     _configured,
 )
-from app.api.deps.offerings import MAX_OFFERING_FILTERS, OfferingSlugs, live_slugs
+from app.api.deps.filters import CatalogueKeys
+from app.api.deps.offerings import MAX_OFFERING_FILTERS, live_slugs
 from app.api.deps.pagination import PageCursor, PageLimit
 from app.api.schemas.common import (
     clamp_limit,
@@ -217,7 +218,7 @@ async def mentor_reviews_page(
         ),
     ] = None,
     offering: Annotated[
-        OfferingSlugs,
+        CatalogueKeys,
         Query(
             max_length=MAX_OFFERING_FILTERS,
             description=(

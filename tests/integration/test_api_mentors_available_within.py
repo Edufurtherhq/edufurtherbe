@@ -24,7 +24,7 @@ from tests.integration.factories import make_bookable_mentor, make_public_mentor
 from tests.integration.helpers.api_mentor_search import give_offering, set_headline, walk
 from tests.integration.helpers.api_mentors_personalised import a_mentee, listed
 
-from app.infra.db.mentor_search_store import count_mentors
+from app.infra.db.mentor_search_store import MentorFilters, count_mentors
 from conftest import PLATFORM_WINDOW
 
 pytestmark = [pytest.mark.db, pytest.mark.anyio]
@@ -183,7 +183,9 @@ async def _matches_at(engine: AsyncEngine, mentor: UUID, offset: dt.timedelta) -
             text("DELETE FROM mentor_availability_changes WHERE mentor_user_id = :u"),
             {"u": mentor},
         )
-        total = await count_mentors(session, window=PLATFORM_WINDOW, within_days=7)
+        total = await count_mentors(
+            session, window=PLATFORM_WINDOW, filters=MentorFilters(within_days=7)
+        )
         await session.rollback()
     return total
 
