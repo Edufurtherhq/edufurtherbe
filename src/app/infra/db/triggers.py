@@ -59,6 +59,23 @@ async def timestamps_from_source(connection: AsyncConnection, table: str) -> Asy
     await connection.execute(text(f"ALTER TABLE {table} ENABLE TRIGGER {TRIGGER}"))
 
 
+#: How long a write that shares the table with live traffic waits for its lock.
+LIVE_LOCK_TIMEOUT = "3s"
+
+
+@asynccontextmanager
+async def timestamps_kept_live(connection: AsyncConnection, table: str) -> AsyncIterator[None]:
+    """`timestamps_from_source` for a hand-run backfill on a table in use.
+
+    The hold blocks every other write to ``table`` until the caller commits, so
+    this gives up after `LIVE_LOCK_TIMEOUT` rather than queue live traffic
+    behind it. Rows read inside it cannot change before they are written.
+    """
+    await connection.execute(text(f"SET LOCAL lock_timeout = '{LIVE_LOCK_TIMEOUT}'"))
+    async with timestamps_from_source(connection, table):
+        yield
+
+
 @asynccontextmanager
 async def timestamps_from_source_across(
     connection: AsyncConnection, tables: Sequence[str]

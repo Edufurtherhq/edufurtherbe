@@ -31,9 +31,9 @@ from uuid import UUID
 from sqlalchemy import CursorResult, func, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.domain.degrees import short_form_key
+from app.domain.degrees import level_named
 from app.domain.institutions import index_names, match
-from app.infra.db.degree_levels import degree_level_ids
+from app.infra.db.degree_levels import short_form_index
 from app.infra.db.models.education import EducationEntry, Institution
 from app.infra.db.predicates import education_of
 
@@ -124,22 +124,15 @@ async def _clear_most_recent(
     await session.execute(statement.values(is_most_recent=False))
 
 
-async def _level_from_name(session: AsyncSession, abbreviation: str | None) -> UUID | None:
-    """The level ``abbreviation`` names, or ``None`` (decision 395)."""
-    if abbreviation is None:
-        return None
-    return (await degree_level_ids(session)).get(short_form_key(abbreviation))
-
-
 async def _level_after_edit(
     session: AsyncSession, user_id: UUID, entry_id: UUID, payload: dict[str, Any]
-) -> UUID | None:
-    """The level an edit that names none should leave, or ``None`` to change
-    nothing (decision 395).
+) -> dict[str, UUID | None]:
+    """The ``degree_level_id`` an edit that names none should write, or nothing
+    to leave it alone (decision 395).
 
-    Filled where the edit would leave it empty. A stored level moves with a new
-    abbreviation only if it is the one the old abbreviation names; any other
-    was chosen, and stays.
+    A level that is the one the old abbreviation names follows a new
+    abbreviation, to none when no level offers it. Any other was chosen, and
+    stays. Clearing only the abbreviation clears only the abbreviation.
     """
     stored = (
         await session.execute(
@@ -149,12 +142,15 @@ async def _level_after_edit(
         )
     ).one_or_none()
     if stored is None:
-        return None
+        return {}
     level, abbreviation = stored
-    kept = "degree_level_id" not in payload and level is not None
-    if kept and level != await _level_from_name(session, abbreviation):
-        return None
-    return await _level_from_name(session, payload.get("degree_abbreviation", abbreviation))
+    index = await short_form_index(session)
+    if "degree_level_id" not in payload and level is not None:
+        chosen = level != level_named(abbreviation, index)
+        if chosen or payload["degree_abbreviation"] is None:
+            return {}
+    named = level_named(payload.get("degree_abbreviation", abbreviation), index)
+    return {"degree_level_id": named}
 
 
 async def create_education(
@@ -179,8 +175,8 @@ async def create_education(
     # Only what was sent: an explicit NULL would override a server default.
     values = {key: value for key, value in payload.items() if key in WRITABLE}
     if values.get("degree_level_id") is None:
-        values["degree_level_id"] = await _level_from_name(
-            session, values.get("degree_abbreviation")
+        values["degree_level_id"] = level_named(
+            values.get("degree_abbreviation"), await short_form_index(session)
         )
     result = await session.execute(
         insert(EducationEntry)
@@ -212,9 +208,7 @@ async def update_education(
         values["is_most_recent"] = bool(payload["is_most_recent"])
     names_the_degree = "degree_level_id" in payload or "degree_abbreviation" in payload
     if names_the_degree and payload.get("degree_level_id") is None:
-        level = await _level_after_edit(session, user_id, entry_id, payload)
-        if level is not None:
-            values["degree_level_id"] = level
+        values |= await _level_after_edit(session, user_id, entry_id, payload)
     if "institution_id" in payload:
         values["institution_id"], _minted = await resolve_institution(
             session,

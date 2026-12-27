@@ -16,10 +16,10 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.helpers.account_purge import DAY, FakeAdmin, FakeStorage, deleted, purge
-from tests.integration.helpers.api_invite_links import pick, scalar, user_id_of, users
+from tests.integration.helpers.api_invite_links import pick, user_id_of, users
 
 from app.domain.referrals import CODE_LENGTH
-from conftest import execute_sql
+from conftest import execute_sql, scalar
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 

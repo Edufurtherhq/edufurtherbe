@@ -13,6 +13,7 @@ from uuid import UUID, uuid4
 import pytest
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+from tests.integration.factories import set_updated_at
 
 from app.domain.enums import AdminRole
 from app.infra.db.analytics_scope import counted_session, counted_user
@@ -170,11 +171,7 @@ async def test_a_cli_grant_keeps_a_migrated_admins_modified_date(
     async with db_engine.begin() as conn:
         admin = await add_user(conn, f"{uuid4()}@example.test", legacy_bubble_id=f"b-{uuid4()}")
     async with db_engine.begin() as conn:
-        await conn.execute(text("ALTER TABLE users DISABLE TRIGGER trg_set_updated_at"))
-        await conn.execute(
-            text("UPDATE users SET updated_at = :m WHERE id = :u"), {"m": modified, "u": admin}
-        )
-        await conn.execute(text("ALTER TABLE users ENABLE TRIGGER trg_set_updated_at"))
+        await set_updated_at(conn, "users", admin, modified)
 
     await store.grant_admin(admin, AdminRole.SUPER_ADMIN)
 

@@ -14,11 +14,12 @@ import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.integration.message_helpers import Person, book, person, scalar, thread
+from tests.integration.message_helpers import Person, book, person, thread
 
 from app.domain.transform.messages import plan_messages
 from app.infra.etl.messages import MessageLoader
 from app.infra.etl.reconcile import reconcile_messages
+from conftest import scalar
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 

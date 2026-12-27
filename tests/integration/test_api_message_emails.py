@@ -35,7 +35,6 @@ from tests.integration.message_helpers import (
     close_account,
     pair,
     person,
-    scalar,
     send,
     thread,
 )
@@ -45,6 +44,7 @@ from app.domain.messages import build_variables
 from app.domain.notifications import Notification
 from app.infra.db.message_emails import queue_unread_email
 from app.infra.db.outbox import drain, enqueue
+from conftest import scalar
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 

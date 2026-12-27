@@ -26,7 +26,6 @@ from tests.integration.helpers.api_invite_links import (
     create_link,
     link_code,
     pick,
-    scalar,
     user_id_of,
     users,
 )
@@ -43,7 +42,7 @@ from app.domain.referrals import MAX_CODE_LENGTH, RETIRED_CODE_HOLD, claim_windo
 from app.infra.db import invite_links
 from app.infra.db.invite_links import pick_handle
 from app.infra.db.referral_writer import claim_referral
-from conftest import api_token, bearer, execute_sql
+from conftest import api_token, bearer, execute_sql, scalar
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 

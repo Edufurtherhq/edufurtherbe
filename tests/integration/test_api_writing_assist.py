@@ -17,7 +17,7 @@ from uuid import UUID, uuid4
 
 import httpx
 import pytest
-from sqlalchemy import event, text
+from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
 from app.core.errors import RateLimitedError
@@ -26,7 +26,7 @@ from app.domain.profile_text import ABOUT_ME_MAX_LENGTH
 from app.domain.writing_assist import TASKS, AssistCall, AssistResult, Task
 from app.infra.db.locks import LockNamespace
 from app.infra.db.writing_assist_store import record_call
-from conftest import PROBLEM_JSON, add_user, api_token, bearer, execute_sql
+from conftest import PROBLEM_JSON, add_user, api_token, bearer, execute_sql, scalar
 
 pytestmark = [pytest.mark.db, pytest.mark.anyio]
 
@@ -85,11 +85,6 @@ async def a_person(engine: AsyncEngine, tag: str) -> Person:
             timezone="UTC",
         )
     return Person(user_id, email, bearer(api_token(auth_id)))
-
-
-async def scalar(engine: AsyncEngine, sql: str, **params: object) -> Any:
-    async with engine.connect() as conn:
-        return (await conn.execute(text(sql), params)).scalar()
 
 
 async def a_mentee_with_a_goal(engine: AsyncEngine, tag: str) -> Person:

@@ -236,7 +236,8 @@ async def add_education(created: CreatedEducationDep, response: Response) -> Edu
         "Only the fields sent are changed. Absent is not null.\n\n"
         "An edit that sends `degree_abbreviation` without a `degree_level_id`, or a "
         "null `degree_level_id`, has its level read from the abbreviation, as adding "
-        "a degree does. A level chosen separately from the abbreviation is kept."
+        "a degree does. A level chosen separately from the abbreviation is kept, "
+        "and clearing only the abbreviation keeps the level."
     ),
     responses=WRITE_RESPONSES,
 )

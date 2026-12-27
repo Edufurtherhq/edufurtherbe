@@ -700,6 +700,12 @@ async def execute_sql(
         await conn.execute(text(statement), {**(params or {}), **named})
 
 
+async def scalar(engine: AsyncEngine, sql: str, /, **params: object) -> Any:
+    """One value read on the engine under test, or ``None`` for no row."""
+    async with engine.connect() as conn:
+        return (await conn.execute(text(sql), params)).scalar()
+
+
 async def grant_admin(
     conn: AsyncConnection, user_id: uuid.UUID, role: str = "super_admin", *, revoked: bool = False
 ) -> None:

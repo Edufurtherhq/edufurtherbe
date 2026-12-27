@@ -19,7 +19,6 @@ from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 from tests.integration.helpers.api_invite_links import (
     claim,
     link_code,
-    scalar,
     user_id_of,
     users,
 )
@@ -30,6 +29,7 @@ from app.core.errors import InviteForNewAccountsError
 from app.domain.credits import credit_ladder
 from app.domain.referrals import claim_window
 from app.infra.db.referral_writer import claim_referral
+from conftest import scalar
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 

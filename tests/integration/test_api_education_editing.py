@@ -228,6 +228,30 @@ async def test_a_level_that_followed_the_old_name_follows_the_new_one(
     assert code_of(entry) == "doctorate"
 
 
+@pytest.mark.parametrize("level_too", [{}, {"degree_level_id": None}], ids=["absent", "null"])
+async def test_a_level_that_followed_its_name_is_emptied_by_an_unknown_one(
+    api_client: httpx.AsyncClient, db_engine: AsyncEngine, level_too: dict[str, None]
+) -> None:
+    user_id, headers = await an_owner(db_engine, f"edit-unknown-{len(level_too)}")
+    await added(api_client, user_id, headers, degree_abbreviation="BSc")
+
+    entry = await edited(api_client, user_id, headers, degree_abbreviation="M.Litt", **level_too)
+
+    assert code_of(entry) is None
+
+
+async def test_clearing_only_the_name_keeps_the_level(
+    api_client: httpx.AsyncClient, db_engine: AsyncEngine
+) -> None:
+    user_id, headers = await an_owner(db_engine, "edit-name-only")
+    await added(api_client, user_id, headers, degree_abbreviation="PhD")
+
+    entry = await edited(api_client, user_id, headers, degree_abbreviation=None)
+
+    assert code_of(entry) == "doctorate"
+    assert entry["degree_abbreviation"] is None
+
+
 async def test_an_edit_sending_an_empty_level_keeps_the_one_its_name_gives(
     api_client: httpx.AsyncClient, db_engine: AsyncEngine
 ) -> None:

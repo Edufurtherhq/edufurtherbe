@@ -27,7 +27,7 @@ from tests.integration.helpers.api_message_files import (  # noqa: F401 - fixtur
     uploaded,
 )
 from tests.integration.helpers.intake_files import intake_client
-from tests.integration.message_helpers import ROOT, book, pair, person, scalar, thread
+from tests.integration.message_helpers import ROOT, book, pair, person, thread
 from tests.script_fakes import BorrowedEngine, patch_engine
 
 from app.core.config import Settings
@@ -35,7 +35,7 @@ from app.core.errors import FileUnavailableError
 from app.domain.intake_files import MAX_PENDING_UPLOADS
 from app.infra.db.chat_writer import send_message
 from app.infra.db.message_file_store import sweep_message_files
-from conftest import PDF_BYTES, PROBLEM_JSON, FakeStorage, docx_bytes
+from conftest import PDF_BYTES, PROBLEM_JSON, FakeStorage, docx_bytes, scalar
 from conftest import storage_for as real_storage_over
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]

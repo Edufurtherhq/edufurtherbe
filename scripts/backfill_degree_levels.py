@@ -11,34 +11,28 @@ a second run finds nothing to do. The rules are in `app.domain.degrees` and
 
 from __future__ import annotations
 
-from functools import partial
+from sqlalchemy.ext.asyncio import AsyncEngine
 
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
-
-from app.infra.db.degree_levels import backfill_degree_levels
+from app.infra.db.degree_levels import LevelBackfill, backfill_degree_levels
 from app.infra.etl.cli import EXIT_OK
-from app.infra.jobs.cli import apply_parser, run_apply_cli
+from app.infra.jobs.cli import apply_parser, run_apply_cli, run_backfill, with_apply
 
 
-async def run(*, apply: bool, engine: AsyncEngine) -> int:
-    async with AsyncSession(engine) as session:
-        result = await backfill_degree_levels(session, apply=apply)
-        if apply:
-            await session.commit()
-        else:
-            await session.rollback()
+def report(result: LevelBackfill) -> int:
     for name, count in sorted(result.filled.items()):
         print(f"{name:<12} {count}")
     print(f"total        {sum(result.filled.values())}")
     print(f"abbreviations no level offers: {', '.join(result.unknown) or 'none'}")
-    print("written" if apply else "dry run: nothing written")
     return EXIT_OK
+
+
+async def run(*, apply: bool, engine: AsyncEngine) -> int:
+    return await run_backfill(backfill_degree_levels, report, apply=apply, engine=engine)
 
 
 def main() -> int:
     return run_apply_cli(
-        lambda args: partial(run, apply=args.apply),
-        apply_parser(__doc__, apply_help="Write; without it, a dry run."),
+        with_apply(run), apply_parser(__doc__, apply_help="Write; without it, a dry run.")
     )
 
 
