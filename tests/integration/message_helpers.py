@@ -150,8 +150,3 @@ async def thread(
 async def close_account(engine: AsyncEngine, who: Person) -> None:
     async with engine.begin() as conn:
         await conn.execute(text("UPDATE users SET deleted_at = now() WHERE id = :u"), {"u": who.id})
-
-
-async def scalar(engine: AsyncEngine, sql: str, **params: Any) -> Any:
-    async with engine.connect() as conn:
-        return (await conn.execute(text(sql), params)).scalar()

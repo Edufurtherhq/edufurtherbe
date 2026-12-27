@@ -41,10 +41,11 @@ async def timestamps_from_source(connection: AsyncConnection, table: str) -> Asy
     transaction**. Outside one, each statement autocommits, a mid-write failure
     leaves the trigger disabled, and nothing puts it back.
 
-    ``DISABLE TRIGGER`` takes an ACCESS EXCLUSIVE lock and requires table
-    ownership. Both are fine for the callers that exist: the migration role owns
-    the table, the ETL runs during the cutover freeze, and provisioning holds the
-    lock for a single ``UPDATE`` with its network call already done.
+    ``DISABLE TRIGGER`` takes a SHARE ROW EXCLUSIVE lock (other writes wait, reads
+    do not) and requires table ownership. Both are fine for the callers that
+    exist: the migration role owns the table, the ETL runs during the cutover
+    freeze, and provisioning holds the lock for a single ``UPDATE`` with its
+    network call already done.
     """
     if not connection.in_transaction():
         raise RuntimeError(
@@ -57,6 +58,23 @@ async def timestamps_from_source(connection: AsyncConnection, table: str) -> Asy
     # No `finally`: on failure the rollback restores the trigger, and re-enabling
     # here would raise inside the aborted transaction and mask the real error.
     await connection.execute(text(f"ALTER TABLE {table} ENABLE TRIGGER {TRIGGER}"))
+
+
+#: How long a write that shares the table with live traffic waits for its lock.
+LIVE_LOCK_TIMEOUT = "3s"
+
+
+@asynccontextmanager
+async def timestamps_kept_live(connection: AsyncConnection, table: str) -> AsyncIterator[None]:
+    """`timestamps_from_source` for a hand-run backfill on a table in use.
+
+    The hold blocks every other write to ``table`` until the caller commits, so
+    this gives up after `LIVE_LOCK_TIMEOUT` rather than queue live traffic
+    behind it. Rows read inside it cannot change before they are written.
+    """
+    await connection.execute(text(f"SET LOCAL lock_timeout = '{LIVE_LOCK_TIMEOUT}'"))
+    async with timestamps_from_source(connection, table):
+        yield
 
 
 @asynccontextmanager

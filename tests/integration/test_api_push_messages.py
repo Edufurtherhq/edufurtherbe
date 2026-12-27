@@ -30,13 +30,13 @@ from tests.integration.message_helpers import (
     close_account,
     pair,
     person,
-    scalar,
     send,
 )
 from tests.integration.scheduler_fakes import FakeScheduler
 
 from app.domain.push import MESSAGE_PUSH_DELAY, PUSH_TTL
 from app.infra.clients.web_push import PushOutcome
+from conftest import scalar
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 

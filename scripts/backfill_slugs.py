@@ -15,35 +15,29 @@ a person decides what to do about it.
 
 from __future__ import annotations
 
-from functools import partial
+from sqlalchemy.ext.asyncio import AsyncEngine
 
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
-
-from app.infra.db.slugs import backfill_slugs
+from app.infra.db.slugs import SlugBackfill, backfill_slugs
 from app.infra.etl.cli import EXIT_OK, EXIT_UNRESOLVED
-from app.infra.jobs.cli import apply_parser, run_apply_cli
+from app.infra.jobs.cli import apply_parser, run_apply_cli, run_backfill, with_apply
 
 
-async def run(*, apply: bool, engine: AsyncEngine) -> int:
-    async with AsyncSession(engine) as session:
-        result = await backfill_slugs(session, apply=apply)
-        if apply:
-            await session.commit()
-        else:
-            await session.rollback()
+def report(result: SlugBackfill) -> int:
     print(f"handles from names   {result.from_name}")
     print(f"placeholder handles  {result.placeholders}")
     print(f"existing handles the profile route cannot reach: {len(result.unservable)}")
     for slug in result.unservable:
         print(f"   {slug}")
-    print("written" if apply else "dry run: nothing written")
     return EXIT_UNRESOLVED if result.unservable else EXIT_OK
+
+
+async def run(*, apply: bool, engine: AsyncEngine) -> int:
+    return await run_backfill(backfill_slugs, report, apply=apply, engine=engine)
 
 
 def main() -> int:
     return run_apply_cli(
-        lambda args: partial(run, apply=args.apply),
-        apply_parser(__doc__, apply_help="Write; without it, a dry run."),
+        with_apply(run), apply_parser(__doc__, apply_help="Write; without it, a dry run.")
     )
 
 

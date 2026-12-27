@@ -12,22 +12,44 @@ from __future__ import annotations
 import argparse
 import asyncio
 from collections.abc import Awaitable, Callable
+from functools import partial
 from typing import Protocol
 
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.core.config import get_settings
 from app.infra.db.engine import database_engine
 from app.infra.etl.cli import EXIT_OK, configure_streams
 from app.infra.jobs.runner import RuntimeJobs
 
-__all__ = ["EngineWork", "apply_parser", "parse_cli", "run_apply_cli", "run_job_cli"]
+__all__ = [
+    "EngineWork",
+    "apply_parser",
+    "parse_cli",
+    "run_apply_cli",
+    "run_backfill",
+    "run_job_cli",
+    "with_apply",
+]
 
 
 class EngineWork(Protocol):
     """A script's work once the database is open: an exit code out."""
 
     def __call__(self, *, engine: AsyncEngine) -> Awaitable[int]: ...
+
+
+class ApplyWork(Protocol):
+    """The same, for a script whose only choice is ``--apply``."""
+
+    def __call__(self, *, apply: bool, engine: AsyncEngine) -> Awaitable[int]: ...
+
+
+class Backfill[T](Protocol):
+    """One pass over the data: counts without ``apply``, writes with it, and
+    leaves the commit to its caller."""
+
+    def __call__(self, session: AsyncSession, /, *, apply: bool) -> Awaitable[T]: ...
 
 
 def _flag_parser(
@@ -64,6 +86,29 @@ def apply_parser(description: str | None, *, apply_help: str | None) -> argparse
 async def _on_engine(work: EngineWork) -> int:
     async with database_engine(get_settings()) as engine:
         return await work(engine=engine)
+
+
+def with_apply(run: ApplyWork) -> Callable[[argparse.Namespace], EngineWork]:
+    """The `start` of a script whose only argument is ``--apply``."""
+    return lambda args: partial(run, apply=args.apply)
+
+
+async def run_backfill[T](
+    backfill: Backfill[T], report: Callable[[T], int], *, apply: bool, engine: AsyncEngine
+) -> int:
+    """One backfill in one transaction: committed on ``apply``, else rolled back.
+
+    `report` prints what it found and returns the exit code.
+    """
+    async with AsyncSession(engine) as session:
+        result = await backfill(session, apply=apply)
+        if apply:
+            await session.commit()
+        else:
+            await session.rollback()
+    code = report(result)
+    print("written" if apply else "dry run: nothing written")
+    return code
 
 
 def run_apply_cli(
