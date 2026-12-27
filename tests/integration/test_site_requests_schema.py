@@ -8,24 +8,21 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.domain.enums import SiteRequestKind
+from conftest import execute_sql
 
 pytestmark = [pytest.mark.db, pytest.mark.anyio]
 
 
-async def store(engine: AsyncEngine, kind: str, payload: str, email: str) -> None:
-    async with engine.begin() as conn:
-        await conn.execute(
-            text(
-                "INSERT INTO site_requests (kind, payload, contact_email) "
-                "VALUES (:kind, CAST(:payload AS jsonb), :email)"
-            ),
-            {"kind": kind, "payload": payload, "email": email},
-        )
+STORE = (
+    "INSERT INTO site_requests (kind, payload, contact_email) "
+    "VALUES (:kind, CAST(:payload AS jsonb), :email)"
+)
 
 
 @pytest.mark.parametrize("kind", SiteRequestKind)
 async def test_every_form_can_be_stored(db_engine: AsyncEngine, kind: SiteRequestKind) -> None:
-    await store(db_engine, kind, '{"name": "Ada"}', f"{kind}@example.test")
+    email = f"{kind}@example.test"
+    await execute_sql(db_engine, STORE, kind=kind, payload='{"name": "Ada"}', email=email)
 
     async with db_engine.connect() as conn:
         kept = (
@@ -34,7 +31,7 @@ async def test_every_form_can_be_stored(db_engine: AsyncEngine, kind: SiteReques
                     "SELECT payload, created_at IS NOT NULL AS stamped FROM site_requests "
                     "WHERE kind = :kind AND contact_email = :email"
                 ),
-                {"kind": kind, "email": f"{kind}@example.test"},
+                {"kind": kind, "email": email},
             )
         ).one()
     assert tuple(kept) == ({"name": "Ada"}, True)
@@ -52,4 +49,4 @@ async def test_a_malformed_row_is_refused(
     db_engine: AsyncEngine, kind: str, payload: str, email: str, broken: str
 ) -> None:
     with pytest.raises(IntegrityError, match=broken):
-        await store(db_engine, kind, payload, email)
+        await execute_sql(db_engine, STORE, kind=kind, payload=payload, email=email)
