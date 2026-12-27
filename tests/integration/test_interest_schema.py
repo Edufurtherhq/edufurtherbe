@@ -16,21 +16,17 @@ only proves a constraint refuses garbage cannot tell a working constraint from
 one that refuses everything.
 """
 
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.integration.helpers.mentor_status_log import make_user
+from tests.integration.factories import a_person
 
 from app.domain.interest import FEATURE_PATTERN
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
-
-
-async def a_person(engine: AsyncEngine, tag: str) -> UUID:
-    return await make_user(engine, uuid4(), f"{tag}@example.com")
 
 
 async def register(engine: AsyncEngine, user_id: UUID, feature: str) -> None:

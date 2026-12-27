@@ -19,14 +19,13 @@ offering with the new name, which needs a person to decide.
 from __future__ import annotations
 
 from collections import Counter
-from functools import partial
 
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.infra.db.default_form import adopt_default_form, untouched_defaults
 from app.infra.db.engine import create_session_factory
 from app.infra.etl.cli import EXIT_OK, EXIT_REFUSED
-from app.infra.jobs.cli import apply_parser, run_apply_cli
+from app.infra.jobs.cli import apply_parser, run_apply_cli, with_apply
 
 
 async def run(*, apply: bool, engine: AsyncEngine) -> int:
@@ -53,7 +52,7 @@ async def run(*, apply: bool, engine: AsyncEngine) -> int:
 
 def main() -> int:
     return run_apply_cli(
-        lambda args: partial(run, apply=args.apply),
+        with_apply(run),
         apply_parser(__doc__, apply_help="Write; default is a dry run."),
     )
 

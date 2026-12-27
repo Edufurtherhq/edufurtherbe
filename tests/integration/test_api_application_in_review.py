@@ -20,7 +20,7 @@ from tests.integration.application_factories import make_applicant
 from tests.integration.factories import token_for, until_blocked
 
 from app.infra.storage.supabase import SupabaseStorage
-from conftest import FakeStorage, bearer, execute_sql, image_bytes, storage_for
+from conftest import FakeStorage, bearer, execute_sql, image_bytes, scalar, storage_for
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
@@ -43,11 +43,6 @@ async def submitted(engine: AsyncEngine, tag: str) -> tuple[UUID, dict[str, str]
         engine, "UPDATE mentor_profiles SET submitted_at = now() WHERE user_id = :u", {"u": mentor}
     )
     return mentor, bearer(await token_for(engine, mentor))
-
-
-async def one(engine: AsyncEngine, sql: str, mentor: UUID) -> object:
-    async with engine.connect() as conn:
-        return (await conn.execute(text(sql), {"u": mentor})).scalar_one()
 
 
 async def _offering(engine: AsyncEngine, slug: str) -> UUID:
@@ -73,7 +68,7 @@ async def test_education_can_be_added_changed_and_removed_while_in_review(
     api_client: httpx.AsyncClient, db_engine: AsyncEngine
 ) -> None:
     mentor, auth = await submitted(db_engine, "rev-edu")
-    entry = await one(db_engine, "SELECT id FROM education_entries WHERE user_id = :u", mentor)
+    entry = await scalar(db_engine, "SELECT id FROM education_entries WHERE user_id = :u", u=mentor)
     base = f"/api/v1/users/{mentor}/education"
 
     added = await api_client.post(base, headers=auth, json={"school_name_raw": "Lagos"})
@@ -82,7 +77,7 @@ async def test_education_can_be_added_changed_and_removed_while_in_review(
 
     assert (added.status_code, changed.status_code, removed.status_code) == (201, 200, 204)
     live = "SELECT count(*) FROM education_entries WHERE user_id = :u AND deleted_at IS NULL"
-    assert await one(db_engine, live, mentor) == 1
+    assert await scalar(db_engine, live, u=mentor) == 1
 
 
 # --------------------------------------------------------------------------
@@ -120,7 +115,7 @@ async def test_a_mentor_profile_field_saves_while_in_review(
     )
 
     assert response.status_code == 200, response.text
-    assert await one(db_engine, read, mentor) == stored
+    assert await scalar(db_engine, read, u=mentor) == stored
 
 
 async def test_help_areas_and_study_country_change_while_in_review(
@@ -138,9 +133,9 @@ async def test_help_areas_and_study_country_change_while_in_review(
 
     assert response.status_code == 200, response.text
     held = "SELECT service_offering_id FROM mentor_service_offerings WHERE mentor_user_id = :u"
-    assert await one(db_engine, held, mentor) == other
+    assert await scalar(db_engine, held, u=mentor) == other
     study = "SELECT primary_study_country_id FROM mentor_profiles WHERE user_id = :u"
-    assert await one(db_engine, study, mentor) == country
+    assert await scalar(db_engine, study, u=mentor) == country
 
 
 async def test_clearing_every_help_area_in_review_is_a_422_and_writes_nothing(
@@ -160,9 +155,9 @@ async def test_clearing_every_help_area_in_review_is_a_422_and_writes_nothing(
     assert response.status_code == 422, response.text
     assert "/offering_ids" in response.text
     sql = "SELECT service_offering_id FROM mentor_service_offerings WHERE mentor_user_id = :u"
-    assert await one(db_engine, sql, mentor) == held
+    assert await scalar(db_engine, sql, u=mentor) == held
     headline = "SELECT headline FROM mentor_profiles WHERE user_id = :u"
-    assert await one(db_engine, headline, mentor) != "Changed"
+    assert await scalar(db_engine, headline, u=mentor) != "Changed"
 
 
 @pytest.mark.isolated_db
@@ -251,7 +246,7 @@ async def test_a_profile_field_saves_while_in_review(
     response = await api_client.patch(f"/api/v1/users/{mentor}/profile", headers=auth, json=body)
 
     assert response.status_code == 204, response.text
-    assert await one(db_engine, read, mentor) == stored
+    assert await scalar(db_engine, read, u=mentor) == stored
 
 
 async def test_a_redrafted_bio_saves_with_its_provenance_while_in_review(
@@ -271,7 +266,7 @@ async def test_a_redrafted_bio_saves_with_its_provenance_while_in_review(
 
     assert response.status_code == 204, response.text
     sql = "SELECT about_me_prompt_version FROM user_profiles WHERE user_id = :u"
-    assert await one(db_engine, sql, mentor) == "bio_draft-v1"
+    assert await scalar(db_engine, sql, u=mentor) == "bio_draft-v1"
 
 
 async def test_languages_change_while_in_review(
@@ -291,13 +286,13 @@ async def test_languages_change_while_in_review(
 
     kept = await api_client.put(url, headers=auth, json={"languages": [{"language_id": english}]})
     assert kept.status_code == 204, kept.text
-    assert await one(db_engine, proficiency, mentor) == "native"
+    assert await scalar(db_engine, proficiency, u=mentor) == "native"
 
     changed = await api_client.put(
         url, headers=auth, json={"languages": [{"language_id": english, "proficiency": "fluent"}]}
     )
     assert changed.status_code == 204, changed.text
-    assert await one(db_engine, proficiency, mentor) == "fluent"
+    assert await scalar(db_engine, proficiency, u=mentor) == "fluent"
 
 
 # --------------------------------------------------------------------------

@@ -24,7 +24,7 @@ from app.domain.handles import random_token
 from app.domain.slugs import candidates, is_servable, name_slug, placeholder_slug
 from app.infra.db.models.user import User
 from app.infra.db.predicates import LIVE, restorable
-from app.infra.db.triggers import timestamps_from_source
+from app.infra.db.triggers import timestamps_kept_live
 
 _UNIQUE_SLUG = "ix_users_slug_live"
 #: Far beyond any real clash count; a loop that reaches it is a bug, not data.
@@ -193,10 +193,9 @@ async def backfill_slugs(session: Db, *, apply: bool) -> SlugBackfill:
     and neither is `updated_at`: a migrated row's carries the legacy Modified
     Date, and giving it a handle is not an edit. Does not commit.
 
-    Without ``apply`` it only counts and writes nothing. With it, the trigger
-    hold takes an exclusive lock on ``users`` until the caller commits, so it
-    gives up after 3 s rather than queue live traffic behind it: run it in a
-    quiet window (the cutover's, or a quiet moment on dev)."""
+    Without ``apply`` it only counts and writes nothing. With it, writes to
+    ``users`` wait until the caller commits (`timestamps_kept_live`): run it in
+    a quiet window."""
     if not apply:
         missing = (await session.execute(_missing())).all()
         from_name = sum(1 for _, first, last, _slug in missing if name_slug(first, last))
@@ -204,9 +203,7 @@ async def backfill_slugs(session: Db, *, apply: bool) -> SlugBackfill:
             1 for _, first, last, slug in missing if slug is None and not name_slug(first, last)
         )
     else:
-        connection = await _connection(session)
-        await connection.execute(text("SET LOCAL lock_timeout = '3s'"))
-        async with timestamps_from_source(connection, "users"):
+        async with timestamps_kept_live(await _connection(session), "users"):
             from_name, placeholders = await give_missing_slugs(session)
     handles = (
         (await session.execute(select(User.slug).where(User.slug.is_not(None), LIVE)))

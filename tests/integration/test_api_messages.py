@@ -22,7 +22,6 @@ from tests.integration.message_helpers import (
     close_account,
     pair,
     person,
-    scalar,
     send,
     thread,
 )
@@ -30,6 +29,7 @@ from tests.integration.message_helpers import (
 from app.domain.chats import BODY_MAX_LENGTH
 from app.domain.enums import SessionStatus
 from app.infra.db.chat_writer import send_message
+from conftest import scalar
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 

@@ -14,7 +14,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
-from tests.integration.helpers.mentor_status_log import make_user
+from tests.integration.factories import a_person
 
 from app.infra.db.interest_store import waiting_for
 from conftest import execute_sql
@@ -24,10 +24,6 @@ pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
 def a_feature() -> str:
     return f"ships_{uuid4().hex[:12]}"
-
-
-async def a_person(engine: AsyncEngine, tag: str) -> UUID:
-    return await make_user(engine, uuid4(), f"{tag}-{uuid4().hex[:6]}@example.com")
 
 
 async def register(engine: AsyncEngine, user_id: UUID, feature: str) -> None:

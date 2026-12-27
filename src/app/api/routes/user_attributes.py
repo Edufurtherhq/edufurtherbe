@@ -211,6 +211,8 @@ CONFLICT_RESPONSE: dict[int | str, dict[str, str]] = {
         "A name the catalogue carries **twice** is queued, never linked: "
         "`City University` is a real university in three countries, and the "
         "country of study is derived from whichever one is chosen.\n\n"
+        "Without a `degree_level_id`, the level is read from `degree_abbreviation` "
+        '("PhD" or "Ph.D" is a doctorate); one no level offers leaves it null.\n\n'
         "`is_most_recent` clears the flag on the caller's other degrees, and the "
         "ticked degree leads the caller's education list, on their own profile and "
         "the public one; with none ticked, the newest by end date leads."
@@ -230,7 +232,13 @@ async def add_education(created: CreatedEducationDep, response: Response) -> Edu
     "/education/{entry_id}",
     response_model=UpdatedRead,
     summary="Change a degree",
-    description="Only the fields sent are changed. Absent is not null.",
+    description=(
+        "Only the fields sent are changed. Absent is not null.\n\n"
+        "An edit that sends `degree_abbreviation` without a `degree_level_id`, or a "
+        "null `degree_level_id`, has its level read from the abbreviation, as adding "
+        "a degree does. A level chosen separately from the abbreviation is kept, "
+        "and clearing only the abbreviation keeps the level."
+    ),
     responses=WRITE_RESPONSES,
 )
 async def edit_education(changed: UpdatedEducationDep) -> UpdatedRead:

@@ -14,6 +14,7 @@ import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+from tests.integration.factories import set_updated_at
 from tests.integration.helpers.api_writes import url
 from tests.integration.helpers.first_sign_in import URL, token_for
 from tests.integration.helpers.identity_load import record as load_record
@@ -21,7 +22,6 @@ from tests.integration.helpers.identity_load import record as load_record
 from app.domain.transform import transform_users
 from app.infra.db.account_purge import purge_account, restore_account
 from app.infra.db.slugs import backfill_slugs, give_slug, settle_name_slug
-from app.infra.db.triggers import timestamps_from_source
 from app.infra.etl.loader import UserLoader
 from conftest import add_user
 
@@ -229,10 +229,7 @@ async def test_the_backfill_keeps_a_migrated_rows_modified_date(db_engine: Async
         user_id = await add_user(
             conn, "dated.slug@example.com", slug=None, first_name="Dated", last_name="Row"
         )
-        async with timestamps_from_source(conn, "users"):
-            await conn.execute(
-                text("UPDATE users SET updated_at = :t WHERE id = :u"), {"t": legacy, "u": user_id}
-            )
+        await set_updated_at(conn, "users", user_id, legacy)
     async with AsyncSession(db_engine) as session:
         await backfill_slugs(session, apply=True)
         await session.commit()

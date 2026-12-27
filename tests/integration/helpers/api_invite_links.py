@@ -1,6 +1,5 @@
 """What `test_api_invite_links.py` shares with other test modules."""
 
-from typing import Any
 from uuid import UUID, uuid4
 
 import httpx
@@ -56,8 +55,3 @@ async def user_id_of(engine: AsyncEngine, auth_id: UUID) -> UUID:
                 ).scalar_one()
             )
         )
-
-
-async def scalar(engine: AsyncEngine, sql: str, **params: Any) -> Any:
-    async with engine.begin() as conn:
-        return (await conn.execute(text(sql), params)).scalar_one()

@@ -6,10 +6,15 @@ new migration, and a count that drifted without anybody noticing would mean the
 seed had changed under a chain that is supposed to be immutable.
 """
 
+import datetime as dt
+
 import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine
+from tests.integration.factories import set_updated_at
+
+from conftest import scalar
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
@@ -19,12 +24,6 @@ LANGUAGE_COUNT = 7078
 # Only 174 of the living set carry a two-letter code. The gap is the whole reason
 # this table is keyed on 639-3.
 LANGUAGES_WITH_639_1 = 174
-
-
-async def scalar(engine: AsyncEngine, sql: str) -> object:
-    async with engine.connect() as conn:
-        result = await conn.execute(text(sql))
-        return result.scalar_one()
 
 
 async def test_countries_are_seeded(db_engine: AsyncEngine) -> None:
@@ -152,11 +151,8 @@ async def test_updated_at_actually_moves_on_a_seeded_table(db_engine: AsyncEngin
     trigger fired or not.
     """
     async with db_engine.begin() as conn:
-        await conn.execute(text("ALTER TABLE countries DISABLE TRIGGER trg_set_updated_at"))
-        await conn.execute(
-            text("UPDATE countries SET updated_at = '2019-01-01T00:00:00Z' WHERE code = 'NG'")
-        )
-        await conn.execute(text("ALTER TABLE countries ENABLE TRIGGER trg_set_updated_at"))
+        nigeria = await conn.scalar(text("SELECT id FROM countries WHERE code = 'NG'"))
+        await set_updated_at(conn, "countries", nigeria, dt.datetime(2019, 1, 1, tzinfo=dt.UTC))
 
     async with db_engine.begin() as conn:
         before = (

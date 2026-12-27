@@ -22,14 +22,31 @@ import asyncio
 import datetime as dt
 from uuid import UUID, uuid4
 
-from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+from sqlalchemy import column, text, update
+from sqlalchemy import table as sql_table
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
 
 from app.domain.enums import ApplicationStage
 from app.infra.db.stages import write_session_type_stages
+from app.infra.db.triggers import timestamps_from_source
 from conftest import PLACEHOLDER, Placeholder, add_user, api_token, grant_admin
 
 LAGOS = "Africa/Lagos"
+
+
+async def a_person(engine: AsyncEngine, tag: str) -> UUID:
+    """An account with nothing on it; ``tag`` only makes a failure readable."""
+    async with engine.begin() as conn:
+        return await add_user(conn, f"{tag}-{uuid4().hex[:6]}@example.com")
+
+
+async def set_updated_at(
+    conn: AsyncConnection, table: str, row_id: UUID, when: dt.datetime
+) -> None:
+    """Date a row's last edit, which its trigger would otherwise stamp as now."""
+    async with timestamps_from_source(conn, table):
+        target = sql_table(table, column("id"), column("updated_at"))
+        await conn.execute(update(target).where(target.c.id == row_id).values(updated_at=when))
 
 
 async def make_public_mentor(

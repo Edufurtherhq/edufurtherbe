@@ -37,6 +37,7 @@ from app.domain.bubble import (
     normalise_list,
     parse_timestamp,
 )
+from app.domain.degrees import short_form_key
 from app.domain.enums import ApprovalStatus, ListingStatus, MeetingProvider, UnlistedReason
 from app.domain.transform.identity import ROLE_FIELD, TransformError, is_unchosen_role
 
@@ -435,8 +436,7 @@ def _short_form(record: dict[str, Any]) -> str | None:
     raw = _text(record, SHORT_FORM_FIELD)
     if raw is None:
         return None
-    key = "".join(character for character in raw if character.isalnum()).casefold()
-    return SHORT_FORMS.get(key, raw)
+    return SHORT_FORMS.get(short_form_key(raw), raw)
 
 
 class SkippedRowError(TransformError):

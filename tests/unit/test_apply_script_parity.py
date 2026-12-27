@@ -35,6 +35,7 @@ def _with_an_origin() -> Settings:
 #: (module, what it needs patched to count as configured, its extra arguments).
 APPLY_SCRIPTS: list[tuple[str, dict[str, Any], list[str]]] = [
     ("scripts.adopt_default_form", {}, []),
+    ("scripts.backfill_degree_levels", {}, []),
     ("scripts.backfill_slugs", {}, []),
     ("scripts.top_up_levels", {}, []),
     ("scripts.queue_bio_drafts", {"missing": _configured}, []),
