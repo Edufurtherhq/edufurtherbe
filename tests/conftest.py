@@ -701,9 +701,10 @@ async def execute_sql(
 
 
 async def scalar(engine: AsyncEngine, sql: str, /, **params: object) -> Any:
-    """One value read on the engine under test, or ``None`` for no row."""
+    """The one row's one value, on the engine under test. No row is an error, so
+    a deleted row cannot pass for a column that was cleared."""
     async with engine.connect() as conn:
-        return (await conn.execute(text(sql), params)).scalar()
+        return (await conn.execute(text(sql), params)).scalar_one()
 
 
 async def grant_admin(

@@ -9,22 +9,17 @@ legacy `degree_category`.
 from __future__ import annotations
 
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import httpx
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.integration.helpers.api_writes import make_user, url
+from tests.integration.helpers.api_profile_owner_edits import a_user
+from tests.integration.helpers.api_writes import url
 
-from conftest import api_token, bearer, execute_sql
+from conftest import execute_sql
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
-
-
-async def an_owner(engine: AsyncEngine, tag: str) -> tuple[UUID, dict[str, str]]:
-    auth_id = uuid4()
-    user_id = await make_user(engine, auth_id, f"edu-{tag}@example.com")
-    return user_id, bearer(api_token(auth_id))
 
 
 async def level_id(client: httpx.AsyncClient, slug: str) -> str:
@@ -39,86 +34,6 @@ async def only_entry(
     assert response.status_code == 200, response.text
     (entry,) = response.json()["data"]
     return dict(entry)
-
-
-async def test_the_abbreviation_is_saved_and_read_back_with_the_level_id(
-    api_client: httpx.AsyncClient, db_engine: AsyncEngine
-) -> None:
-    user_id, headers = await an_owner(db_engine, "save")
-    masters = await level_id(api_client, "masters")
-
-    created = await api_client.post(
-        url(user_id, "education"),
-        json={
-            "school_name_raw": "University of Lagos",
-            "degree_level_id": masters,
-            "degree_abbreviation": "MSc",
-        },
-        headers=headers,
-    )
-    entry = await only_entry(api_client, user_id, headers)
-
-    assert created.status_code == 201, created.text
-    assert entry["degree_abbreviation"] == "MSc"
-    assert entry["degree_level"]["id"] == masters
-    assert entry["degree_level"]["code"] == "masters"
-    assert entry["degree_category"] is None, "the label leaked into the legacy field"
-
-
-@pytest.mark.parametrize("cleared", ["", None])
-async def test_the_abbreviation_is_cleared_by_blank_or_null(
-    api_client: httpx.AsyncClient, db_engine: AsyncEngine, cleared: str | None
-) -> None:
-    user_id, headers = await an_owner(db_engine, "clear-null" if cleared is None else "clear-blank")
-    await api_client.post(
-        url(user_id, "education"),
-        json={"school_name_raw": "Makerere", "degree_abbreviation": "MBA"},
-        headers=headers,
-    )
-    entry_id = (await only_entry(api_client, user_id, headers))["id"]
-
-    response = await api_client.patch(
-        url(user_id, f"education/{entry_id}"),
-        json={"degree_abbreviation": cleared},
-        headers=headers,
-    )
-
-    assert response.status_code in {200, 204}, response.text
-    assert (await only_entry(api_client, user_id, headers))["degree_abbreviation"] is None
-
-
-async def test_an_abbreviation_over_twenty_characters_is_refused(
-    api_client: httpx.AsyncClient, db_engine: AsyncEngine
-) -> None:
-    user_id, headers = await an_owner(db_engine, "long")
-
-    response = await api_client.post(
-        url(user_id, "education"),
-        json={"school_name_raw": "Legon", "degree_abbreviation": "x" * 21},
-        headers=headers,
-    )
-
-    assert response.status_code == 422, response.text
-    assert any(e["pointer"] == "/degree_abbreviation" for e in response.json()["errors"])
-
-
-async def test_twenty_characters_is_accepted(
-    api_client: httpx.AsyncClient, db_engine: AsyncEngine
-) -> None:
-    user_id, headers = await an_owner(db_engine, "twenty")
-
-    response = await api_client.post(
-        url(user_id, "education"),
-        json={"school_name_raw": "Legon", "degree_abbreviation": "x" * 20},
-        headers=headers,
-    )
-
-    assert response.status_code == 201, response.text
-
-
-# --------------------------------------------------------------------------
-# A level the client left out (decision 395)
-# --------------------------------------------------------------------------
 
 
 async def added(
@@ -142,6 +57,68 @@ async def edited(
     return await only_entry(client, user_id, headers)
 
 
+async def test_the_abbreviation_is_saved_and_read_back_with_the_level_id(
+    api_client: httpx.AsyncClient, db_engine: AsyncEngine
+) -> None:
+    user_id, headers = await a_user(db_engine, "save")
+    masters = await level_id(api_client, "masters")
+
+    entry = await added(
+        api_client, user_id, headers, degree_level_id=masters, degree_abbreviation="MSc"
+    )
+
+    assert entry["degree_abbreviation"] == "MSc"
+    assert entry["degree_level"]["id"] == masters
+    assert entry["degree_level"]["code"] == "masters"
+    assert entry["degree_category"] is None, "the label leaked into the legacy field"
+
+
+@pytest.mark.parametrize("cleared", ["", None])
+async def test_the_abbreviation_is_cleared_by_blank_or_null(
+    api_client: httpx.AsyncClient, db_engine: AsyncEngine, cleared: str | None
+) -> None:
+    user_id, headers = await a_user(db_engine, "clear-null" if cleared is None else "clear-blank")
+    await added(api_client, user_id, headers, degree_abbreviation="MBA")
+
+    entry = await edited(api_client, user_id, headers, degree_abbreviation=cleared)
+
+    assert entry["degree_abbreviation"] is None
+
+
+async def test_an_abbreviation_over_twenty_characters_is_refused(
+    api_client: httpx.AsyncClient, db_engine: AsyncEngine
+) -> None:
+    user_id, headers = await a_user(db_engine, "long")
+
+    response = await api_client.post(
+        url(user_id, "education"),
+        json={"school_name_raw": "Legon", "degree_abbreviation": "x" * 21},
+        headers=headers,
+    )
+
+    assert response.status_code == 422, response.text
+    assert any(e["pointer"] == "/degree_abbreviation" for e in response.json()["errors"])
+
+
+async def test_twenty_characters_is_accepted(
+    api_client: httpx.AsyncClient, db_engine: AsyncEngine
+) -> None:
+    user_id, headers = await a_user(db_engine, "twenty")
+
+    response = await api_client.post(
+        url(user_id, "education"),
+        json={"school_name_raw": "Legon", "degree_abbreviation": "x" * 20},
+        headers=headers,
+    )
+
+    assert response.status_code == 201, response.text
+
+
+# --------------------------------------------------------------------------
+# A level the client left out (decision 395)
+# --------------------------------------------------------------------------
+
+
 def code_of(entry: dict[str, Any]) -> str | None:
     level = entry["degree_level"]
     return None if level is None else str(level["code"])
@@ -154,7 +131,7 @@ def code_of(entry: dict[str, Any]) -> str | None:
 async def test_a_missing_level_is_read_from_the_abbreviation(
     api_client: httpx.AsyncClient, db_engine: AsyncEngine, abbreviation: str, level: str
 ) -> None:
-    user_id, headers = await an_owner(db_engine, f"derive-{abbreviation.lower()}")
+    user_id, headers = await a_user(db_engine, f"derive-{abbreviation.lower()}")
 
     entry = await added(api_client, user_id, headers, degree_abbreviation=abbreviation)
 
@@ -165,7 +142,7 @@ async def test_a_missing_level_is_read_from_the_abbreviation(
 async def test_an_unknown_abbreviation_leaves_the_level_empty(
     api_client: httpx.AsyncClient, db_engine: AsyncEngine
 ) -> None:
-    user_id, headers = await an_owner(db_engine, "unknown")
+    user_id, headers = await a_user(db_engine, "unknown")
 
     assert code_of(await added(api_client, user_id, headers, degree_abbreviation="M.Litt")) is None
 
@@ -173,7 +150,7 @@ async def test_an_unknown_abbreviation_leaves_the_level_empty(
 async def test_a_retired_level_is_never_filled_in(
     api_client: httpx.AsyncClient, db_engine: AsyncEngine
 ) -> None:
-    user_id, headers = await an_owner(db_engine, "retired")
+    user_id, headers = await a_user(db_engine, "retired")
     await execute_sql(
         db_engine, "UPDATE degree_levels SET is_active = false WHERE slug = 'doctorate'"
     )
@@ -190,7 +167,7 @@ async def test_a_retired_level_is_never_filled_in(
 async def test_a_level_the_person_chose_is_kept(
     api_client: httpx.AsyncClient, db_engine: AsyncEngine
 ) -> None:
-    user_id, headers = await an_owner(db_engine, "chosen")
+    user_id, headers = await a_user(db_engine, "chosen")
     masters = await level_id(api_client, "masters")
 
     entry = await added(
@@ -207,7 +184,7 @@ async def test_a_level_the_person_chose_is_kept(
 async def test_an_edit_that_names_the_degree_fills_the_level(
     api_client: httpx.AsyncClient, db_engine: AsyncEngine
 ) -> None:
-    user_id, headers = await an_owner(db_engine, "edit-fill")
+    user_id, headers = await a_user(db_engine, "edit-fill")
     await added(api_client, user_id, headers)
 
     entry = await edited(api_client, user_id, headers, degree_abbreviation="PhD")
@@ -218,7 +195,7 @@ async def test_an_edit_that_names_the_degree_fills_the_level(
 async def test_a_level_that_followed_the_old_name_follows_the_new_one(
     api_client: httpx.AsyncClient, db_engine: AsyncEngine
 ) -> None:
-    user_id, headers = await an_owner(db_engine, "edit-follow")
+    user_id, headers = await a_user(db_engine, "edit-follow")
     assert code_of(await added(api_client, user_id, headers, degree_abbreviation="BSc")) == (
         "bachelors"
     )
@@ -232,7 +209,7 @@ async def test_a_level_that_followed_the_old_name_follows_the_new_one(
 async def test_a_level_that_followed_its_name_is_emptied_by_an_unknown_one(
     api_client: httpx.AsyncClient, db_engine: AsyncEngine, level_too: dict[str, None]
 ) -> None:
-    user_id, headers = await an_owner(db_engine, f"edit-unknown-{len(level_too)}")
+    user_id, headers = await a_user(db_engine, f"edit-unknown-{len(level_too)}")
     await added(api_client, user_id, headers, degree_abbreviation="BSc")
 
     entry = await edited(api_client, user_id, headers, degree_abbreviation="M.Litt", **level_too)
@@ -243,7 +220,7 @@ async def test_a_level_that_followed_its_name_is_emptied_by_an_unknown_one(
 async def test_clearing_only_the_name_keeps_the_level(
     api_client: httpx.AsyncClient, db_engine: AsyncEngine
 ) -> None:
-    user_id, headers = await an_owner(db_engine, "edit-name-only")
+    user_id, headers = await a_user(db_engine, "edit-name-only")
     await added(api_client, user_id, headers, degree_abbreviation="PhD")
 
     entry = await edited(api_client, user_id, headers, degree_abbreviation=None)
@@ -255,7 +232,7 @@ async def test_clearing_only_the_name_keeps_the_level(
 async def test_an_edit_sending_an_empty_level_keeps_the_one_its_name_gives(
     api_client: httpx.AsyncClient, db_engine: AsyncEngine
 ) -> None:
-    user_id, headers = await an_owner(db_engine, "edit-null")
+    user_id, headers = await a_user(db_engine, "edit-null")
     await added(api_client, user_id, headers, degree_abbreviation="PhD")
 
     entry = await edited(
@@ -269,7 +246,7 @@ async def test_an_edit_sending_an_empty_level_keeps_the_one_its_name_gives(
 async def test_an_edit_can_clear_the_level_and_the_name_together(
     api_client: httpx.AsyncClient, db_engine: AsyncEngine
 ) -> None:
-    user_id, headers = await an_owner(db_engine, "edit-clear")
+    user_id, headers = await a_user(db_engine, "edit-clear")
     await added(api_client, user_id, headers, degree_abbreviation="PhD")
 
     entry = await edited(
@@ -282,7 +259,7 @@ async def test_an_edit_can_clear_the_level_and_the_name_together(
 async def test_an_edit_that_touches_neither_leaves_the_level_alone(
     api_client: httpx.AsyncClient, db_engine: AsyncEngine
 ) -> None:
-    user_id, headers = await an_owner(db_engine, "edit-neither")
+    user_id, headers = await a_user(db_engine, "edit-neither")
     masters = await level_id(api_client, "masters")
     await added(api_client, user_id, headers, degree_level_id=masters, degree_abbreviation="PhD")
 
@@ -292,8 +269,8 @@ async def test_an_edit_that_touches_neither_leaves_the_level_alone(
 async def test_nobody_elses_entry_is_filled(
     api_client: httpx.AsyncClient, db_engine: AsyncEngine
 ) -> None:
-    owner, headers = await an_owner(db_engine, "victim")
-    stranger, theirs = await an_owner(db_engine, "stranger")
+    owner, headers = await a_user(db_engine, "victim")
+    stranger, theirs = await a_user(db_engine, "stranger")
     entry = await added(api_client, owner, headers)
 
     response = await api_client.patch(

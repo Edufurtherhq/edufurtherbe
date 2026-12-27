@@ -41,10 +41,11 @@ async def timestamps_from_source(connection: AsyncConnection, table: str) -> Asy
     transaction**. Outside one, each statement autocommits, a mid-write failure
     leaves the trigger disabled, and nothing puts it back.
 
-    ``DISABLE TRIGGER`` takes an ACCESS EXCLUSIVE lock and requires table
-    ownership. Both are fine for the callers that exist: the migration role owns
-    the table, the ETL runs during the cutover freeze, and provisioning holds the
-    lock for a single ``UPDATE`` with its network call already done.
+    ``DISABLE TRIGGER`` takes a SHARE ROW EXCLUSIVE lock (other writes wait, reads
+    do not) and requires table ownership. Both are fine for the callers that
+    exist: the migration role owns the table, the ETL runs during the cutover
+    freeze, and provisioning holds the lock for a single ``UPDATE`` with its
+    network call already done.
     """
     if not connection.in_transaction():
         raise RuntimeError(
