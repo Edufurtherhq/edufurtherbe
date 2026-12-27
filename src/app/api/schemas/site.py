@@ -52,7 +52,7 @@ class SiteReviewRead(BaseModel):
     @classmethod
     def from_row(cls, row: Mapping[str, Any]) -> SiteReviewRead:
         first = row["author_first_name"].strip()
-        initial = (row["author_last_initial"] or "").strip()
+        initial = row["author_last_initial"]
         offerings = row["service_offerings"]
         return cls(
             id=row["id"],

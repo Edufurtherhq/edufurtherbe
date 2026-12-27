@@ -53,12 +53,25 @@ __all__ = [
     "mentor_is_public",
     "mentor_is_published",
     "mentor_is_visible_to",
+    "mentors_where",
     "offerings",
     "session_type_is_live",
     "session_type_of",
     "taking_bookings",
     "weekly_hours",
 ]
+
+
+def mentors_where(column: Any, *rule: Any) -> Select[Any]:
+    """``column`` of each mentor's profile ``rule`` admits, for an `IN`. Its own
+    `users`, never one the statement around it joins: no correlation."""
+    return (
+        select(column)
+        .select_from(MentorProfile)
+        .join(User, User.id == MentorProfile.user_id)
+        .where(*rule)
+        .correlate(None)
+    )
 
 
 def mentor_is_public() -> list[Any]:

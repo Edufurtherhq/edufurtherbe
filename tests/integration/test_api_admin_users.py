@@ -9,7 +9,6 @@ users included.
 from __future__ import annotations
 
 import base64
-import datetime as dt
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -17,38 +16,18 @@ import httpx
 import pytest
 from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
+from tests.integration.factories import a_named_person
 from tests.integration.helpers.api_admin_credit_reads import an_admin
 from tests.integration.helpers.api_admin_credits import a_user
 
 from app.api.schemas.admin_users import PAGE_SIZE
 from app.api.schemas.common import MAX_QUERY_LENGTH, encode_cursor, encode_id_cursor
 from app.infra.db.admin_users import find_users
-from conftest import add_user, api_token, bearer
+from conftest import api_token, bearer
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
 USERS = "/api/v1/admin/users"
-
-
-async def a_person(
-    engine: AsyncEngine,
-    email: str,
-    *,
-    first: str | None = "Amara",
-    last: str | None = "Okafor",
-    role: str = "mentee",
-    deleted: bool = False,
-) -> UUID:
-    async with engine.begin() as conn:
-        return await add_user(
-            conn,
-            email.lower(),
-            first_name=first,
-            last_name=last,
-            primary_role=role,
-            timezone="UTC",
-            deleted_at=dt.datetime(2026, 1, 1, tzinfo=dt.UTC) if deleted else None,
-        )
 
 
 async def listed(
@@ -81,7 +60,7 @@ async def test_a_caller_without_a_live_grant_gets_404(
 ) -> None:
     auth = uuid4()
     await a_user(db_engine, auth, role="super_admin" if revoked else None, revoked=revoked)
-    await a_person(db_engine, "someone@example.test")
+    await a_named_person(db_engine, "someone@example.test")
 
     response = await api_client.get(USERS, headers=bearer(api_token(auth)))
 
@@ -93,7 +72,7 @@ async def test_every_live_grant_may_read(
     api_client: httpx.AsyncClient, db_engine: AsyncEngine, role: str
 ) -> None:
     headers = await an_admin(db_engine, role)
-    person = await a_person(db_engine, f"seen-{role}@example.test")
+    person = await a_named_person(db_engine, f"seen-{role}@example.test")
 
     assert ids(await listed(api_client, headers)) == [str(person)]
 
@@ -107,8 +86,10 @@ async def test_a_row_is_the_picker_shape_and_is_never_cached(
     api_client: httpx.AsyncClient, db_engine: AsyncEngine
 ) -> None:
     headers = await an_admin(db_engine)
-    mentor = await a_person(db_engine, "tolu@example.test", first="Tolu", last="Ade", role="mentor")
-    nameless = await a_person(db_engine, "zz-nameless@example.test", first=None, last=None)
+    mentor = await a_named_person(
+        db_engine, "tolu@example.test", first="Tolu", last="Ade", role="mentor"
+    )
+    nameless = await a_named_person(db_engine, "zz-nameless@example.test", first=None, last=None)
 
     response = await api_client.get(USERS, headers=headers)
 
@@ -141,11 +122,11 @@ async def test_ordered_by_name_ignoring_case_and_a_nameless_user_by_email(
     """The sort key is what the picker shows: the full name, or the email when
     there is none (a blank name counts as none)."""
     headers = await an_admin(db_engine)
-    zainab = await a_person(db_engine, "a-zainab@example.test", first="Zainab", last="Bello")
-    ada = await a_person(db_engine, "z-ada@example.test", first="ada", last="Obi")
-    by_email = await a_person(db_engine, "musa@example.test", first=None, last=None)
-    blank = await a_person(db_engine, "bisi@example.test", first="  ", last=None)
-    only_last = await a_person(db_engine, "x@example.test", first=None, last="Chukwu")
+    zainab = await a_named_person(db_engine, "a-zainab@example.test", first="Zainab", last="Bello")
+    ada = await a_named_person(db_engine, "z-ada@example.test", first="ada", last="Obi")
+    by_email = await a_named_person(db_engine, "musa@example.test", first=None, last=None)
+    blank = await a_named_person(db_engine, "bisi@example.test", first="  ", last=None)
+    only_last = await a_named_person(db_engine, "x@example.test", first=None, last="Chukwu")
 
     rows = await listed(api_client, headers)
 
@@ -158,8 +139,8 @@ async def test_names_differing_only_in_case_tie_and_fall_back_to_the_id(
     """Case is ignored whatever the database collation: a linguistic one puts
     "kemi" before "Kemi", so without the lowercasing the newer would lead."""
     headers = await an_admin(db_engine)
-    upper = await a_person(db_engine, "k1@example.test", first="Kemi", last="Ojo")
-    lower = await a_person(db_engine, "k2@example.test", first="kemi", last="ojo")
+    upper = await a_named_person(db_engine, "k1@example.test", first="Kemi", last="Ojo")
+    lower = await a_named_person(db_engine, "k2@example.test", first="kemi", last="ojo")
 
     assert ids(await listed(api_client, headers)) == [str(u) for u in sorted((upper, lower))]
 
@@ -190,8 +171,8 @@ async def test_a_deleted_account_is_never_listed(
     api_client: httpx.AsyncClient, db_engine: AsyncEngine
 ) -> None:
     headers = await an_admin(db_engine)
-    kept = await a_person(db_engine, "kept@example.test")
-    await a_person(db_engine, "gone@example.test", deleted=True)
+    kept = await a_named_person(db_engine, "kept@example.test")
+    await a_named_person(db_engine, "gone@example.test", deleted=True)
 
     assert ids(await listed(api_client, headers)) == [str(kept)]
     assert ids(await listed(api_client, headers, q="gone")) == []
@@ -205,8 +186,8 @@ async def test_the_role_filter_reads_the_primary_role(
 ) -> None:
     headers = await an_admin(db_engine)
     people = {
-        "e": await a_person(db_engine, "e@example.test", first="Ebere", role="mentee"),
-        "m": await a_person(db_engine, "m@example.test", first="Musa", role="mentor"),
+        "e": await a_named_person(db_engine, "e@example.test", first="Ebere", role="mentee"),
+        "m": await a_named_person(db_engine, "m@example.test", first="Musa", role="mentor"),
     }
 
     rows = await listed(api_client, headers, role=role)
@@ -218,8 +199,8 @@ async def test_no_role_is_everyone_and_an_unknown_role_is_a_422(
     api_client: httpx.AsyncClient, db_engine: AsyncEngine
 ) -> None:
     headers = await an_admin(db_engine)
-    await a_person(db_engine, "e@example.test", role="mentee")
-    await a_person(db_engine, "m@example.test", role="mentor")
+    await a_named_person(db_engine, "e@example.test", role="mentee")
+    await a_named_person(db_engine, "m@example.test", role="mentor")
 
     assert len(await listed(api_client, headers)) == 2
     response = await api_client.get(USERS, params={"role": "admin"}, headers=headers)
@@ -236,8 +217,8 @@ async def test_q_matches_email_first_last_and_full_name_in_any_case(
     api_client: httpx.AsyncClient, db_engine: AsyncEngine, q: str
 ) -> None:
     headers = await an_admin(db_engine)
-    found = await a_person(db_engine, "amara.find@example.test", first="Zainab", last="Bello")
-    await a_person(db_engine, "other@example.test", first="Chidi", last="Eze")
+    found = await a_named_person(db_engine, "amara.find@example.test", first="Zainab", last="Bello")
+    await a_named_person(db_engine, "other@example.test", first="Chidi", last="Eze")
 
     assert ids(await listed(api_client, headers, q=q)) == [str(found)]
 
@@ -246,8 +227,8 @@ async def test_like_wildcards_are_literal(
     api_client: httpx.AsyncClient, db_engine: AsyncEngine
 ) -> None:
     headers = await an_admin(db_engine)
-    await a_person(db_engine, "wild@example.test", first="Ngozi", last="Eze")
-    percent = await a_person(db_engine, "100%sure@example.test", first="Ola", last="Ade")
+    await a_named_person(db_engine, "wild@example.test", first="Ngozi", last="Eze")
+    percent = await a_named_person(db_engine, "100%sure@example.test", first="Ola", last="Ade")
 
     assert await listed(api_client, headers, q="ng_zi") == []
     assert ids(await listed(api_client, headers, q="%")) == [str(percent)]
@@ -258,8 +239,8 @@ async def test_a_blank_q_is_no_filter(
     api_client: httpx.AsyncClient, db_engine: AsyncEngine
 ) -> None:
     headers = await an_admin(db_engine)
-    await a_person(db_engine, "one@example.test", first="One")
-    await a_person(db_engine, "two@example.test", first="Two")
+    await a_named_person(db_engine, "one@example.test", first="One")
+    await a_named_person(db_engine, "two@example.test", first="Two")
 
     assert len(await listed(api_client, headers, q="   ")) == 2
     assert len(await listed(api_client, headers, q="")) == 2
@@ -267,8 +248,8 @@ async def test_a_blank_q_is_no_filter(
 
 async def test_q_and_role_combine(api_client: httpx.AsyncClient, db_engine: AsyncEngine) -> None:
     headers = await an_admin(db_engine)
-    mentor = await a_person(db_engine, "ada.m@example.test", first="Ada", role="mentor")
-    await a_person(db_engine, "ada.e@example.test", first="Ada", role="mentee")
+    mentor = await a_named_person(db_engine, "ada.m@example.test", first="Ada", role="mentor")
+    await a_named_person(db_engine, "ada.e@example.test", first="Ada", role="mentee")
 
     assert ids(await listed(api_client, headers, q="ada", role="mentor")) == [str(mentor)]
 
@@ -286,15 +267,15 @@ async def test_pages_walk_every_user_once_in_order(
     in order, nothing repeated or skipped; a tie falls back to the id."""
     headers = await an_admin(db_engine)
     nameless = [
-        await a_person(db_engine, f"nameless{n:02}@example.test", first=None, last=None)
+        await a_named_person(db_engine, f"nameless{n:02}@example.test", first=None, last=None)
         for n in range(15)
     ]
     named = [
-        await a_person(db_engine, f"p{n}@example.test", first=f"Person{n:02}", last=None)
+        await a_named_person(db_engine, f"p{n}@example.test", first=f"Person{n:02}", last=None)
         for n in range(15)
     ]
     same = [
-        await a_person(db_engine, f"same{n}@example.test", first="Same", last="Name")
+        await a_named_person(db_engine, f"same{n}@example.test", first="Same", last="Name")
         for n in range(15)
     ]
 
@@ -324,7 +305,7 @@ async def test_a_bad_cursor_is_a_422(
     """Never page one again: a token that is not ours, one naming no user, and
     one carrying a sort key as other lists' cursors do, even for a real user."""
     headers = await an_admin(db_engine)
-    someone = await a_person(db_engine, "amara@example.test")
+    someone = await a_named_person(db_engine, "amara@example.test")
     cursor = {
         "garbage": "not-a-cursor",
         "naming-nobody": encode_id_cursor(UUID("00000000-0000-7000-8000-000000000000")),
@@ -344,7 +325,7 @@ async def test_the_cursor_carries_no_name_or_address(
     headers = await an_admin(db_engine)
     last = None
     for n in range(PAGE_SIZE + 1):
-        last = await a_person(db_engine, f"zed{n:02}@example.test", first=None, last=None)
+        last = await a_named_person(db_engine, f"zed{n:02}@example.test", first=None, last=None)
     page = (await api_client.get(USERS, headers=headers)).json()
 
     raw = base64.urlsafe_b64decode(page["next_cursor"]).decode()

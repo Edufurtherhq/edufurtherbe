@@ -15,7 +15,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.factories import (
     a_review,
-    add_session,
+    a_reviewed_session,
     add_session_type,
     make_public_mentor,
 )
@@ -320,18 +320,6 @@ async def test_a_deleted_reviewer_stays_listed_without_their_identity(
     assert row["author_deleted"] is True
     assert row["author_first_name"] is None
     assert row["author_last_initial"] is None
-
-
-async def a_reviewed_session(
-    engine: AsyncEngine, review: UUID, *, mentor: UUID, mentee: UUID
-) -> UUID:
-    """Attach a completed session to a review, as a written one has."""
-    session_id = await add_session(engine, mentor, mentee=mentee, participant=False)
-    async with engine.begin() as conn:
-        await conn.execute(
-            text("UPDATE reviews SET session_id = :s WHERE id = :r"), {"s": session_id, "r": review}
-        )
-    return UUID(str(session_id))
 
 
 async def test_a_live_reviewers_session_is_named(

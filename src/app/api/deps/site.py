@@ -13,13 +13,15 @@ from fastapi import Depends, Query, Request
 from app.api.deps.core import SessionDep, _configured
 from app.api.deps.public_pages import KeptPage, KeptPages, now, within_public_budget
 from app.api.schemas.site import SiteReviewRead, SiteStatsRead
-from app.infra.db.site_reviews import site_reviews
+from app.infra.db.site_reviews import SITE_QUOTE_LENGTH, SITE_QUOTE_MIN_VALUE, site_reviews
 from app.infra.db.site_stats import site_stats
 
 __all__ = [
     "DEFAULT_SITE_REVIEWS",
     "MAX_SITE_REVIEWS",
     "SITE_PAGE_SECONDS",
+    "SITE_QUOTE_LENGTH",
+    "SITE_QUOTE_MIN_VALUE",
     "SITE_READS_PER_MINUTE",
     "SiteReviewsDep",
     "SiteStatsDep",

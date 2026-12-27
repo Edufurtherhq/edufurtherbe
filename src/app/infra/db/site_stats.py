@@ -26,25 +26,16 @@ from app.infra.db.models.mentoring import MentorProfile
 from app.infra.db.models.sessions import Session
 from app.infra.db.models.user import User
 from app.infra.db.predicates import education_live
+from app.infra.db.public_visibility import mentors_where
 from app.infra.db.session_stats import held_figures
 from app.infra.db.wrap_figures import REVIEWS_SINCE, counted, over_sessions
 from app.infra.db.wrap_platform import mentee_countries
 
-__all__ = ["public_mentors", "site_stats"]
+__all__ = ["site_stats"]
 
 
 def _members() -> Any:
     return select(func.count()).select_from(User).where(counted_and_live(User))
-
-
-def public_mentors(column: Any) -> Any:
-    """``column`` of each mentor's profile a stranger may open."""
-    return (
-        select(column)
-        .select_from(MentorProfile)
-        .join(User, User.id == MentorProfile.user_id)
-        .where(*counted_public_mentor())
-    )
 
 
 def _universities() -> Any:
@@ -56,7 +47,9 @@ def _universities() -> Any:
         .where(
             VISIBLE,
             education_live(),
-            EducationEntry.user_id.in_(public_mentors(MentorProfile.user_id)),
+            EducationEntry.user_id.in_(
+                mentors_where(MentorProfile.user_id, *counted_public_mentor())
+            ),
         )
     )
 
@@ -75,8 +68,9 @@ async def site_stats(session: AsyncSession, now: dt.datetime) -> dict[str, Any]:
             select(
                 _members().scalar_subquery(),
                 _universities().scalar_subquery(),
-                public_mentors(
-                    func.count(MentorProfile.primary_study_country_id.distinct())
+                mentors_where(
+                    func.count(MentorProfile.primary_study_country_id.distinct()),
+                    *counted_public_mentor(),
                 ).scalar_subquery(),
                 reviews_written(ever),
                 average_rating(ever),
