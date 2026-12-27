@@ -19,7 +19,7 @@ from app.api.deps.core import within_window
 from app.domain.analytics import TabCache
 from app.domain.rate_limits import SlidingWindow, retry_after_seconds
 
-__all__ = ["KeptPage", "KeptPages", "within_public_budget"]
+__all__ = ["KeptPage", "KeptPages", "now", "within_public_budget"]
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +49,11 @@ class KeptPage[T]:
         return self.page
 
 
+def now() -> dt.datetime:
+    """This moment, UTC: the one clock a page's age and its figures share."""
+    return dt.datetime.now(dt.UTC)
+
+
 class KeptPages:
     """One app's kept pages. **One build at a time**: whoever arrives while a
     page is being built waits for that copy, so a burst at the moment one
@@ -63,25 +68,25 @@ class KeptPages:
         key: tuple[object, ...],
         build: Callable[[], Awaitable[T]],
         *,
-        clock: Callable[[], dt.datetime],
         seconds: int,
     ) -> KeptPage[T]:
         """``key``'s page as kept, else from ``build`` and kept ``seconds``."""
-        kept: KeptPage[T] | None = self._kept(key, clock())
+        kept: KeptPage[T] | None = self._kept(key)
         if kept is not None:
             return kept
         async with self._building:
-            kept = self._kept(key, clock())
+            kept = self._kept(key)
             if kept is not None:
                 return kept
             page = await build()
-            now, keep_for = clock(), dt.timedelta(seconds=seconds)
-            self._cache.put(key, (page, now + keep_for), now, keep_for=keep_for)
+            built_at, keep_for = now(), dt.timedelta(seconds=seconds)
+            self._cache.put(key, (page, built_at + keep_for), built_at, keep_for=keep_for)
             return KeptPage(page, seconds)
 
-    def _kept[T](self, key: tuple[object, ...], now: dt.datetime) -> KeptPage[T] | None:
-        kept = self._cache.get(key, now)
+    def _kept[T](self, key: tuple[object, ...]) -> KeptPage[T] | None:
+        moment = now()
+        kept = self._cache.get(key, moment)
         if not isinstance(kept, tuple):
             return None
         page, until = kept
-        return KeptPage(page, retry_after_seconds((until - now).total_seconds()))
+        return KeptPage(page, retry_after_seconds((until - moment).total_seconds()))

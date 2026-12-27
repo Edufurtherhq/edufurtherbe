@@ -28,7 +28,7 @@ from tests.integration.helpers.api_preview_swap import previewing
 from tests.integration.helpers.api_wraps import move, switch
 from tests.integration.helpers.wrap_edition_script import APP, call
 
-from app.api.deps import wraps as wraps_deps
+from app.api.deps import public_pages
 from app.api.deps.public_pages import KeptPages
 from app.core.config import Settings
 from app.domain.rate_limits import SlidingWindow
@@ -471,7 +471,7 @@ async def test_a_kept_page_says_only_the_time_it_has_left(
     await a_platform(db_engine, day)
     start_at = dt.datetime(2030, 1, 1, tzinfo=dt.UTC)
     clock = [start_at]
-    monkeypatch.setattr(wraps_deps, "_now", lambda: clock[0])
+    monkeypatch.setattr(public_pages, "now", lambda: clock[0])
 
     async with app_client(db_engine) as client:
         fresh = await client.get(f"{BASE}/public/{day.year}")

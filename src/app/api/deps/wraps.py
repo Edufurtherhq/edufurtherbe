@@ -16,7 +16,6 @@ edition still in preview, and writes nothing (the central read-only guard).
 from __future__ import annotations
 
 import dataclasses
-import datetime as dt
 import json
 import logging
 from dataclasses import dataclass
@@ -32,7 +31,7 @@ from app.api.deps.core import (
     _configured,
     in_preview,
 )
-from app.api.deps.public_pages import KeptPage, KeptPages, within_public_budget
+from app.api.deps.public_pages import KeptPage, KeptPages, now, within_public_budget
 from app.api.schemas.wrap_platform import PlatformWrapRead
 from app.api.schemas.wraps import (
     WrapGoalsWrite,
@@ -106,10 +105,6 @@ def _platform_on(request: Request) -> bool:
     return _configured(request).platform_wrap_enabled
 
 
-def _now() -> dt.datetime:
-    return dt.datetime.now(dt.UTC)
-
-
 async def current_wraps(
     request: Request, user: CurrentUserDep, session: SessionDep
 ) -> WrapsCurrentRead:
@@ -125,7 +120,7 @@ async def current_wraps(
         base,
         kinds=frozenset(kinds),
         in_preview=in_preview(request),
-        now=_now(),
+        now=now(),
     )
     return WrapsCurrentRead.model_validate({"editions": editions})
 
@@ -148,7 +143,7 @@ async def own_letter(
     base = _app_url(request)
     if base is None:
         raise NotFoundError(NO_SUCH_ENDPOINT)
-    letter = await letter_for(session, key, user["id"], in_preview=in_preview(request), now=_now())
+    letter = await letter_for(session, key, user["id"], in_preview=in_preview(request), now=now())
     if letter is None:
         raise NotFoundError(NO_LETTER)
     return OwnLetter(letter, base)
@@ -222,7 +217,7 @@ async def patched_state(
         last_scene_key=body.last_scene_key,
         quiz=quiz,
         banner_dismissed=bool(body.banner_dismissed),
-        now=_now(),
+        now=now(),
     )
     return await _answer(session, own, row)
 
@@ -239,7 +234,7 @@ async def goals_set(body: WrapGoalsWrite, own: OwnLetterDep, session: SessionDep
         goals = check_goals(body.model_dump())
     except WrapRuleError as exc:
         raise ValidationError(str(exc)) from exc
-    row = await set_goals(session, own.letter, goals, now=_now())
+    row = await set_goals(session, own.letter, goals, now=now())
     if row is None:
         raise WrapLetterSealedError("the letter is sealed")
     return await _answer(session, own, row)
@@ -252,7 +247,7 @@ async def sealed(own: OwnLetterDep, session: SessionDep) -> WrapStateRead:
     """Seal the letter, once: `404` with sealing switched off."""
     if not own.letter.flags["seal"]:
         raise NotFoundError(NO_SUCH_ENDPOINT)
-    row = await seal_letter(session, own.letter, now=_now())
+    row = await seal_letter(session, own.letter, now=now())
     return await _answer(session, own, row)
 
 
@@ -329,7 +324,7 @@ async def public_platform_wrap(
         )
 
     pages: KeptPages = request.app.state.platform_wrap_public_pages
-    return await pages.page(key, build, clock=_now, seconds=PUBLIC_WRAP_SECONDS)
+    return await pages.page(key, build, seconds=PUBLIC_WRAP_SECONDS)
 
 
 PublicPlatformWrapDep = Annotated[KeptPage[PlatformWrapRead], Depends(public_platform_wrap)]
