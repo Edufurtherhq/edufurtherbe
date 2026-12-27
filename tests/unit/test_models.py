@@ -171,6 +171,8 @@ EXPECTED_MODELS = {
     "MentorWrapOverride",
     # Each address's latest marketing email choice (decision 382).
     "MarketingChoiceRecord",
+    # Requests from the public site's forms (PRD 36).
+    "SiteRequest",
 }
 
 TIMESTAMP_COLUMNS = ("created_at", "updated_at")
@@ -217,6 +219,8 @@ APPEND_ONLY = frozenset(
         # A dismissed notice is the fact that someone closed it, then; a repeat
         # keeps the first time and nothing edits it.
         "UserDismissedNotice",
+        # A form somebody sent from the public site is what they wrote then.
+        "SiteRequest",
     }
 )
 

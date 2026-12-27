@@ -88,6 +88,7 @@ from app.infra.db.models.sessions import (
     SessionTypeBookingConfig,
     SessionTypeStage,
 )
+from app.infra.db.models.site_requests import SiteRequest
 from app.infra.db.models.suggestions import SessionSuggestion
 from app.infra.db.models.thank_you_videos import ThankYouVideoInvite
 from app.infra.db.models.user import (
@@ -180,6 +181,7 @@ __all__ = [
     "SessionTypeQuestionOption",
     "SessionTypeSchedulingWindow",
     "SessionTypeStage",
+    "SiteRequest",
     "ThankYouVideoInvite",
     "User",
     "UserActivityDay",
