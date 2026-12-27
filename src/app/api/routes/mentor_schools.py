@@ -9,10 +9,11 @@ for every viewer, so a signed-in visitor still reads it from a shared cache.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Response, status
+from fastapi import APIRouter, Response
 
 from app.api.deps import MentorSchoolsDep
 from app.api.deps.mentors import DEFAULT_SCHOOLS, MAX_SCHOOLS
+from app.api.errors import limit_refused
 from app.api.schemas.common import Page
 from app.api.schemas.mentors import MentorSchoolRead
 
@@ -40,11 +41,7 @@ router = APIRouter(prefix="/api/v1", tags=["public"])
         f"`limit` is {DEFAULT_SCHOOLS} by default, 1 to {MAX_SCHOOLS}. "
         "`next_cursor` is always `null`; an empty `data` is a real answer."
     ),
-    responses={
-        status.HTTP_422_UNPROCESSABLE_CONTENT: {
-            "description": f"`limit` is not a whole number from 1 to {MAX_SCHOOLS}."
-        }
-    },
+    responses=limit_refused(MAX_SCHOOLS),
 )
 async def read_mentor_schools(
     schools: MentorSchoolsDep, response: Response

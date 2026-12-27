@@ -212,6 +212,15 @@ def rate_limited(reason: str) -> dict[int | str, dict[str, Any]]:
     }
 
 
+def limit_refused(most: int) -> dict[int | str, dict[str, Any]]:
+    """The `422` of a list whose `limit` runs from 1 to ``most``."""
+    return {
+        status.HTTP_422_UNPROCESSABLE_CONTENT: {
+            "description": f"`limit` is not a whole number from 1 to {most}."
+        }
+    }
+
+
 TYPE_BY_ERROR: dict[type[AppError], str] = {
     AccountExistsError: "/problems/account-exists",
     InviteForNewAccountsError: "/problems/invite-for-new-accounts",

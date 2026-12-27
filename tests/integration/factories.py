@@ -788,3 +788,37 @@ async def set_origin(engine: AsyncEngine, user: UUID, code: str) -> None:
             ),
             {"u": user, "c": code},
         )
+
+
+async def a_named_person(
+    engine: AsyncEngine,
+    email: str,
+    *,
+    first: str | None = "Amara",
+    last: str | None = "Okafor",
+    role: str = "mentee",
+    deleted: bool = False,
+) -> UUID:
+    """A plain account, by the names a screen shows."""
+    async with engine.begin() as conn:
+        return await add_user(
+            conn,
+            email.lower(),
+            first_name=first,
+            last_name=last,
+            primary_role=role,
+            timezone="UTC",
+            deleted_at=dt.datetime(2026, 1, 1, tzinfo=dt.UTC) if deleted else None,
+        )
+
+
+async def a_reviewed_session(
+    engine: AsyncEngine, review: UUID, *, mentor: UUID, mentee: UUID
+) -> UUID:
+    """Attach a completed session to a review, as a written one has."""
+    session_id = await add_session(engine, mentor, mentee=mentee, participant=False)
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE reviews SET session_id = :s WHERE id = :r"), {"s": session_id, "r": review}
+        )
+    return UUID(str(session_id))

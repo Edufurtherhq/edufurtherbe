@@ -32,6 +32,7 @@ import re
 from functools import lru_cache
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
+from uuid import UUID
 
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
@@ -584,7 +585,11 @@ class Settings(BaseSettings):
         return value
 
     @field_validator(
-        "cors_origins", "thank_you_review_emails", "nonprod_allowed_recipients", mode="before"
+        "cors_origins",
+        "thank_you_review_emails",
+        "nonprod_allowed_recipients",
+        "site_review_hidden_ids",
+        mode="before",
     )
     @classmethod
     def accept_json_or_a_comma_separated_list(cls, value: object) -> object:
@@ -1232,6 +1237,11 @@ class Settings(BaseSettings):
         ge=1,
         le=100_000,
         validation_alias=env_key("platform_wrap_public_per_minute"),
+    )
+    #: Reviews the public site must not quote (PRD 36): comma-separated review
+    #: ids. Each stays published on its mentor's profile.
+    site_review_hidden_ids: Annotated[list[UUID], NoDecode] = Field(
+        default_factory=list, validation_alias=env_key("site_review_hidden_ids")
     )
 
     @field_validator(

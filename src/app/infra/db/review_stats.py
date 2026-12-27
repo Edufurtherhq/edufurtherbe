@@ -81,6 +81,7 @@ __all__ = [
     "published",
     "review_value",
     "window_summary",
+    "words_between",
 ]
 
 #: The top of each scale, which is what a percentage divides by. Register
@@ -167,6 +168,12 @@ def review_value() -> Any:
     the figure it adds up to cannot disagree.
     """
     return func.coalesce(Review.overall_rating, Review.valuable_rating)
+
+
+def words_between(bounds: tuple[int, int]) -> Any:
+    """The public words are this long, padding not counted: what makes a review
+    quotable. Each place that quotes has its own bounds."""
+    return func.char_length(func.btrim(Review.public_review)).between(*bounds)
 
 
 def _session_value() -> Any:

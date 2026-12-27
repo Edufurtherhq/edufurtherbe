@@ -40,7 +40,7 @@ from app.infra.db.models.sessions import Session
 from app.infra.db.models.user import User, UserProfile
 from app.infra.db.models.wraps import WrapEdition
 from app.infra.db.predicates import application_approved, blank
-from app.infra.db.public_visibility import mentor_exists, mentor_is_public
+from app.infra.db.public_visibility import mentor_exists, mentor_is_public, mentors_where
 from app.infra.db.review_stats import published
 from app.infra.db.wrap_editions import edition_by_key
 from app.infra.db.wrap_figures import counted, held_rows, offerings, over_sessions, zone_of
@@ -276,13 +276,7 @@ def _quotable(*, public: bool) -> list[Any]:
     is about, a mentor still there (`mentor_exists`); on the public link,
     one whose profile is public (`mentor_is_public`)."""
     rule = mentor_is_public() if public else mentor_exists()
-    # Its own `users`, never the reviewer's the quote joins: no correlation.
-    mentors = (
-        select(MentorProfile.user_id)
-        .join(User, User.id == MentorProfile.user_id)
-        .where(*rule)
-        .correlate(None)
-    )
+    mentors = mentors_where(MentorProfile.user_id, *rule)
     return [published(Review.reviewed_for), Review.reviewed_for.in_(mentors)]
 
 

@@ -1,12 +1,15 @@
-"""What the public site reads (PRD 36): counts, never a person."""
+"""What the public site reads (PRD 36): counts, and quotes already public."""
 
 from __future__ import annotations
 
 import datetime as dt
+from collections.abc import Mapping
+from typing import Any
+from uuid import UUID
 
 from pydantic import BaseModel, Field
 
-__all__ = ["SiteStatsRead"]
+__all__ = ["SiteReviewRead", "SiteStatsRead"]
 
 
 class SiteStatsRead(BaseModel):
@@ -30,3 +33,33 @@ class SiteStatsRead(BaseModel):
         description="Primary study countries of approved, listed mentors, each once."
     )
     as_of: dt.datetime = Field(description="When these were counted.")
+
+
+class SiteReviewRead(BaseModel):
+    """One quote. **Never a surname**: the author is a first name and at most
+    an initial, as on every review the public can read."""
+
+    id: UUID
+    quote: str = Field(description="The review's public words, whole.")
+    author: str = Field(description='"Racheal A.", or the first name alone.')
+    mentor_first_name: str
+    mentor_handle: str = Field(description="For the mentor's public profile link.")
+    mentor_institution: str | None = Field(description="Their highest qualification's school.")
+    topic: str | None = Field(
+        description="The first service offering the session was about; null when it had none."
+    )
+
+    @classmethod
+    def from_row(cls, row: Mapping[str, Any]) -> SiteReviewRead:
+        first = row["author_first_name"].strip()
+        initial = row["author_last_initial"]
+        offerings = row["service_offerings"]
+        return cls(
+            id=row["id"],
+            quote=row["quote"],
+            author=f"{first} {initial}." if initial else first,
+            mentor_first_name=row["mentor_first_name"].strip(),
+            mentor_handle=row["mentor_handle"],
+            mentor_institution=row["mentor_institution"],
+            topic=offerings[0]["display_name"] if offerings else None,
+        )
