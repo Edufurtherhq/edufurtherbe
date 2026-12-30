@@ -6,10 +6,18 @@ from collections.abc import Mapping
 
 from app.domain.enums import SiteRequestKind
 
-__all__ = ["PARTNERSHIP_KINDS", "request_details", "request_title"]
+__all__ = ["KEPT_DAYS", "PARTNERSHIP_KINDS", "request_details", "request_title"]
 
 #: The forms the partnerships inbox answers; support answers every other.
 PARTNERSHIP_KINDS = frozenset({SiteRequestKind.PARTNER})
+
+#: How long a form is kept before the daily job deletes it. A nomination holds
+#: the details of somebody who did not send it, so it goes soonest.
+KEPT_DAYS: Mapping[SiteRequestKind, int] = {
+    SiteRequestKind.PARTNER: 180,
+    SiteRequestKind.NOMINATION: 90,
+    SiteRequestKind.PAID_INTEREST: 180,
+}
 
 #: Each answer's label, in the order the email lists them. The stored payload
 #: is `jsonb`, which keeps no order of its own.
