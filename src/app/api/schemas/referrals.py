@@ -3,10 +3,9 @@
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.api.schemas.common import StoredEmail
-from app.domain.emails import normalise_email
+from app.api.schemas.common import StoredEmail, WrittenEmail
 from app.domain.referrals import (
     HANDLE_MAX_LENGTH,
     HANDLE_MIN_LENGTH,
@@ -20,20 +19,12 @@ class ReferralWrite(BaseModel):
     """Sending an invite.
 
     ``invitee_email`` is optional: a shared link has no addressee, and the code
-    is what attributes an arrival either way. When present it is lowercased
-    here, matching ``NormalisedEmail`` — the column carries a lowercase CHECK
-    and normalising in the handler is the version that works until somebody
-    adds a second route.
+    is what attributes an arrival either way.
     """
 
     model_config = ConfigDict(extra="forbid")
 
-    invitee_email: EmailStr | None = None
-
-    @field_validator("invitee_email")
-    @classmethod
-    def normalise(cls, value: str | None) -> str | None:
-        return normalise_email(value) if value else None
+    invitee_email: WrittenEmail | None = None
 
 
 class ReferralClaim(BaseModel):

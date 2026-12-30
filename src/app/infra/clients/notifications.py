@@ -39,7 +39,7 @@ from typing import Any
 
 import httpx
 
-from app.core.config import EMAILIT, LOOPS, ZERNIO, Settings, env_key, split_template
+from app.core.config import EMAILIT, LOOPS, ZERNIO, Settings, env_key, split_template, unset_names
 from app.core.errors import AppError, ConfigurationError
 from app.domain.email_lines import LINE_VARIABLES
 from app.domain.email_registry import READ_BY_ADMINS
@@ -69,7 +69,9 @@ __all__ = [
     "ZernioNotifier",
     "email_bcc_gaps",
     "escaped_variables",
+    "site_requests_gaps",
     "template_for",
+    "template_gap",
     "template_route",
     "template_variables",
 ]
@@ -86,13 +88,14 @@ logger = logging.getLogger(__name__)
 #: template uses solely where Loops treats the value as text and escapes it
 #: itself, the subject, its ``<title>`` and the preview text (rendered
 #: 2026-11-18). Escaping one of those here would show ``&amp;`` in an inbox.
-#: ``emailSubject`` is the backend's subject line and goes nowhere else. A
+#: ``emailSubject`` is the backend's subject line and goes nowhere else;
+#: ``requestTitle`` is a site form's whole subject (PRD 36), and no more. A
 #: variable also used in the body stays escaped even where a subject or
 #: preview shows it (``emailHeading`` is the preview text; ``mentorName`` is in
 #: a subject), so an ``&``, ``<``, ``>`` or ``"`` there (a name, or an admin's
 #: heading such as "Q&A") reads as its entity in the inbox: the body is where a
 #: value becomes a link, and a cosmetic slip is the price.
-PLAIN_TEXT_VARIABLES = frozenset({LINE_VARIABLES[EmailLine.SUBJECT]})
+PLAIN_TEXT_VARIABLES = frozenset({LINE_VARIABLES[EmailLine.SUBJECT], "requestTitle"})
 
 
 def escaped_variables(variables: Mapping[str, str], *, line_breaks: bool = False) -> dict[str, str]:
@@ -184,6 +187,16 @@ def template_route(
 def template_for(settings: Settings, notification: Notification, channel: Channel) -> str:
     """The provider's id for this message (`template_route` without the sender)."""
     return template_route(settings, notification, channel).id
+
+
+def template_gap(settings: Settings, notification: Notification) -> str | None:
+    """Why this email has no usable template, or ``None`` when it has one: the
+    send's own rule (`template_route`), asked before anything is queued."""
+    try:
+        template_route(settings, notification, Channel.EMAIL)
+    except ConfigurationError as exc:
+        return str(exc)
+    return None
 
 
 def _variables(
@@ -567,6 +580,18 @@ def notifier_for(settings: Settings) -> EmailNotifier | NullNotifier:
     `NullNotifier` that records what it would have sent. The one place either
     is built."""
     return live_notifier(settings) or NullNotifier()
+
+
+def site_requests_gaps(settings: Settings) -> list[str]:
+    """Why the public site's forms, switched on, would reach nobody (PRD 36);
+    empty when off or ready. Checked by the web app at start-up in every
+    environment: a form answers ``202`` whatever happens to its email, so
+    nothing else would say."""
+    if not settings.site_requests_enabled:
+        return []
+    gaps = unset_names(settings, ("partnerships_inbox", "support_inbox"))
+    template = template_gap(settings, Notification.SITE_REQUEST_RECEIVED)
+    return gaps if template is None else [*gaps, template]
 
 
 def email_bcc_gaps(settings: Settings) -> list[str]:

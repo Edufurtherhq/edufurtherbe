@@ -17,6 +17,7 @@ from tests.integration.factories import (
     token_for,
 )
 
+from app.core.config import Settings
 from app.infra.db.outbox import drain
 from conftest import add_user, api_token, bearer, fund
 
@@ -112,8 +113,17 @@ async def queued(engine: AsyncEngine, session_id: str) -> list[dict[str, Any]]:
     return [dict(row) for row in rows]
 
 
-async def sweep(engine: AsyncEngine, notifier: Any) -> dict[str, int]:
+async def sweep(
+    engine: AsyncEngine,
+    notifier: Any,
+    *,
+    settings: Settings | None = None,
+    now: dt.datetime | None = None,
+) -> dict[str, int]:
+    """One run of the outbox drain, committed; what it did, by outcome."""
     async with async_sessionmaker(engine, expire_on_commit=False)() as session:
-        counts = await drain(session, notifier=notifier, now=dt.datetime.now(dt.UTC))
+        counts = await drain(
+            session, notifier=notifier, now=now or dt.datetime.now(dt.UTC), settings=settings
+        )
         await session.commit()
     return counts

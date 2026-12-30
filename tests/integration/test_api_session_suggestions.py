@@ -19,11 +19,13 @@ from uuid import UUID
 
 import httpx
 import pytest
+from pydantic import SecretStr
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 from tests.integration.factories import until_blocked
 from tests.integration.helpers.api_booking import a_mentee
 from tests.integration.helpers.api_credit_refunds import balance_of
+from tests.integration.helpers.api_notifications import Recorder, sweep
 from tests.integration.helpers.api_session_reminders import wire
 from tests.integration.helpers.api_session_suggestions import (
     another_slot,
@@ -543,33 +545,12 @@ async def test_the_locked_recheck_counts_the_offerings_break(
     assert after_break is False
 
 
-class Recorder:
-    """A notifier that sends nothing and remembers what it was asked to send."""
-
-    def __init__(self) -> None:
-        self.sent: list[str] = []
-
-    def send(self, **kwargs: Any) -> None:
-        self.sent.append(str(kwargs["notification"]))
-
-
 async def drained(engine: AsyncEngine, migrated_database: str) -> list[str]:
-    from pydantic import SecretStr
-    from sqlalchemy.ext.asyncio import AsyncSession
-
-    from app.core.config import Settings
-    from app.infra.db.outbox import drain
-
+    """The names of what one run of the drain sends."""
     notifier = Recorder()
-    async with AsyncSession(engine) as session:
-        await drain(
-            session,
-            notifier=notifier,
-            now=dt.datetime.now(dt.UTC),
-            settings=Settings(_env_file=None, database_url=SecretStr(migrated_database)),
-        )
-        await session.commit()
-    return notifier.sent
+    configured = Settings(_env_file=None, database_url=SecretStr(migrated_database))
+    await sweep(engine, notifier, settings=configured)
+    return [str(message["notification"]) for message in notifier.sent]
 
 
 async def test_the_drain_sends_a_reminder_for_an_open_offer(

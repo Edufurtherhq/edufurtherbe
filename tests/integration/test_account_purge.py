@@ -108,6 +108,8 @@ async def test_a_due_account_is_purged_and_its_history_kept_unnamed(
         db_engine, "SELECT count(*) AS n FROM mentee_goal_schools WHERE school_name_raw = 'UofT'"
     )
     assert schools["n"] == 0
+    # So do the forms it sent from the public site (PRD 36).
+    assert await count(db_engine, "site_requests", "contact_email", "purge-due@example.test") == 0
     # The address's marketing choice goes with its Emailit contact (decision 382).
     assert await choices_for(db_engine, "purge-due@example.test") == 0
     row = await one(

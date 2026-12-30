@@ -22,6 +22,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.config import Settings, get_settings
 from app.core.errors import ConfigurationError, UpstreamError
+from app.domain.text import one_line
 from app.infra.clients.posthog_admin import PostHogAdmin, posthog_admin_for
 from app.infra.db.engine import create_session_factory, database_engine
 from app.infra.etl.cli import EXIT_OK, EXIT_REFUSED
@@ -67,7 +68,7 @@ def run(apply: bool, admin: PostHogAdmin | None = None) -> int:
         done = ", ".join(f"{kind} {n}" for kind, n in sorted(written.items())) or "nothing"
         print(f"written before the failure: {done}")
         # One line: httpx puts a "for more information" line in its message.
-        print(f"failed: {type(exc).__name__}: " + " ".join(str(exc).split()))
+        print(f"failed: {type(exc).__name__}: " + one_line(str(exc)))
         return EXIT_REFUSED
     if plan is None:
         print(BUSY)

@@ -57,7 +57,9 @@ def client_address(request: Request) -> str:
 
     Behind the front end's proxy (decision 304) the first hop is the address
     Vercel saw, which it overwrites rather than trusts. Used only inside a
-    hashed visitor key, so a forged value can at worst count one person twice.
+    hashed visitor key and as an in-memory limit's key (`deps.site`), never
+    stored, so a forged value can at worst count one person twice, or
+    send past its own allowance up to the one every address shares.
     """
     forwarded = request.headers.get("x-forwarded-for", "")
     first = forwarded.split(",", 1)[0].strip()

@@ -9,7 +9,6 @@ clip's length and the review page, read when it is sent.
 
 from __future__ import annotations
 
-import datetime as dt
 from collections.abc import AsyncIterator
 from typing import Any
 from uuid import UUID
@@ -17,17 +16,16 @@ from uuid import UUID
 import pytest
 import pytest_asyncio
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.emailit_fakes import FakeAudiences
 from tests.integration.helpers.api_application_alert import grant
-from tests.integration.helpers.api_notifications import Recorder
+from tests.integration.helpers.api_notifications import Recorder, sweep
 from tests.integration.helpers.api_thank_you_videos import CONSENT, ready, send, upload
 from tests.integration.thank_you_fakes import APP, Mux, Wired, an_invite, mux_host
 
 from app.core.config import Settings
 from app.domain.messages import build_variables
 from app.domain.notifications import Notification
-from app.infra.db.outbox import drain
 from conftest import add_user, build_api_app, client_for
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
@@ -145,14 +143,7 @@ async def test_the_email_names_both_people_the_length_and_the_review_page(
         invite, _ = await clip_in(wired, db_engine, duration=61.6)
     recorder = Recorder()
 
-    async with async_sessionmaker(db_engine, expire_on_commit=False)() as session:
-        await drain(
-            session,
-            notifier=recorder,
-            now=dt.datetime.now(dt.UTC),
-            settings=Settings(_env_file=None, app_base_url=APP),
-        )
-        await session.commit()
+    await sweep(db_engine, recorder, settings=Settings(_env_file=None, app_base_url=APP))
 
     (message,) = [
         m for m in recorder.sent if m["notification"] == Notification.THANK_YOU_VIDEO_RECEIVED
