@@ -15,6 +15,7 @@ import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
+from tests.integration.factories import until_blocked
 from tests.integration.helpers.api_message_files import (  # noqa: F401 - fixtures
     BUCKET,
     UPLOAD,
@@ -400,7 +401,7 @@ async def test_two_sends_racing_for_one_file_attach_it_once(
                 now=now,
             )
         )
-        await asyncio.sleep(1)
+        await until_blocked(db_engine, racing)
         assert not racing.done(), "the second send did not wait for the first"
         await first.commit()
         with pytest.raises(FileUnavailableError):

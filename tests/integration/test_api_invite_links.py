@@ -18,6 +18,7 @@ from uuid import UUID
 import httpx
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
+from tests.integration.factories import until_blocked
 from tests.integration.helpers.api_credit_refunds import balance_of
 from tests.integration.helpers.api_invite_links import (
     LINK,
@@ -312,7 +313,7 @@ async def test_a_pick_waits_for_a_concurrent_pick_of_the_same_handle(
     async with maker() as one, maker() as two:
         await pick_handle(one, first_id, "racing-free")
         racer = asyncio.create_task(pick_handle(two, second_id, "racing-free"))
-        await asyncio.sleep(0.3)
+        await until_blocked(db_engine, racer)
         await one.commit()
 
         with pytest.raises(ConflictError):
@@ -499,7 +500,7 @@ async def test_a_link_claim_racing_its_own_retry_returns_one_referral(
         racer = asyncio.create_task(
             claim_referral(two, arrival_id, code, ladder=ladder, window=WINDOW)
         )
-        await asyncio.sleep(0.3)
+        await until_blocked(db_engine, racer)
         await one.commit()
         second = await racer
 
@@ -548,7 +549,7 @@ async def test_the_loser_of_a_race_for_one_single_use_code_is_refused(
         racer = asyncio.create_task(
             claim_referral(two, loser_id, code, ladder=ladder, window=WINDOW)
         )
-        await asyncio.sleep(0.3)
+        await until_blocked(db_engine, racer)
         await one.commit()
 
         with pytest.raises(ConflictError):
@@ -1021,7 +1022,7 @@ async def test_a_pick_racing_a_new_link_s_default_code_is_refused_not_an_error(
     async with maker() as one, maker() as two:
         await invite_links.ensure_invite_link(one, newcomer_id)
         racer = asyncio.create_task(pick_handle(two, picker_id, "drawn-aaaa"))
-        await asyncio.sleep(0.3)
+        await until_blocked(db_engine, racer)
         await one.commit()
 
         with pytest.raises(ConflictError):

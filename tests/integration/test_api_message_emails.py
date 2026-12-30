@@ -20,6 +20,7 @@ import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
+from tests.integration.factories import until_blocked
 from tests.integration.helpers.api_message_emails import (
     BASE,
     PATH,
@@ -290,7 +291,7 @@ async def test_two_jobs_at_once_queue_one_email(
         if another_arrives:
             await _message(db_engine, chat, mentee)
         racing = asyncio.create_task(queue_unread_email(second, mentor.id, now))
-        await asyncio.sleep(1)
+        await until_blocked(db_engine, racing)
         assert not racing.done(), "the second job did not wait for the first"
         await first.commit()
         lost = await racing
