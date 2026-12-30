@@ -440,6 +440,9 @@ RESOLVERS: dict[str, Callable[[MessageContext], str]] = {
     "clipLength": lambda c: (
         clip_length(int(seconds)) if (seconds := c.extras.get("clip_seconds")) else ""
     ),
+    # A form from the public site: its subject line, and its answers one a line.
+    "requestTitle": lambda c: _needs(c.extras.get("request_title"), "requestTitle"),
+    "requestDetails": lambda c: _needs(c.extras.get("request_details"), "requestDetails"),
     # A decline's note, which is optional: empty when the reviewer left none.
     "declineReason": lambda c: c.extras.get("reason", ""),
     # An admin decision's note to the person it is about (decision 350): plain

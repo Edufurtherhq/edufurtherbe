@@ -66,6 +66,7 @@ from app.domain.push import (
     session_push_spec,
 )
 from app.domain.sessions import OTHER_SIDE, other_party, role_of
+from app.domain.site_requests import PARTNERSHIP_KINDS, request_details, request_title
 from app.infra.clients.emailit_audiences import (
     AudienceOutcome,
     AudiencesPort,
@@ -98,11 +99,13 @@ from app.infra.db.predicates import LIVE, erased
 from app.infra.db.push_store import forget_gone, subscriptions_for
 from app.infra.db.session_answer_rows import answer_previews
 from app.infra.db.session_store import is_a_party
+from app.infra.db.site_requests import site_request
 from app.infra.db.wrap_email_state import entry_email_state
 
 __all__ = [
     "ERROR_CHARS",
     "MAX_ATTEMPTS",
+    "SITE_REQUEST",
     "THANK_YOU_INVITE",
     "collect_queued",
     "deliver",
@@ -116,6 +119,7 @@ __all__ = [
     "enqueue_analytics_each",
     "enqueue_session_analytics",
     "enqueue_tag",
+    "enqueue_to_inbox",
     "forget_unsent_about",
     "stop_collecting",
     "tag_lock_key",
@@ -230,6 +234,26 @@ async def enqueue(
     ):
         rows += await _push_rows(session, notification, entity_id, rows, recipient_ids)
     await _insert(session, rows)
+
+
+async def enqueue_to_inbox(
+    session: AsyncSession, notification: Notification, *, entity_type: str, entity_id: UUID
+) -> None:
+    """Record that one of the team's inboxes is owed this email. Does not
+    commit. No recipient is stored: the drain reads which inbox from what the
+    row is about (`_team_email`), so a changed setting reaches a queued row."""
+    await _insert(
+        session,
+        [
+            {
+                "event_type": notification,
+                "entity_type": entity_type,
+                "entity_id": entity_id,
+                "destination": Channel.EMAIL,
+                "payload": {},
+            }
+        ],
+    )
 
 
 async def enqueue_tag(
@@ -448,7 +472,6 @@ async def drain(
 
     counts = {"sent": 0, "failed": 0, "skipped": 0}
     for row in pending:
-        recipient = UUID(str(row["payload"]["recipient_id"]))
         check = STILL_DUE.get(Notification(str(row["event_type"])))
         state = await _state(session, row, now)
         if state == "stale":
@@ -459,13 +482,8 @@ async def drain(
             # Still true, not yet due in the recipient's current zone: left
             # pending, attempts untouched, for a later run.
             continue
-        address = await _address_for(session, recipient, Channel(str(row["destination"])))
-        if address is None:
-            await _finish(session, row["id"], "skipped", row["attempts"], "no address")
-            counts["skipped"] += 1
-            continue
         try:
-            context = await _context_for(session, row, recipient, settings, overrides)
+            addressed = await _addressed(session, row, settings, overrides)
         except Superseded:
             await _finish(session, row["id"], "skipped", row["attempts"], "superseded")
             counts["skipped"] += 1
@@ -474,6 +492,11 @@ async def drain(
             await _finish(session, row["id"], "failed", row["attempts"], str(exc))
             counts["failed"] += 1
             continue
+        if addressed is None:
+            await _finish(session, row["id"], "skipped", row["attempts"], "no address")
+            counts["skipped"] += 1
+            continue
+        address, context = addressed
         try:
             # In a thread: a provider call blocks, and the reminder callback
             # runs this inside a request on the event loop.
@@ -987,6 +1010,20 @@ async def _finish(
 CARRIED_IDS = frozenset({"recipient_id", "message_ids"})
 
 
+async def _addressed(
+    session: AsyncSession, row: Any, settings: Settings, overrides: LineOverrides
+) -> tuple[str, MessageContext] | None:
+    """Where this row's message goes and what it says, or ``None`` when there is
+    nowhere to send it. A site form goes to an inbox; all else, to a person."""
+    if str(row["entity_type"]) == SITE_REQUEST:
+        return await _team_email(session, row, settings)
+    recipient = UUID(str(row["payload"]["recipient_id"]))
+    address = await _address_for(session, recipient, Channel(str(row["destination"])))
+    if address is None:
+        return None
+    return address, await _context_for(session, row, recipient, settings, overrides)
+
+
 async def _context_for(
     session: AsyncSession,
     row: Any,
@@ -1111,6 +1148,37 @@ async def _context_for(
             if recipient in (found["mentor_id"], found["mentee_id"])
             else ""
         ),
+    )
+
+
+#: The outbox's name for a form from the public site (PRD 36). Its email goes to
+#: one of the team's inboxes, so its row names no recipient.
+SITE_REQUEST = "site_request"
+
+
+async def _team_email(
+    session: AsyncSession, row: Any, settings: Settings
+) -> tuple[str, MessageContext] | None:
+    """A site form as the team reads it: the inbox its kind belongs to and its
+    answers, read at send time; the form gone is `Superseded`."""
+    found = await site_request(session, row["entity_id"])
+    if found is None:
+        raise Superseded
+    kind, payload = found
+    inbox = settings.partnerships_inbox if kind in PARTNERSHIP_KINDS else settings.support_inbox
+    if inbox is None:
+        return None
+    return inbox, MessageContext(
+        recipient_name="",
+        recipient_timezone="UTC",
+        mentor_name="",
+        mentee_name="",
+        app_base_url=settings.app_base_url or "",
+        notification=Notification(str(row["event_type"])),
+        extras={
+            "request_title": request_title(kind, payload),
+            "request_details": request_details(payload),
+        },
     )
 
 

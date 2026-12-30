@@ -150,6 +150,7 @@ _ACTIVITY = (
     "VALUES ('thank-you-2026', :mentee, :mentor, sha256('t'::bytea), now() + interval '30 days')",
     "INSERT INTO marketing_choices (address_hash, choice, chosen_at) "
     "VALUES (sha256('a@x.org'::bytea), 'unsubscribed', now())",
+    "INSERT INTO site_requests (kind, payload, contact_email) VALUES ('partner', '{}', 'a@x.org')",
     "INSERT INTO feature_interest (user_id, feature) VALUES (:mentee, 'payments')",
     "INSERT INTO writing_assist_requests (user_id, field) VALUES (:mentee, 'mentee_bio')",
     "INSERT INTO notification_channel_preferences (user_id, notification_type) "

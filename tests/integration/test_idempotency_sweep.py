@@ -16,6 +16,7 @@ import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
+from tests.integration.factories import until_blocked
 from tests.integration.helpers.api_booking import (
     URL,
     a_bookable_offering,
@@ -24,7 +25,7 @@ from tests.integration.helpers.api_booking import (
     first_slot,
     key,
 )
-from tests.script_fakes import BorrowedEngine, patch_engine
+from tests.integration.helpers.retention_job import run_retention_job
 
 from app.infra.db.engine import create_session_factory
 from app.infra.db.idempotency import SWEEP_GRACE, reserve, sweep_expired_keys
@@ -116,33 +117,11 @@ async def test_a_reclaim_in_flight_survives_the_sweep(db_engine: AsyncEngine) ->
 
         sweeping = asyncio.create_task(sweep(db_engine, dry_run=False))
         # Proven, not slept on: the sweep's DELETE is waiting on a row lock.
-        await until_a_delete_waits_on_a_lock(db_engine)
-        assert not sweeping.done(), "the sweep did not wait for the reclaim's lock"
+        await until_blocked(db_engine, sweeping)
         await reclaimer.commit()
         await sweeping
 
     assert await present(db_engine, name), "the sweep deleted a key a client had just reclaimed"
-
-
-async def until_a_delete_waits_on_a_lock(engine: AsyncEngine, *, timeout: float = 10.0) -> None:
-    """Return once a `DELETE FROM idempotency_keys` is blocked on a lock."""
-    deadline = asyncio.get_running_loop().time() + timeout
-    while True:
-        async with engine.connect() as conn:
-            waiting = (
-                await conn.execute(
-                    text(
-                        "SELECT count(*) FROM pg_stat_activity "
-                        "WHERE wait_event_type = 'Lock' "
-                        "AND query ILIKE 'DELETE FROM idempotency_keys%'"
-                    )
-                )
-            ).scalar_one()
-        if waiting:
-            return
-        if asyncio.get_running_loop().time() > deadline:
-            raise AssertionError("the sweep never blocked on the reclaimed row's lock")
-        await asyncio.sleep(0.05)
 
 
 async def test_a_short_batch_does_not_end_a_backlogged_sweep(db_engine: AsyncEngine) -> None:
@@ -204,17 +183,11 @@ async def test_the_daily_retention_job_reports_the_keys_it_deleted(
     db_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """It rides `sweep-intake-files`, and runs even with no storage configured."""
-    from app.core.config import get_settings
     from app.infra.jobs import runner
 
-    patch_engine(monkeypatch, BorrowedEngine(db_engine))
-    monkeypatch.setattr(
-        runner, "create_session_factory", lambda _e: create_session_factory(db_engine)
-    )
-    monkeypatch.setattr(runner, "intake_storage_for", lambda _s, _c: None)
     old = await a_key(db_engine, expires_in=-dt.timedelta(days=2))
 
-    counts = await runner.RuntimeJobs(settings=get_settings())._sweep_intake_files(dry_run=False)
+    counts = await run_retention_job(db_engine, monkeypatch)
 
     assert counts["idempotency_keys_deleted"] >= 1
     assert counts["purged"] == 0
@@ -223,6 +196,7 @@ async def test_the_daily_retention_job_reports_the_keys_it_deleted(
             runner.sweep_counts() | runner.message_sweep_counts(),
             idempotency_keys=0,
             visitor_day_keys=0,
+            site_requests=0,
         )
     )
     assert not await present(db_engine, old)

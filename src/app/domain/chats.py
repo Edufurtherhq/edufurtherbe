@@ -14,6 +14,7 @@ from typing import NamedTuple
 from uuid import UUID
 
 from app.domain.sessions import BOOKED_NOT_CANCELLED_STATUSES, BOOKED_STATUSES
+from app.domain.text import one_line
 
 __all__ = [
     "BODY_MAX_LENGTH",
@@ -108,7 +109,7 @@ def preview(text: str, length: int = PREVIEW_LENGTH) -> str:
     the ellipsis; a single word longer than that is cut mid-word, since there
     is no word to cut at.
     """
-    flat = " ".join(text.split())
+    flat = one_line(text)
     if len(flat) <= length:
         return flat
     room = flat[: length - len(ELLIPSIS) + 1]

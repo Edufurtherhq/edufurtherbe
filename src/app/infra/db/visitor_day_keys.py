@@ -11,12 +11,13 @@ from __future__ import annotations
 import datetime as dt
 import secrets
 
-from sqlalchemy import Date, Exists, LargeBinary, Select, delete, exists, func, literal, select
+from sqlalchemy import Date, Exists, LargeBinary, Select, exists, literal, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.link_tracking import DAY_KEY_BYTES
 from app.infra.db.models.platform import VisitorDayKey
+from app.infra.db.retention import delete_past
 
 
 def _later_than(day: dt.date) -> Exists:
@@ -62,8 +63,4 @@ async def prune_past_keys(session: AsyncSession, *, today: dt.date, dry_run: boo
 
     The caller commits: the daily retention job does, and `day_key` does.
     """
-    past = VisitorDayKey.day < today
-    if dry_run:
-        return int(await session.scalar(select(func.count()).where(past)) or 0)
-    deleted = await session.execute(delete(VisitorDayKey).where(past).returning(VisitorDayKey.id))
-    return len(deleted.all())
+    return await delete_past(session, VisitorDayKey, VisitorDayKey.day < today, dry_run=dry_run)

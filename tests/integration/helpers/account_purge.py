@@ -125,6 +125,14 @@ async def a_full_account(engine: AsyncEngine, tag: str) -> tuple[UUID, UUID]:
                 text(statement),
                 {"u": user, "a": AVATAR if "avatar_url" in statement else str(user)},
             )
+        # A form they sent from the public site, by address (PRD 36).
+        await conn.execute(
+            text(
+                "INSERT INTO site_requests (kind, payload, contact_email) "
+                "VALUES ('partner', '{}', :email)"
+            ),
+            {"email": f"purge-{tag}@example.test"},
+        )
         # Their last marketing email choice, by address (decision 382).
         await conn.execute(text(CHOICE), {"email": f"purge-{tag}@example.test"})
         # Their year-end letter, as if they mentored too (decision 379).

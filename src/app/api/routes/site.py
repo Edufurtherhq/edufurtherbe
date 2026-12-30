@@ -1,8 +1,8 @@
-"""What the public site shows about the platform (PRD 36)."""
+"""What the public site shows about the platform, and its forms (PRD 36)."""
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Response
+from fastapi import APIRouter, Depends, Response, status
 
 from app.api.deps import SiteReviewsDep, SiteStatsDep
 from app.api.deps.site import (
@@ -10,6 +10,10 @@ from app.api.deps.site import (
     MAX_SITE_REVIEWS,
     SITE_QUOTE_LENGTH,
     SITE_QUOTE_MIN_VALUE,
+    SITE_REQUESTS_PER_DAY,
+    SITE_REQUESTS_PER_HOUR,
+    site_request_sent,
+    site_requests_on,
 )
 from app.api.errors import limit_refused, rate_limited
 from app.api.schemas.common import Page
@@ -61,3 +65,29 @@ async def read_site_stats(stats: SiteStatsDep, response: Response) -> SiteStatsR
 )
 async def read_site_reviews(reviews: SiteReviewsDep, response: Response) -> Page[SiteReviewRead]:
     return Page(data=reviews.sent(response), next_cursor=None)
+
+
+@router.post(
+    "/requests",
+    status_code=status.HTTP_202_ACCEPTED,
+    response_class=Response,
+    summary="Send a form from the public site",
+    description=(
+        "One of the public site's three forms, named by `kind`: `partner`, "
+        "`nomination` (somebody suggesting a mentor) or `paid_interest`.\n\n"
+        "**Public**, no token, and sent by the site's own server, with the "
+        "visitor's address first in `X-Forwarded-For`. The form is stored and "
+        "emailed to the team; nothing about it is public. `202` has no body.\n\n"
+        "`website` is a hidden field: when it is filled the answer is the same "
+        "`202` and nothing is kept.\n\n"
+        f"One address may send {SITE_REQUESTS_PER_HOUR} an hour and "
+        f"{SITE_REQUESTS_PER_DAY} a day; a refused form does not count."
+    ),
+    responses={
+        **rate_limited("too many forms from this address, or from everyone together."),
+        status.HTTP_404_NOT_FOUND: {"description": "The forms are switched off."},
+    },
+    dependencies=[Depends(site_requests_on), Depends(site_request_sent)],
+)
+async def send_site_request() -> Response:
+    return Response(status_code=status.HTTP_202_ACCEPTED)

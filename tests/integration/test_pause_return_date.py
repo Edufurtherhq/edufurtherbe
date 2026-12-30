@@ -18,6 +18,8 @@ from pydantic import SecretStr
 from sqlalchemy import Integer, literal, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from tests.integration.factories import token_for
+from tests.integration.helpers.api_notifications import Recorder
+from tests.integration.helpers.api_notifications import sweep as drain_outbox
 from tests.integration.helpers.mentor_status_log import ADMIN, PAUSE_BODY, add_mentor, make_user
 from tests.integration.helpers.pause_return_date import (
     ZONE,
@@ -480,29 +482,14 @@ async def test_a_claimed_reminder_survives_a_send_that_fails_its_commit(
     assert await reminders(db_engine, mentor) == 1
 
 
-class Recorder:
-    """A notifier that sends nothing and remembers what it was asked to send."""
-
-    def __init__(self) -> None:
-        self.sent: list[str] = []
-
-    def send(self, **kwargs: Any) -> None:
-        self.sent.append(str(kwargs["notification"]))
-
-
 async def drained(
     engine: AsyncEngine, migrated_database: str, now: dt.datetime | None = None
 ) -> list[str]:
     notifier = Recorder()
-    async with AsyncSession(engine) as session:
-        await drain(
-            session,
-            notifier=notifier,
-            now=now or dt.datetime.now(dt.UTC),
-            settings=Settings(_env_file=None, database_url=SecretStr(migrated_database)),
-        )
-        await session.commit()
-    return [n for n in notifier.sent if n == "mentor_return_reminder"]
+    configured = Settings(_env_file=None, database_url=SecretStr(migrated_database))
+    await drain_outbox(engine, notifier, settings=configured, now=now)
+    names = [str(message["notification"]) for message in notifier.sent]
+    return [name for name in names if name == "mentor_return_reminder"]
 
 
 async def test_a_queued_reminder_still_due_is_sent(

@@ -22,6 +22,7 @@ from tests.integration.factories import (
     add_session_type,
     make_public_mentor,
     token_for,
+    until_blocked,
 )
 from tests.integration.helpers.account_purge import one
 from tests.integration.helpers.api_session_transitions import a_booking, url
@@ -415,7 +416,7 @@ async def test_a_booking_racing_the_mentors_deletion_is_refused(
                 headers=headers | {"Idempotency-Key": str(uuid4())},
             )
         )
-        await asyncio.sleep(1.0)
+        await until_blocked(db_engine, booking)
         assert not booking.done()
         await transaction.commit()
         response = await booking
@@ -452,7 +453,7 @@ async def test_a_transition_racing_the_deletion_is_refused_not_overwritten(
         accepting = asyncio.create_task(
             api_client.post(url(pending, "accept"), headers=pending["mentor"])
         )
-        await asyncio.sleep(1.0)
+        await until_blocked(db_engine, accepting)
         await transaction.commit()
         response = await accepting
 

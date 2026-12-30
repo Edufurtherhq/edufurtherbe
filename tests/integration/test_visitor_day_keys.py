@@ -14,7 +14,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.factories import make_public_mentor, token_for
-from tests.script_fakes import BorrowedEngine, patch_engine
+from tests.integration.helpers.retention_job import run_retention_job
 
 from app.core.config import Settings
 from app.domain.activity import activity_day
@@ -126,25 +126,16 @@ async def test_the_daily_retention_job_deletes_yesterdays_key(
     db_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """With no visit since midnight, yesterday's key still goes by the next run."""
-    from app.core.config import get_settings
-    from app.infra.jobs import runner
-
-    patch_engine(monkeypatch, BorrowedEngine(db_engine))
-    monkeypatch.setattr(
-        runner, "create_session_factory", lambda _e: create_session_factory(db_engine)
-    )
-    monkeypatch.setattr(runner, "intake_storage_for", lambda _s, _c: None)
     today = activity_day(dt.datetime.now(dt.UTC))
     factory = create_session_factory(db_engine)
     async with factory() as session:
         await day_key(session, today - dt.timedelta(days=1))
 
-    jobs = runner.RuntimeJobs(settings=get_settings())
-    dry = await jobs._sweep_intake_files(dry_run=True)
+    dry = await run_retention_job(db_engine, monkeypatch, dry_run=True)
     assert dry["visitor_day_keys_deleted"] == 1
     assert set(await keys(db_engine)) == {today - dt.timedelta(days=1)}
 
-    counts = await jobs._sweep_intake_files(dry_run=False)
+    counts = await run_retention_job(db_engine, monkeypatch)
 
     assert counts["visitor_day_keys_deleted"] == 1
     assert await keys(db_engine) == {}

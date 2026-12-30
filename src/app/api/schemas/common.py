@@ -25,6 +25,7 @@ from pydantic import (
     BaseModel,
     BeforeValidator,
     ConfigDict,
+    EmailStr,
     Field,
     model_validator,
 )
@@ -32,6 +33,7 @@ from pydantic import (
 from app.core.config import MIN_BOOKING_WINDOW_DAYS
 from app.core.errors import ValidationError
 from app.domain.availability import NextAvailableState
+from app.domain.emails import normalise_email
 from app.domain.enums import CoverArt, CoverColor
 from app.domain.social_links import MAX_LENGTH, SocialNetwork, canonical_social
 
@@ -576,6 +578,10 @@ StorableText = AfterValidator(storable)
 #: owner's own `GET /me` into a 500. Addresses are validated where they are
 #: *written*; a read reports what is stored.
 StoredEmail = Annotated[str, Field(json_schema_extra={"format": "email"})]
+
+#: An address on its way **in**: checked, then stored in the one lower-case form
+#: every address column holds.
+WrittenEmail = Annotated[EmailStr, AfterValidator(normalise_email)]
 
 #: A live account's public handle, the one rule every read of it shares (rule 8).
 #: Every account has one (#684), so a missing or empty one fails validation

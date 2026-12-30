@@ -218,6 +218,10 @@ class Notification(StrEnum):
     #: sends nothing more. About an invite, so not in `AUDIENCE`.
     THANK_YOU_VIDEO_RECEIVED = "thank_you_video_received"
 
+    #: **Somebody sent a form on the public site** (PRD 36): to the team's
+    #: partnerships or support inbox, not to a person, and carrying the answers.
+    SITE_REQUEST_RECEIVED = "site_request_received"
+
     #: And declined, carrying whatever note the reviewer gave: as `reason`
     #: (`declineReason`, empty when none) and as `team_note` (decision 350).
     MENTOR_DECLINED = "mentor_declined"

@@ -1222,3 +1222,11 @@ class MarketingChoice(StrEnum):
 
     UNSUBSCRIBED = "unsubscribed"
     RESUBSCRIBED = "resubscribed"
+
+
+class SiteRequestKind(StrEnum):
+    """Which form on the public site a request came from (PRD 36)."""
+
+    PARTNER = "partner"
+    NOMINATION = "nomination"
+    PAID_INTEREST = "paid_interest"

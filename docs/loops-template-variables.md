@@ -334,6 +334,7 @@ longer mapped.
 | `credits_expiring` | Emailit: Credits expiring | `emailit:tem_4MwMo5zKeWy0sTJ4rOZToBzXFtQ` | the user | as `credits_granted` |
 | `mentor_application_received` | Emailit: New mentor application | `emailit:tem_4MwMoDmOgkEMxwyr5PJajlORzDe` | admins who can decide it, never the applicant | `adminMentorsUrl`, `mentorName`, `recipientFirstName` |
 | `thank_you_video_received` | Emailit: Thank-you video received | `emailit:tem_4MwUzAAyjkRKx3Tr1uvDl8yYj7c` | the admins `THANK_YOU_REVIEW_EMAILS` names | `clipLength`, `menteeName`, `mentorName`, `reviewUrl` |
+| `site_request_received` | Emailit: Site form received (none yet) | NEEDED | the team: `PARTNERSHIPS_INBOX` for a partner form, `SUPPORT_INBOX` for the others | `requestDetails`, `requestTitle` |
 | `mentor_declined` | App: Mentor status | `cmw9sm2jj00bh0jx9f2vzhle3` | the applicant | as `mentor_approved` |
 | `mentor_paused_by_admin` | App: Mentor status | `cmw9sm2jj00bh0jx9f2vzhle3` | the paused mentor | as `mentor_approved` |
 | `mentor_response_reminder` | App: Request awaiting an answer | `cmw9t5xib012p0jx7a3hmthex` | mentor | as `session_requested` |

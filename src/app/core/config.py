@@ -1243,6 +1243,17 @@ class Settings(BaseSettings):
     site_review_hidden_ids: Annotated[list[UUID], NoDecode] = Field(
         default_factory=list, validation_alias=env_key("site_review_hidden_ids")
     )
+    #: The public site's forms (PRD 36). Off, `POST /site/requests` is a `404`;
+    #: on, the app refuses to start without both inboxes and a template
+    #: (`site_requests_gaps`).
+    site_requests_enabled: bool = Field(
+        default=False, validation_alias=env_key("site_requests_enabled")
+    )
+    #: Who reads a partner form, and who reads the other forms.
+    partnerships_inbox: EmailStr | None = Field(
+        default=None, validation_alias=env_key("partnerships_inbox")
+    )
+    support_inbox: EmailStr | None = Field(default=None, validation_alias=env_key("support_inbox"))
 
     @field_validator(
         "supabase_intake_bucket",
@@ -1268,6 +1279,8 @@ class Settings(BaseSettings):
         "thank_you_team_playback_id",
         "thank_you_audience_id",
         "thank_you_expires_on",
+        "partnerships_inbox",
+        "support_inbox",
         mode="before",
     )
     @classmethod
@@ -1490,7 +1503,7 @@ def _is_set(value: object) -> bool:
     return raw is not None and bool(str(raw).strip())
 
 
-def _unset(settings: Settings, names: tuple[str, ...]) -> list[str]:
+def unset_names(settings: Settings, names: tuple[str, ...]) -> list[str]:
     """Each of ``names`` that has no value, as the operator reads it."""
     return [f"{env_key(name)} is not set" for name in names if not _is_set(getattr(settings, name))]
 
@@ -1506,7 +1519,7 @@ def analytics_gaps(settings: Settings, *, erase: bool = False) -> list[str]:
     """
     if not settings.analytics_enabled:
         return []
-    return _unset(settings, ANALYTICS_REQUIRED + (ANALYTICS_ERASE_REQUIRED if erase else ()))
+    return unset_names(settings, ANALYTICS_REQUIRED + (ANALYTICS_ERASE_REQUIRED if erase else ()))
 
 
 #: What mirroring members to Emailit needs once it is on (decision 377).
@@ -1527,10 +1540,10 @@ def member_sync_gaps(settings: Settings) -> list[str]:
     """
     if not settings.emailit_member_sync_enabled:
         return []
-    gaps = _unset(settings, MEMBER_SYNC_REQUIRED)
+    gaps = unset_names(settings, MEMBER_SYNC_REQUIRED)
     # One unsubscribe must stop every series before any series can start.
     if settings.emailit_lifecycle_from is not None:
-        gaps += _unset(settings, ("emailit_webhook_secret",))
+        gaps += unset_names(settings, ("emailit_webhook_secret",))
     complete = settings.emailit_member_audience_complete_id
     if complete and complete == settings.emailit_member_audience_incomplete_id:
         gaps.append(
@@ -1547,7 +1560,7 @@ def production_gaps(settings: Settings) -> list[str]:
     every script build the same object and need only a DSN, so a model
     validator would stop ``alembic upgrade`` in production too.
     """
-    gaps = _unset(settings, PRODUCTION_REQUIRED)
+    gaps = unset_names(settings, PRODUCTION_REQUIRED)
     if not (settings.supabase_jwks_url or settings.supabase_jwt_secret):
         gaps.append("neither SUPABASE_JWKS_URL nor SUPABASE_JWT_SECRET is set")
     if not settings.cors_origins:
@@ -1572,9 +1585,9 @@ def production_gaps(settings: Settings) -> list[str]:
         gaps.append(f"{env_key('emailit_api_key')} is not set but an email template is emailit:")
     # Required only while the writing assistant is on: off, nothing calls it.
     if settings.writing_assist_enabled:
-        gaps += _unset(settings, WRITING_ASSIST_REQUIRED)
+        gaps += unset_names(settings, WRITING_ASSIST_REQUIRED)
     if settings.thank_you_reveal_enabled:
-        gaps += _unset(settings, THANK_YOU_REVEAL_REQUIRED)
+        gaps += unset_names(settings, THANK_YOU_REVEAL_REQUIRED)
     gaps += member_sync_gaps(settings)
     return gaps
 

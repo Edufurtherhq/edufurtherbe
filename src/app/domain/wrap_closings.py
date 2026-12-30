@@ -21,6 +21,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
 from app.domain.analytics import whole
+from app.domain.text import one_line
 from app.domain.wrap_badges import WrapDoc, day_badge
 from app.domain.wrap_figures import LetterFigures, top_days, weekday_name
 
@@ -168,11 +169,6 @@ def _short(text: str) -> bool:
     return len(text) <= QUOTE_MAX_CHARS
 
 
-def _one_line(text: str) -> str:
-    """A review as one line: a quote sits inside a paragraph."""
-    return " ".join(text.split())
-
-
 def _review_lines(figures: LetterFigures) -> list[Closing]:
     """The five-star sentence from the all-ratings aggregate, never from the
     written reviews alone, and only when every rating is the top one (not a
@@ -181,12 +177,12 @@ def _review_lines(figures: LetterFigures) -> list[Closing]:
     if rating is not None and rating.all_top:
         if rating.count == 1:
             only = written[0] if len(written) == 1 and written[0].stars == 5.0 else None
-            if only is not None and _short(_one_line(only.text)):
-                return [Closing("five_star_quote", {"review_text": _one_line(only.text)})]
+            if only is not None and _short(one_line(only.text)):
+                return [Closing("five_star_quote", {"review_text": one_line(only.text)})]
             return [Closing("five_star_one")]
         return [Closing("five_star_all")]
-    if written and _short(_one_line(written[0].text)):
-        return [Closing("mentee_quote", {"review_text": _one_line(written[0].text)})]
+    if written and _short(one_line(written[0].text)):
+        return [Closing("mentee_quote", {"review_text": one_line(written[0].text)})]
     return []
 
 

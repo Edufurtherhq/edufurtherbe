@@ -19,7 +19,7 @@ import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
-from tests.integration.factories import add_session_type
+from tests.integration.factories import add_session_type, until_blocked
 from tests.integration.helpers.api_me_session_type_writes import URL, as_mentor, body
 
 from app.infra.db.session_type_store import update_session_type
@@ -285,8 +285,7 @@ async def test_two_concurrent_edits_of_one_offering_serialise(db_engine: AsyncEn
                 second, mentor, session_type, {"application_stages": [INTERVIEW_PREP]}
             )
         )
-        done, _ = await asyncio.wait({racing}, timeout=1)
-        assert not done, "the second edit did not wait for the first"
+        await until_blocked(db_engine, racing)
         await first.commit()
         assert await racing is True
         await second.commit()

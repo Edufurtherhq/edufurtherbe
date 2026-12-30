@@ -16,6 +16,7 @@ import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
+from tests.integration.factories import until_blocked
 from tests.integration.message_helpers import (
     ROOT,
     book,
@@ -311,7 +312,7 @@ async def test_a_send_that_loses_the_race_returns_the_winner(db_engine: AsyncEng
         racing = asyncio.create_task(
             send_message(second, mentee.id, mentor.id, client_id=client_id, body="Hi", now=now)
         )
-        await asyncio.sleep(1)
+        await until_blocked(db_engine, racing)
         assert not racing.done(), "the second send did not wait for the first"
         await first.commit()
         lost, created_again = await racing

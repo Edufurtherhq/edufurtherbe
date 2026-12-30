@@ -43,15 +43,13 @@ class LevelBackfill:
 async def _unfilled(session: AsyncSession) -> tuple[dict[UUID, UUID], tuple[str, ...]]:
     """Each entry to fill and its level, and the abbreviations naming none.
 
-    Live entries made in this app (never an imported one) with an abbreviation
-    and no level.
+    Live entries, imported or made here, with an abbreviation and no level.
     """
     index = await short_form_index(session)
     rows = await session.execute(
         select(EducationEntry.id, EducationEntry.degree_abbreviation).where(
             EducationEntry.degree_level_id.is_(None),
             EducationEntry.degree_abbreviation.is_not(None),
-            EducationEntry.legacy_bubble_id.is_(None),
             education_live(),
         )
     )

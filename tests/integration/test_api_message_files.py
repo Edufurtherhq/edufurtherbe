@@ -15,6 +15,7 @@ import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
+from tests.integration.factories import until_blocked
 from tests.integration.helpers.api_message_files import (  # noqa: F401 - fixtures
     BUCKET,
     UPLOAD,
@@ -27,8 +28,8 @@ from tests.integration.helpers.api_message_files import (  # noqa: F401 - fixtur
     uploaded,
 )
 from tests.integration.helpers.intake_files import intake_client
+from tests.integration.helpers.retention_job import run_retention_job
 from tests.integration.message_helpers import ROOT, book, pair, person, thread
-from tests.script_fakes import BorrowedEngine, patch_engine
 
 from app.core.config import Settings
 from app.core.errors import FileUnavailableError
@@ -400,7 +401,7 @@ async def test_two_sends_racing_for_one_file_attach_it_once(
                 now=now,
             )
         )
-        await asyncio.sleep(1)
+        await until_blocked(db_engine, racing)
         assert not racing.done(), "the second send did not wait for the first"
         await first.commit()
         with pytest.raises(FileUnavailableError):
@@ -600,22 +601,16 @@ async def test_the_daily_retention_job_sweeps_message_files_too(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The sweep rides `sweep-intake-files`: the same job, bucket and hours."""
-    from app.infra.db.engine import create_session_factory
-    from app.infra.jobs import runner
-
     _, mentee = await pair(db_engine, "sweep-job")
     file_id = await uploaded(client, mentee)
     async with db_engine.begin() as conn:
         await conn.execute(
             text("UPDATE message_attachments SET created_at = now() - interval '25 hours'")
         )
-    patch_engine(monkeypatch, BorrowedEngine(db_engine))
-    monkeypatch.setattr(
-        runner, "create_session_factory", lambda _e: create_session_factory(db_engine)
-    )
-    monkeypatch.setattr(runner, "intake_storage_for", lambda _s, _c: real_storage_over(fake))
 
-    counts = await runner.RuntimeJobs(settings=file_settings())._sweep_intake_files(dry_run=False)
+    counts = await run_retention_job(
+        db_engine, monkeypatch, storage=real_storage_over(fake), settings=file_settings()
+    )
 
     assert counts["message_files_swept"] == 1
     assert (

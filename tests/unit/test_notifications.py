@@ -159,6 +159,8 @@ def test_every_session_message_has_an_audience() -> None:
             Notification.MESSAGE_IN_SESSION_WINDOW,
             # About a thank-you invite, to the admins the setting names.
             Notification.THANK_YOU_VIDEO_RECEIVED,
+            # About a form from the public site, to one of the team's inboxes.
+            Notification.SITE_REQUEST_RECEIVED,
             # About a wrap edition, to each mentor the invite command names.
             Notification.WRAP_PLATFORM_INVITE,
             Notification.WRAP_PLATFORM_REMINDER,
@@ -436,7 +438,7 @@ def test_only_the_subject_is_sent_as_plain_text() -> None:
     """**Pinned**: each name here is one Loops escapes itself in every place a
     template uses it. A variable used in the body as well (``emailHeading`` is
     also the preview text) stays escaped, since the body is the risk."""
-    assert frozenset({"emailSubject"}) == PLAIN_TEXT_VARIABLES
+    assert frozenset({"emailSubject", "requestTitle"}) == PLAIN_TEXT_VARIABLES
 
 
 def test_the_default_notifier_delivers_nothing_and_raises_nothing() -> None:

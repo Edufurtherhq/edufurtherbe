@@ -20,6 +20,7 @@ import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
+from tests.integration.factories import until_blocked
 from tests.integration.helpers.api_message_emails import (
     BASE,
     PATH,
@@ -28,6 +29,7 @@ from tests.integration.helpers.api_message_emails import (
     signed,
     world,  # noqa: F401 - fixtures
 )
+from tests.integration.helpers.api_notifications import sweep
 from tests.integration.message_helpers import (
     ROOT,
     Person,
@@ -43,7 +45,7 @@ from app.domain.message_emails import UNREAD_EMAIL_DELAY, held_until
 from app.domain.messages import build_variables
 from app.domain.notifications import Notification
 from app.infra.db.message_emails import queue_unread_email
-from app.infra.db.outbox import drain, enqueue
+from app.infra.db.outbox import enqueue
 from conftest import scalar
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
@@ -289,7 +291,7 @@ async def test_two_jobs_at_once_queue_one_email(
         if another_arrives:
             await _message(db_engine, chat, mentee)
         racing = asyncio.create_task(queue_unread_email(second, mentor.id, now))
-        await asyncio.sleep(1)
+        await until_blocked(db_engine, racing)
         assert not racing.done(), "the second job did not wait for the first"
         await first.commit()
         lost = await racing
@@ -315,14 +317,11 @@ async def test_a_message_read_after_the_email_was_queued_is_not_sent(
         await session.commit()
     await read_up_to(world, mentor, mentee, message["id"])
 
-    async with factory() as session:
-        counts = await drain(
-            session,
-            notifier=world.notifier,
-            now=dt.datetime.now(dt.UTC),
-            settings=world.client._transport.app.state.settings,  # type: ignore[attr-defined]
-        )
-        await session.commit()
+    counts = await sweep(
+        db_engine,
+        world.notifier,
+        settings=world.client._transport.app.state.settings,  # type: ignore[attr-defined]
+    )
 
     assert counts["skipped"] == 1
     assert world.notifier.sent == []
@@ -340,14 +339,11 @@ async def test_a_deleted_message_is_never_emailed(world: World, db_engine: Async
             text("UPDATE messages SET deleted_at = now() WHERE id = :m"), {"m": message["id"]}
         )
 
-    async with factory() as session:
-        counts = await drain(
-            session,
-            notifier=world.notifier,
-            now=dt.datetime.now(dt.UTC),
-            settings=world.client._transport.app.state.settings,  # type: ignore[attr-defined]
-        )
-        await session.commit()
+    counts = await sweep(
+        db_engine,
+        world.notifier,
+        settings=world.client._transport.app.state.settings,  # type: ignore[attr-defined]
+    )
 
     assert counts["skipped"] == 1
     assert world.notifier.sent == []
@@ -489,14 +485,11 @@ async def test_switching_off_stops_an_unread_email_already_queued(
         await session.commit()
     await world.client.patch(SETTINGS, json={"unread_emails": False}, headers=mentor.headers)
 
-    async with factory() as session:
-        counts = await drain(
-            session,
-            notifier=world.notifier,
-            now=dt.datetime.now(dt.UTC),
-            settings=world.client._transport.app.state.settings,  # type: ignore[attr-defined]
-        )
-        await session.commit()
+    counts = await sweep(
+        db_engine,
+        world.notifier,
+        settings=world.client._transport.app.state.settings,  # type: ignore[attr-defined]
+    )
 
     assert counts["skipped"] == 1
     assert world.notifier.sent == []
@@ -552,14 +545,11 @@ async def test_an_email_never_carries_a_message_from_someone_elses_chat(
         await session.commit()
     del mentee
 
-    async with factory() as session:
-        counts = await drain(
-            session,
-            notifier=world.notifier,
-            now=dt.datetime.now(dt.UTC),
-            settings=world.client._transport.app.state.settings,  # type: ignore[attr-defined]
-        )
-        await session.commit()
+    counts = await sweep(
+        db_engine,
+        world.notifier,
+        settings=world.client._transport.app.state.settings,  # type: ignore[attr-defined]
+    )
 
     assert counts["skipped"] == 1
     assert world.notifier.sent == []
@@ -578,14 +568,11 @@ async def test_a_message_read_since_leaves_the_email_and_the_rest_still_go(
         await session.commit()
     await read_up_to(world, mentor, mentee, first["id"])
 
-    async with factory() as session:
-        await drain(
-            session,
-            notifier=world.notifier,
-            now=dt.datetime.now(dt.UTC),
-            settings=world.client._transport.app.state.settings,  # type: ignore[attr-defined]
-        )
-        await session.commit()
+    await sweep(
+        db_engine,
+        world.notifier,
+        settings=world.client._transport.app.state.settings,  # type: ignore[attr-defined]
+    )
 
     [(notification, _, context)] = world.notifier.sent
     assert notification is Notification.MESSAGE_UNREAD_FEW
