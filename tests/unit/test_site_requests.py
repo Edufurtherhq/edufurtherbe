@@ -10,36 +10,39 @@ from app.core.config import Settings
 from app.core.errors import ConfigurationError
 from app.domain.enums import SiteRequestKind
 from app.domain.notifications import Notification
-from app.domain.site_requests import request_details, request_title
+from app.domain.site_requests import INBOX_SETTINGS, request_details, request_title
 from app.infra.clients.notifications import site_requests_gaps
 from app.main import create_app
 
 NO_TEMPLATE = "no email template configured for site_request_received"
 READY: dict[str, Any] = {
     "partnerships_inbox": "partnerships@example.com",
+    "nominations_inbox": "nominations@example.com",
     "support_inbox": "support@example.com",
     "email_templates": {str(Notification.SITE_REQUEST_RECEIVED): "emailit:tem_1"},
 }
 
 
 def test_the_forms_ship_off_and_off_needs_nothing() -> None:
-    off = Settings(_env_file=None, partnerships_inbox=" ", support_inbox="")
+    off = Settings(_env_file=None, partnerships_inbox=" ", nominations_inbox=" ", support_inbox="")
 
-    assert (off.site_requests_enabled, off.partnerships_inbox, off.support_inbox) == (
-        False,
-        None,
-        None,
-    )
+    assert off.site_requests_enabled is False
+    assert (off.partnerships_inbox, off.nominations_inbox, off.support_inbox) == (None, None, None)
     assert site_requests_gaps(off) == []
 
 
-def test_on_they_need_both_inboxes_and_a_template() -> None:
+def test_on_they_need_every_inbox_and_a_template() -> None:
     assert site_requests_gaps(Settings(_env_file=None, site_requests_enabled=True)) == [
         "PARTNERSHIPS_INBOX is not set",
+        "NOMINATIONS_INBOX is not set",
         "SUPPORT_INBOX is not set",
         NO_TEMPLATE,
     ]
     assert site_requests_gaps(Settings(_env_file=None, site_requests_enabled=True, **READY)) == []
+
+
+def test_every_form_has_an_inbox() -> None:
+    assert set(INBOX_SETTINGS) == set(SiteRequestKind)
 
 
 def test_a_sender_with_no_template_id_is_no_template() -> None:

@@ -1244,14 +1244,17 @@ class Settings(BaseSettings):
         default_factory=list, validation_alias=env_key("site_review_hidden_ids")
     )
     #: The public site's forms (PRD 36). Off, `POST /site/requests` is a `404`;
-    #: on, the app refuses to start without both inboxes and a template
+    #: on, the app refuses to start without every inbox and a template
     #: (`site_requests_gaps`).
     site_requests_enabled: bool = Field(
         default=False, validation_alias=env_key("site_requests_enabled")
     )
-    #: Who reads a partner form, and who reads the other forms.
+    #: Who reads a partner form, a nomination, and a paid-interest form.
     partnerships_inbox: EmailStr | None = Field(
         default=None, validation_alias=env_key("partnerships_inbox")
+    )
+    nominations_inbox: EmailStr | None = Field(
+        default=None, validation_alias=env_key("nominations_inbox")
     )
     support_inbox: EmailStr | None = Field(default=None, validation_alias=env_key("support_inbox"))
 
@@ -1280,6 +1283,7 @@ class Settings(BaseSettings):
         "thank_you_audience_id",
         "thank_you_expires_on",
         "partnerships_inbox",
+        "nominations_inbox",
         "support_inbox",
         mode="before",
     )

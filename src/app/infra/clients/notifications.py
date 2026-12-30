@@ -46,6 +46,7 @@ from app.domain.email_registry import READ_BY_ADMINS
 from app.domain.enums import EmailLine
 from app.domain.messages import LineNote, MessageContext, build_variables
 from app.domain.notifications import Channel, Notification
+from app.domain.site_requests import INBOX_SETTINGS
 from app.infra.clients.emailit import EmailitApi, EmailitError, emailit_api
 from app.infra.clients.shared_platforms import Reach, recipient_guard, withheld
 from app.infra.clients.templates import (
@@ -589,7 +590,7 @@ def site_requests_gaps(settings: Settings) -> list[str]:
     nothing else would say."""
     if not settings.site_requests_enabled:
         return []
-    gaps = unset_names(settings, ("partnerships_inbox", "support_inbox"))
+    gaps = unset_names(settings, tuple(INBOX_SETTINGS.values()))
     template = template_gap(settings, Notification.SITE_REQUEST_RECEIVED)
     return gaps if template is None else [*gaps, template]
 
