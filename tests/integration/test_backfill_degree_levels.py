@@ -73,24 +73,32 @@ async def test_a_dry_run_counts_and_writes_nothing(db_engine: AsyncEngine) -> No
     assert await level_of(db_engine, entry) is None
 
 
+async def test_an_imported_entry_is_filled_like_any_other(db_engine: AsyncEngine) -> None:
+    """Its owner chose "BSc" in this app after the import, and saved no level."""
+    user = await a_person(db_engine, "imported")
+    imported = await add_education(db_engine, user, level=None, abbreviation="BSc")
+    await execute_sql(
+        db_engine,
+        "UPDATE education_entries SET legacy_bubble_id = 'legacy-level' WHERE id = :e",
+        e=imported,
+    )
+
+    assert (await run(db_engine, apply=True)).filled == {"Bachelor's": 1}
+    assert await level_of(db_engine, imported) == "bachelors"
+
+
 async def test_it_leaves_every_other_entry_alone(db_engine: AsyncEngine) -> None:
     user = await a_person(db_engine, "others")
     chosen = await add_education(db_engine, user, level="masters", abbreviation="PhD")
     unknown = await add_education(db_engine, user, level=None, abbreviation="M.Litt")
     unnamed = await add_education(db_engine, user, level=None)
     removed = await add_education(db_engine, user, level=None, abbreviation="BSc", deleted=True)
-    legacy = await add_education(db_engine, user, level=None, abbreviation="BSc")
-    await execute_sql(
-        db_engine,
-        "UPDATE education_entries SET legacy_bubble_id = 'legacy-level' WHERE id = :e",
-        e=legacy,
-    )
 
     result = await run(db_engine, apply=True)
 
     assert result == LevelBackfill(filled={}, unknown=("M.Litt",))
     assert await level_of(db_engine, chosen) == "masters"
-    for untouched in (unknown, unnamed, removed, legacy):
+    for untouched in (unknown, unnamed, removed):
         assert await level_of(db_engine, untouched) is None
 
 
