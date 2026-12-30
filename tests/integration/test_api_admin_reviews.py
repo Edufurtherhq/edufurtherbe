@@ -14,7 +14,7 @@ import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.integration.factories import add_education
+from tests.integration.factories import a_review, add_education
 
 from conftest import add_user, api_token, bearer, grant_admin
 
@@ -39,26 +39,6 @@ async def a_user(
         if admin is not None:
             await grant_admin(conn, user_id, admin)
         return UUID(str(user_id))
-
-
-async def a_review(engine: AsyncEngine, *, about: UUID, by: UUID, value: int = 5) -> UUID:
-    async with engine.begin() as conn:
-        return UUID(
-            str(
-                (
-                    await conn.execute(
-                        text(
-                            "INSERT INTO reviews (reviewed_by, reviewed_for, "
-                            "communication_rating, knowledge_rating, practicality_rating, "
-                            "support_rating, valuable_rating, nps_recommend_score, "
-                            "public_review) VALUES (:by, :for_, 3, 3, 3, 3, :v, 9, 'Fine.') "
-                            "RETURNING id"
-                        ),
-                        {"by": by, "for_": about, "v": value},
-                    )
-                ).scalar_one()
-            )
-        )
 
 
 async def a_report(client: httpx.AsyncClient, subject: UUID, review: UUID) -> UUID:

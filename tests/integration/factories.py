@@ -758,3 +758,67 @@ async def add_question(
                 ).scalar_one()
             )
     return question, option_ids
+
+
+async def a_review(
+    engine: AsyncEngine, *, about: UUID, by: UUID, value: int = 5, words: str = "Fine."
+) -> UUID:
+    """A published review of a mentor; ``value`` is its headline rating."""
+    async with engine.begin() as conn:
+        written = await conn.execute(
+            text(
+                "INSERT INTO reviews (reviewed_by, reviewed_for, communication_rating, "
+                "knowledge_rating, practicality_rating, support_rating, valuable_rating, "
+                "nps_recommend_score, public_review) "
+                "VALUES (:by, :about, 3, 3, 3, 3, :value, 9, :words) RETURNING id"
+            ),
+            {"by": by, "about": about, "value": value, "words": words},
+        )
+        return UUID(str(written.scalar_one()))
+
+
+async def set_origin(engine: AsyncEngine, user: UUID, code: str) -> None:
+    """Where ``user`` is from, on a profile made here if they have none."""
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO user_profiles (user_id, origin_country_id) "
+                "VALUES (:u, (SELECT id FROM countries WHERE code = :c)) "
+                "ON CONFLICT (user_id) DO UPDATE SET origin_country_id = EXCLUDED.origin_country_id"
+            ),
+            {"u": user, "c": code},
+        )
+
+
+async def a_named_person(
+    engine: AsyncEngine,
+    email: str,
+    *,
+    first: str | None = "Amara",
+    last: str | None = "Okafor",
+    role: str = "mentee",
+    deleted: bool = False,
+) -> UUID:
+    """A plain account, by the names a screen shows."""
+    async with engine.begin() as conn:
+        return await add_user(
+            conn,
+            email.lower(),
+            first_name=first,
+            last_name=last,
+            primary_role=role,
+            timezone="UTC",
+            deleted_at=dt.datetime(2026, 1, 1, tzinfo=dt.UTC) if deleted else None,
+        )
+
+
+async def a_reviewed_session(
+    engine: AsyncEngine, review: UUID, *, mentor: UUID, mentee: UUID
+) -> UUID:
+    """Attach a completed session to a review, as a written one has."""
+    session_id = await add_session(engine, mentor, mentee=mentee, participant=False)
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE reviews SET session_id = :s WHERE id = :r"), {"s": session_id, "r": review}
+        )
+    return UUID(str(session_id))

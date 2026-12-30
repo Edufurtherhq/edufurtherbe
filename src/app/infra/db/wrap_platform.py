@@ -40,10 +40,10 @@ from app.infra.db.models.sessions import Session
 from app.infra.db.models.user import User, UserProfile
 from app.infra.db.models.wraps import WrapEdition
 from app.infra.db.predicates import application_approved, blank
-from app.infra.db.public_visibility import mentor_exists, mentor_is_public
+from app.infra.db.public_visibility import mentor_exists, mentor_is_public, mentors_where
 from app.infra.db.review_stats import published
 from app.infra.db.wrap_editions import edition_by_key
-from app.infra.db.wrap_figures import counted, held_rows, offerings, zone_of
+from app.infra.db.wrap_figures import counted, held_rows, offerings, over_sessions, zone_of
 from app.infra.db.wrap_letters import edition_block, quotes, seen
 
 __all__ = [
@@ -51,6 +51,7 @@ __all__ = [
     "PlatformMentor",
     "booked_went_ahead",
     "in_app_edition",
+    "mentee_countries",
     "platform_mentors",
     "platform_payload",
     "platform_viewer",
@@ -72,12 +73,7 @@ async def _by_year(session: AsyncSession) -> list[YearCount]:
     held = {
         int(y): int(n)
         for y, n in (
-            await session.execute(
-                select(year, func.count())
-                .join(User, User.id == Session.mentor_id)
-                .where(*counted(None))
-                .group_by(year)
-            )
+            await session.execute(over_sessions(counted(None), year, func.count()).group_by(year))
         ).all()
     }
     asked_year = func.date_part("year", func.timezone("UTC", Session.created_at))
@@ -107,6 +103,26 @@ async def _countries(session: AsyncSession, of: Any, country: Any, who: Any) -> 
     return [CountryCount(str(code), str(name), int(n)) for code, name, n in rows.all()]
 
 
+async def mentee_countries(
+    session: AsyncSession, mentees: Any
+) -> tuple[list[CountryCount], list[CountryCount]]:
+    """Where ``mentees`` (ids, or a select of them) come from, and where they
+    aim for: counted only where set, so each is a floor."""
+    origins = await _countries(
+        session,
+        UserProfile.user_id.in_(mentees),
+        UserProfile.origin_country_id,
+        UserProfile.user_id,
+    )
+    destinations = await _countries(
+        session,
+        MenteeGoalCountry.user_id.in_(mentees),
+        MenteeGoalCountry.country_id,
+        MenteeGoalCountry.user_id,
+    )
+    return origins, destinations
+
+
 async def platform_year(
     session: AsyncSession, window: Window
 ) -> tuple[PlatformFigures, list[UUID]]:
@@ -131,18 +147,7 @@ async def platform_year(
         )
     ).one()
     names, order = await offerings(session)
-    origins = await _countries(
-        session,
-        UserProfile.user_id.in_(mentees),
-        UserProfile.origin_country_id,
-        UserProfile.user_id,
-    )
-    destinations = await _countries(
-        session,
-        MenteeGoalCountry.user_id.in_(mentees),
-        MenteeGoalCountry.country_id,
-        MenteeGoalCountry.user_id,
-    )
+    origins, destinations = await mentee_countries(session, mentees)
     figures = platform_figures(
         counted_up,
         sessions_booked=int(booked),
@@ -271,13 +276,7 @@ def _quotable(*, public: bool) -> list[Any]:
     is about, a mentor still there (`mentor_exists`); on the public link,
     one whose profile is public (`mentor_is_public`)."""
     rule = mentor_is_public() if public else mentor_exists()
-    # Its own `users`, never the reviewer's the quote joins: no correlation.
-    mentors = (
-        select(MentorProfile.user_id)
-        .join(User, User.id == MentorProfile.user_id)
-        .where(*rule)
-        .correlate(None)
-    )
+    mentors = mentors_where(MentorProfile.user_id, *rule)
     return [published(Review.reviewed_for), Review.reviewed_for.in_(mentors)]
 
 

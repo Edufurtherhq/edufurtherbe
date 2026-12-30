@@ -46,14 +46,14 @@ def _author_gone() -> Any:
 
 def last_initial(last_name: Any) -> Any:
     """**The one surname a mentee's words to a mentor carry**: its first
-    letter, or null. A review's byline and a thank-you clip (decision 373).
+    letter, padding aside, or null. A review's byline and a thank-you clip (decision 373).
 
     `nullif`, because `left('', 1)` is `''` rather than null and a client
     concatenating renders "Fauziyah .". Both name columns are nullable, and
     the migrated rows do not go through the boundary that turns an emptied
     string into null.
     """
-    return func.nullif(func.left(last_name, 1), "")
+    return func.nullif(func.left(func.btrim(last_name), 1), "")
 
 
 def author_columns() -> tuple[Any, ...]:

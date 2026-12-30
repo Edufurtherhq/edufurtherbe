@@ -37,7 +37,7 @@ from typing import Any
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from sqlalchemy import func, select
+from sqlalchemy import Select, func, not_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.enums import MentorStatusType
@@ -66,12 +66,13 @@ from app.infra.db.models.reviews import Review
 from app.infra.db.models.sessions import Session
 from app.infra.db.models.user import User
 from app.infra.db.offerings import live_offering
-from app.infra.db.predicates import LIVE, during
+from app.infra.db.predicates import LIVE, blank, during
 from app.infra.db.review_authors import with_author
-from app.infra.db.review_stats import published, review_value, window_summary
+from app.infra.db.review_stats import published, review_value, window_summary, words_between
 from app.infra.db.session_stats import counted_minutes, held
 
 __all__ = [
+    "REVIEWS_SINCE",
     "MentorWrap",
     "QuoteCandidate",
     "audience_figures",
@@ -80,6 +81,7 @@ __all__ = [
     "held_rows",
     "mentor_figures",
     "offerings",
+    "over_sessions",
     "quote_candidates",
     "reviews_window",
     "written_reviews",
@@ -133,6 +135,17 @@ def counted(window: Window | None) -> tuple[Any, ...]:
     return (held(Session.mentor_id, window), counted_session(), LIVE)
 
 
+def over_sessions(chosen: tuple[Any, ...], *columns: Any) -> Select[Any]:
+    """``columns`` over the sessions ``chosen`` keeps. A filter ending in `LIVE`,
+    as `counted` does, reads the mentor's row, so the join is always here."""
+    return (
+        select(*columns)
+        .select_from(Session)
+        .join(User, User.id == Session.mentor_id)
+        .where(*chosen)
+    )
+
+
 async def held_rows(
     session: AsyncSession, window: Window, only: UUID | None = None
 ) -> dict[UUID, list[Held]]:
@@ -157,7 +170,8 @@ async def _rows(
     mine = () if only is None else (Session.mentor_id == only,)
     rows = (
         await session.execute(
-            select(
+            over_sessions(
+                (*chosen, *mine),
                 Session.mentor_id,
                 Session.mentee_id,
                 Session.starts_at,
@@ -165,8 +179,6 @@ async def _rows(
                 Session.session_type_id,
                 Session.topic,
             )
-            .join(User, User.id == Session.mentor_id)
-            .where(*chosen, *mine)
         )
     ).all()
     types = {row.session_type_id for row in rows if row.session_type_id is not None}
@@ -269,7 +281,7 @@ async def written_reviews(
         .where(
             published(mentor),
             during(Review.created_at, reviews_window(window)),
-            func.char_length(func.btrim(Review.public_review)) > 0,
+            not_(blank(Review.public_review)),
         )
         .order_by(Review.created_at.desc(), Review.id.desc())
     )
@@ -376,13 +388,12 @@ async def quote_candidates(
     a recommend score of 8 or more, written before ``window`` ends as the
     rating's reviews are (`reviews_window()`), the warmest and newest first. For the
     team's report only; the letter carries the PM's picks."""
-    low, high = QUOTE_LENGTH
     rows = await session.execute(
         select(Review.id, Review.nps_recommend_score, Review.public_review, Review.created_at)
         .where(
             published(mentor),
             during(Review.created_at, reviews_window(window)),
-            func.char_length(Review.public_review).between(low, high),
+            words_between(QUOTE_LENGTH),
             Review.nps_recommend_score >= QUOTE_MIN_RECOMMEND,
         )
         .order_by(Review.nps_recommend_score.desc(), Review.created_at.desc())

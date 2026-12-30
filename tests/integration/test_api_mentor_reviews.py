@@ -531,15 +531,20 @@ async def test_the_count_matches_the_list_when_a_reviewer_is_deleted(profile: Pr
     assert [row["author_deleted"] for row in listed] == [False, True]
 
 
-async def test_an_empty_surname_yields_no_initial(profile: Profile) -> None:
+@pytest.mark.parametrize(
+    ("surname", "initial"), [("", None), ("  ", None), (" Fashola", "F"), ("Fashola", "F")]
+)
+async def test_an_empty_surname_yields_no_initial(
+    profile: Profile, surname: str, initial: str | None
+) -> None:
     """`left('', 1)` is `''`, not null, and a client concatenating renders
     "Fauziyah ." — the migrated rows do not pass through the boundary that turns
     an emptied string into null."""
-    await profile.reviewed(author_name=("Fauziyah", ""))
+    await profile.reviewed(author_name=("Fauziyah", surname))
 
     row = (await profile.listed())["data"][0]
 
-    assert row["author_last_initial"] is None
+    assert row["author_last_initial"] == initial
 
 
 # --------------------------------------------------------------------------

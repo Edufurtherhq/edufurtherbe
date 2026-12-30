@@ -14,9 +14,13 @@ from tests.integration.factories import (
     make_bookable_mentor,
     make_public_mentor,
     mark_open,
+    set_origin,
     token_for,
 )
-from tests.integration.helpers.api_mentor_search import give_offering
+from tests.integration.helpers.api_mentor_search import (
+    TESTS,
+    give_offering,
+)
 from tests.integration.helpers.api_mentors import set_study_country
 
 from app.infra.db.mentor_match_store import mentee_answers
@@ -27,18 +31,6 @@ pytestmark = [pytest.mark.db, pytest.mark.anyio]
 
 URL = "/api/v1/me/mentor-matches"
 INTERVIEW = "interview-preparation"
-TESTS = "test-preparation"
-
-
-async def set_origin(engine: AsyncEngine, user: UUID, code: str) -> None:
-    await execute_sql(
-        engine,
-        "INSERT INTO user_profiles (user_id, origin_country_id) "
-        "SELECT :u, id FROM countries WHERE code = :c "
-        "ON CONFLICT (user_id) DO UPDATE SET origin_country_id = EXCLUDED.origin_country_id",
-        u=user,
-        c=code,
-    )
 
 
 async def a_mentee(

@@ -16,12 +16,12 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.factories import add_session_type, token_for
 from tests.integration.helpers.api_mentor_reviews import Profile, a_profile
+from tests.integration.helpers.api_mentor_search import TESTS
 
 from conftest import bearer
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
-TESTS = "test-preparation"
 INTERVIEW = "interview-preparation"
 SCHOLARSHIPS = "scholarships-financial-aid"
 

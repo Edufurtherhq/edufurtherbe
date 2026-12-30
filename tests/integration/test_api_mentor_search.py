@@ -27,8 +27,10 @@ from tests.integration.factories import (
     add_session_type,
     make_bookable_mentor,
     make_public_mentor,
+    set_origin,
 )
 from tests.integration.helpers.api_mentor_search import URL, give_offering, set_headline, walk
+from tests.integration.helpers.api_mentors import set_study_country
 
 from app.api.schemas import common
 from app.api.schemas.common import MAX_SEARCH_OFFSET
@@ -455,34 +457,12 @@ async def set_bio(engine: AsyncEngine, mentor: UUID, about: str) -> None:
         )
 
 
-async def set_origin_country(engine: AsyncEngine, mentor: UUID, code: str) -> None:
+async def set_program(engine: AsyncEngine, mentor: UUID, program: str) -> None:
     async with engine.begin() as conn:
         await conn.execute(
-            text(
-                "INSERT INTO user_profiles (user_id, origin_country_id) "
-                "VALUES (:u, (SELECT id FROM countries WHERE code = :c))"
-            ),
-            {"u": mentor, "c": code},
+            text("UPDATE mentor_profiles SET primary_study_program = :p WHERE user_id = :u"),
+            {"u": mentor, "p": program},
         )
-
-
-async def set_study(
-    engine: AsyncEngine, mentor: UUID, *, code: str = "", program: str = ""
-) -> None:
-    async with engine.begin() as conn:
-        if code:
-            await conn.execute(
-                text(
-                    "UPDATE mentor_profiles SET primary_study_country_id = "
-                    "(SELECT id FROM countries WHERE code = :c) WHERE user_id = :u"
-                ),
-                {"u": mentor, "c": code},
-            )
-        if program:
-            await conn.execute(
-                text("UPDATE mentor_profiles SET primary_study_program = :p WHERE user_id = :u"),
-                {"u": mentor, "p": program},
-            )
 
 
 async def test_search_finds_a_mentor_by_first_name(
@@ -514,7 +494,7 @@ async def test_search_finds_a_mentor_by_primary_study_program(
     api_client: httpx.AsyncClient, db_engine: AsyncEngine
 ) -> None:
     mentor = await make_bookable_mentor(db_engine, "q-program")
-    await set_study(db_engine, mentor, program="Naval Architecture")
+    await set_program(db_engine, mentor, "Naval Architecture")
 
     assert str(mentor) in await ids(api_client, f"{URL}?q=naval")
 
@@ -569,7 +549,7 @@ async def test_search_finds_a_mentor_by_study_country(
     api_client: httpx.AsyncClient, db_engine: AsyncEngine
 ) -> None:
     mentor = await make_bookable_mentor(db_engine, "q-study-country")
-    await set_study(db_engine, mentor, code="GB")
+    await set_study_country(db_engine, mentor, "GB")
 
     assert str(mentor) in await ids(api_client, f"{URL}?q=United Kingdom")
 
@@ -578,7 +558,7 @@ async def test_search_finds_a_mentor_by_origin_country(
     api_client: httpx.AsyncClient, db_engine: AsyncEngine
 ) -> None:
     mentor = await make_bookable_mentor(db_engine, "q-origin")
-    await set_origin_country(db_engine, mentor, "NG")
+    await set_origin(db_engine, mentor, "NG")
 
     assert str(mentor) in await ids(api_client, f"{URL}?q=Nigeria")
 
@@ -658,7 +638,7 @@ async def test_a_name_match_outranks_a_country_match(
             text("UPDATE users SET last_name = 'Nigeria' WHERE id = :u"), {"u": by_name}
         )
     by_country = await make_bookable_mentor(db_engine, "q-rank-country")
-    await set_study(db_engine, by_country, code="NG")
+    await set_study_country(db_engine, by_country, "NG")
 
     found = await ids(api_client, f"{URL}?q=Nigeria")
 
@@ -1049,9 +1029,7 @@ async def test_the_total_is_how_many_mentors_the_pages_list(
     await make_public_mentor(db_engine, "total-not-bookable")  # listed: counted (#219)
     await make_public_mentor(db_engine, "total-unlisted", listed=False)
 
-    total, seen = await walk(api_client, "")
-
-    assert total == len(seen) == 4
+    assert len(await walk(api_client, "")) == 4
 
 
 async def test_the_total_counts_only_what_the_offering_filter_lists(
@@ -1062,9 +1040,7 @@ async def test_the_total_counts_only_what_the_offering_filter_lists(
         if n:
             await give_offering(db_engine, mentor, "test-preparation")
 
-    total, seen = await walk(api_client, "offering=test-preparation")
-
-    assert total == len(seen) == 2
+    assert len(await walk(api_client, "offering=test-preparation")) == 2
 
 
 async def test_the_total_counts_only_what_a_search_matches(
@@ -1075,9 +1051,7 @@ async def test_the_total_counts_only_what_a_search_matches(
         if n:
             await set_headline(db_engine, mentor, "Chemistry tutor")
 
-    total, seen = await walk(api_client, "q=chemistry")
-
-    assert total == len(seen) == 2
+    assert len(await walk(api_client, "q=chemistry")) == 2
 
 
 async def test_no_mentors_is_a_total_of_zero(api_client: httpx.AsyncClient) -> None:

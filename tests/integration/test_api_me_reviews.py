@@ -13,7 +13,12 @@ import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tests.integration.factories import add_session, add_session_type, make_public_mentor
+from tests.integration.factories import (
+    a_review,
+    a_reviewed_session,
+    add_session_type,
+    make_public_mentor,
+)
 
 from conftest import add_user, api_token, bearer
 
@@ -32,26 +37,6 @@ async def a_user(engine: AsyncEngine, auth_id: UUID, *, role: str = "mentee") ->
             last_name="Lovelace",
             primary_role=role,
             timezone="Africa/Lagos",
-        )
-
-
-async def a_review(engine: AsyncEngine, *, about: UUID, by: UUID, text_: str = "Fine.") -> UUID:
-    async with engine.begin() as conn:
-        return UUID(
-            str(
-                (
-                    await conn.execute(
-                        text(
-                            "INSERT INTO reviews (reviewed_by, reviewed_for, "
-                            "communication_rating, knowledge_rating, practicality_rating, "
-                            "support_rating, valuable_rating, nps_recommend_score, "
-                            "public_review) VALUES (:by, :for_, 3, 3, 3, 3, 5, 9, :t) "
-                            "RETURNING id"
-                        ),
-                        {"by": by, "for_": about, "t": text_},
-                    )
-                ).scalar_one()
-            )
         )
 
 
@@ -205,8 +190,8 @@ async def test_the_list_shows_only_reviews_about_you(
     subject_id = await a_user(db_engine, subject, role="mentor")
     other_id = await a_user(db_engine, other, role="mentor")
     author_id = await a_user(db_engine, author)
-    await a_review(db_engine, about=subject_id, by=author_id, text_="Yours.")
-    await a_review(db_engine, about=other_id, by=author_id, text_="Theirs.")
+    await a_review(db_engine, about=subject_id, by=author_id, words="Yours.")
+    await a_review(db_engine, about=other_id, by=author_id, words="Theirs.")
 
     assert [row["public_review"] for row in await listed(api_client, subject)] == ["Yours."]
 
@@ -325,7 +310,7 @@ async def test_a_deleted_reviewer_stays_listed_without_their_identity(
     subject_auth = uuid4()
     subject = await a_user(db_engine, subject_auth, role="mentor")
     author = await a_user(db_engine, uuid4())
-    await a_review(db_engine, about=subject, by=author, text_="Useful.")
+    await a_review(db_engine, about=subject, by=author, words="Useful.")
     async with db_engine.begin() as conn:
         await conn.execute(text("UPDATE users SET deleted_at = now() WHERE id = :u"), {"u": author})
 
@@ -335,18 +320,6 @@ async def test_a_deleted_reviewer_stays_listed_without_their_identity(
     assert row["author_deleted"] is True
     assert row["author_first_name"] is None
     assert row["author_last_initial"] is None
-
-
-async def a_reviewed_session(
-    engine: AsyncEngine, review: UUID, *, mentor: UUID, mentee: UUID
-) -> UUID:
-    """Attach a completed session to a review, as a written one has."""
-    session_id = await add_session(engine, mentor, mentee=mentee, participant=False)
-    async with engine.begin() as conn:
-        await conn.execute(
-            text("UPDATE reviews SET session_id = :s WHERE id = :r"), {"s": session_id, "r": review}
-        )
-    return UUID(str(session_id))
 
 
 async def test_a_live_reviewers_session_is_named(
@@ -429,7 +402,7 @@ async def test_a_review_of_a_session_names_its_session_type(
     essay = await add_session_type(db_engine, subject, name="Essay review")
     for offering, words in ((cv, "About the CV."), (essay, "About the essay.")):
         author = await a_user(db_engine, uuid4())
-        review = await a_review(db_engine, about=subject, by=author, text_=words)
+        review = await a_review(db_engine, about=subject, by=author, words=words)
         session_id = await a_reviewed_session(db_engine, review, mentor=subject, mentee=author)
         await of_type(db_engine, session_id, offering)
 
