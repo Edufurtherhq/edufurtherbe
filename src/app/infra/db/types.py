@@ -93,6 +93,7 @@ from app.domain.enums import (
     ShareMethod,
     SignupChannel,
     SignupSource,
+    SiteRequestKind,
     ThankYouInviteStatus,
     UnlistedReason,
     UploadRefusal,
@@ -299,6 +300,8 @@ TEXT_CHECK_ENUMS: dict[type[StrEnum], frozenset[str]] = {
     WrapAudience: frozenset({"ck_wrap_editions_audience_rule_is_known"}),
     # Each address's latest marketing email choice (decision 382).
     MarketingChoice: frozenset({"ck_marketing_choices_choice_is_known"}),
+    # Requests from the public site's forms (PRD 36).
+    SiteRequestKind: frozenset({"ck_site_requests_kind_is_known"}),
 }
 
 # Vocabularies with no single database column to constrain, and why.

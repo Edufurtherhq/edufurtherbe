@@ -170,6 +170,8 @@ CLEAR: frozenset[str] = frozenset(
         "session_type_stages",
         "session_types",
         "sessions",
+        # Requests from the public site's forms (PRD 36).
+        "site_requests",
         "thank_you_video_invites",
         "user_activity_days",
         "user_awards",
