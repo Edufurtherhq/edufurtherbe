@@ -219,7 +219,7 @@ class Notification(StrEnum):
     THANK_YOU_VIDEO_RECEIVED = "thank_you_video_received"
 
     #: **Somebody sent a form on the public site** (PRD 36): to the team's
-    #: partnerships or support inbox, not to a person, and carrying the answers.
+    #: partnerships, nominations or support inbox, not to a person, and carrying the answers.
     SITE_REQUEST_RECEIVED = "site_request_received"
 
     #: And declined, carrying whatever note the reviewer gave: as `reason`

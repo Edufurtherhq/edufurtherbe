@@ -66,7 +66,7 @@ from app.domain.push import (
     session_push_spec,
 )
 from app.domain.sessions import OTHER_SIDE, other_party, role_of
-from app.domain.site_requests import PARTNERSHIP_KINDS, request_details, request_title
+from app.domain.site_requests import INBOX_SETTINGS, request_details, request_title
 from app.infra.clients.emailit_audiences import (
     AudienceOutcome,
     AudiencesPort,
@@ -1165,7 +1165,7 @@ async def _team_email(
     if found is None:
         raise Superseded
     kind, payload = found
-    inbox = settings.partnerships_inbox if kind in PARTNERSHIP_KINDS else settings.support_inbox
+    inbox: str | None = getattr(settings, INBOX_SETTINGS[kind])
     if inbox is None:
         return None
     return inbox, MessageContext(

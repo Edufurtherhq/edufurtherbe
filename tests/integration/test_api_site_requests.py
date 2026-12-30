@@ -29,6 +29,7 @@ pytestmark = [pytest.mark.db, pytest.mark.anyio]
 
 URL = "/api/v1/site/requests"
 PARTNERSHIPS = "partnerships@example.com"
+NOMINATIONS = "nominations@example.com"
 SUPPORT = "support@example.com"
 
 PARTNER = {
@@ -56,6 +57,7 @@ def settings(**changes: Any) -> Settings:
         **{
             "site_requests_enabled": True,
             "partnerships_inbox": PARTNERSHIPS,
+            "nominations_inbox": NOMINATIONS,
             "support_inbox": SUPPORT,
             "email_templates": {str(Notification.SITE_REQUEST_RECEIVED): "emailit:tem_1"},
             **changes,
@@ -118,7 +120,7 @@ async def test_a_nomination_keeps_the_link_in_its_one_form(
     ("body", "inbox", "title", "words"),
     [
         (PARTNER, PARTNERSHIPS, "[Site] partner: Ada Obi", "Organization: Unilag"),
-        (NOMINATION, SUPPORT, "[Site] nomination: Ben", "They have agreed: Yes"),
+        (NOMINATION, NOMINATIONS, "[Site] nomination: Ben", "They have agreed: Yes"),
         (PAID, SUPPORT, "[Site] paid interest: Dayo", "Reason: Visas"),
     ],
 )

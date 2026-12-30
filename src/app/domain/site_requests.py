@@ -6,10 +6,14 @@ from collections.abc import Mapping
 
 from app.domain.enums import SiteRequestKind
 
-__all__ = ["KEPT_DAYS", "PARTNERSHIP_KINDS", "request_details", "request_title"]
+__all__ = ["INBOX_SETTINGS", "KEPT_DAYS", "request_details", "request_title"]
 
-#: The forms the partnerships inbox answers; support answers every other.
-PARTNERSHIP_KINDS = frozenset({SiteRequestKind.PARTNER})
+#: The setting that holds the inbox each form is emailed to.
+INBOX_SETTINGS: Mapping[SiteRequestKind, str] = {
+    SiteRequestKind.PARTNER: "partnerships_inbox",
+    SiteRequestKind.NOMINATION: "nominations_inbox",
+    SiteRequestKind.PAID_INTEREST: "support_inbox",
+}
 
 #: How long a form is kept before the daily job deletes it. A nomination holds
 #: the details of somebody who did not send it, so it goes soonest.
