@@ -56,6 +56,8 @@ NO_CALLER = {
     ("POST", "/api/v1/callbacks/mux"),
     ("POST", "/api/v1/callbacks/emailit"),
     # Authenticated by its one-time link, not a user: no preview reaches it.
+    # The public site's own server sends it: no member, and no preview, calls it.
+    ("POST", "/api/v1/site/requests"),
     ("POST", "/api/v1/thank-you-videos/invites/{token}/upload"),
 }
 

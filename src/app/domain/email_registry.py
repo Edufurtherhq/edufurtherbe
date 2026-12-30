@@ -223,6 +223,12 @@ EMAILS: tuple[EmailEntry, ...] = (
         (Recipient.ADMINS,),
     ),
     _e(
+        N.SITE_REQUEST_RECEIVED,
+        "Site request received",
+        "Somebody sends a form on the public site",
+        (Recipient.ADMINS,),
+    ),
+    _e(
         N.MENTOR_RETURN_REMINDER,
         "Return reminder",
         "Before a paused mentor's return date, or while paused with no date",

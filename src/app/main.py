@@ -13,7 +13,13 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from app.api import errors
 from app.api.deps.core import PREVIEW_HEADER, READ_ONLY_METHODS, get_session_factory
 from app.api.deps.public_pages import KeptPages
-from app.api.deps.site import SITE_READS_PER_MINUTE
+from app.api.deps.site import (
+    SITE_READS_PER_MINUTE,
+    SITE_REQUEST_KEYS,
+    SITE_REQUESTS_PER_DAY,
+    SITE_REQUESTS_PER_HOUR,
+    SITE_REQUESTS_TOGETHER_PER_HOUR,
+)
 from app.api.edge_proxy import EdgeProxyMiddleware
 from app.api.limits import BodyLimitMiddleware
 from app.api.per_viewer import PerViewerHeadersMiddleware
@@ -75,6 +81,7 @@ from app.api.routes.sessions import REPLAYED_HEADER
 from app.core.config import (
     Settings,
     analytics_gaps,
+    env_key,
     get_settings,
     member_sync_gaps,
     production_gaps,
@@ -94,7 +101,7 @@ from app.domain.thank_you_videos import (
 )
 from app.infra.clients.ai_router import load_signing_key
 from app.infra.clients.emailit_audiences import audiences_for, sending
-from app.infra.clients.notifications import email_bcc_gaps, live_notifier
+from app.infra.clients.notifications import email_bcc_gaps, live_notifier, site_requests_gaps
 from app.infra.clients.posthog_errors import SHUTDOWN_DEADLINE, error_reporter_for
 from app.infra.clients.video_host import video_host_for
 from app.infra.clients.web_push import sender_for
@@ -557,12 +564,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # while sending nothing; every gap is named at once, not one per deploy.
     if resolved.environment == "production" and (gaps := production_gaps(resolved)):
         raise ConfigurationError("Not fit for production: " + "; ".join(gaps) + ".")
-    # Analytics on but unconfigured would queue every event and send none.
-    if gaps := analytics_gaps(resolved):
-        raise ConfigurationError("ANALYTICS_ENABLED is on but " + "; ".join(gaps) + ".")
-    # The member sync on but unconfigured would queue every member, send none.
-    if gaps := member_sync_gaps(resolved):
-        raise ConfigurationError("EMAILIT_MEMBER_SYNC_ENABLED is on but " + "; ".join(gaps) + ".")
+    # Switched on but unconfigured, each of these would queue its work and send
+    # none of it, or thank a sender nobody reads, with nothing saying so.
+    for switch, gaps_of in (
+        ("analytics_enabled", analytics_gaps),
+        ("emailit_member_sync_enabled", member_sync_gaps),
+        ("site_requests_enabled", site_requests_gaps),
+    ):
+        if gaps := gaps_of(resolved):
+            raise ConfigurationError(f"{env_key(switch)} is on but " + "; ".join(gaps) + ".")
     # A BCC copies the team, so only on an email only staff receive.
     if gaps := email_bcc_gaps(resolved):
         raise ConfigurationError("; ".join(gaps) + ".")
@@ -646,6 +656,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # pages themselves, each kept ten minutes.
     application.state.site_reads_budget = SlidingWindow(SITE_READS_PER_MINUTE, window_seconds=60.0)
     application.state.site_pages = KeptPages()
+    # The site's forms: every sender together, then per address (PRD 36).
+    application.state.site_requests_budget = SlidingWindow(
+        SITE_REQUESTS_TOGETHER_PER_HOUR, window_seconds=3600.0
+    )
+    application.state.site_request_hours = KeyedSlidingWindows(
+        SITE_REQUESTS_PER_HOUR, 3600.0, max_keys=SITE_REQUEST_KEYS
+    )
+    application.state.site_request_days = KeyedSlidingWindows(
+        SITE_REQUESTS_PER_DAY, 24 * 3600.0, max_keys=SITE_REQUEST_KEYS
+    )
     # The call page's tokens and reports, per person and endpoint (decision 393).
     application.state.call_page_windows = KeyedSlidingWindows(
         CALL_PAGE_REQUESTS_PER_WINDOW, CALL_PAGE_WINDOW_SECONDS, max_keys=CALL_PAGE_KEYS

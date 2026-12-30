@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import unicodedata
 
-__all__ = ["has_letter", "hidden_characters", "is_invisible", "visible_only"]
+__all__ = ["has_letter", "hidden_characters", "is_invisible", "one_line", "visible_only"]
 
 #: Zero-width non-joiner and joiner. Format characters, but **orthography** in
 #: several scripts: Persian writes a ZWNJ inside words (Shift+Space on its
@@ -71,3 +71,8 @@ def hidden_characters(text: str) -> list[str]:
 def has_letter(text: str) -> bool:
     """Whether `text` holds at least one letter, in any script."""
     return any(unicodedata.category(character).startswith("L") for character in text)
+
+
+def one_line(text: str) -> str:
+    """`text` on one line: every run of spaces and line breaks is one space."""
+    return " ".join(text.split())

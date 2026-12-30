@@ -100,6 +100,7 @@ from app.infra.db.models.wraps import MentorWrapContent, MentorWrapOverride, Men
 from app.infra.db.models.writing_assist import WritingAssistRequest
 from app.infra.db.outbox import forget_unsent_about
 from app.infra.db.predicates import ERASED_DOMAIN, LIVE, purge_passed, restorable
+from app.infra.db.site_requests import forget_site_requests
 from app.infra.db.slugs import give_slug
 from app.infra.db.thank_you_video_store import (
     approved_with_mentor,
@@ -367,6 +368,8 @@ async def purge_due_accounts(
                     await asyncio.to_thread(audiences.delete_contact, address)
                     # The address's marketing choice goes with its contact (decision 382).
                     await forget_choice(session, address)
+                    # And the forms it sent from the public site (PRD 36).
+                    await forget_site_requests(session, address)
                 for asset_id in await lock_clip_assets(session, user_id):
                     await asyncio.to_thread(video_host.delete_asset, asset_id)
                 if analytics is not None:

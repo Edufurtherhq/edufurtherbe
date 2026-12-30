@@ -336,6 +336,31 @@ def pointer(loc: tuple[object, ...] | list[object]) -> str:
     return json_pointer(rest)
 
 
+def _in_body(loc: tuple[object, ...], body: object) -> tuple[object, ...]:
+    """``loc`` without the tag Pydantic adds inside a tagged union: the branch
+    it chose (``partner`` in ``/partner/name``) is no field of what was sent."""
+    if len(loc) > 2 and loc[0] == "body" and isinstance(body, dict) and loc[1] not in body:
+        return (loc[0], *loc[2:])
+    return loc
+
+
+#: A tagged union's own two refusals, in our words: Pydantic's name no field,
+#: and repeat what was sent beside the names of our classes.
+_TAG_REFUSALS = {
+    "union_tag_not_found": "Field required",
+    "union_tag_invalid": "Input should be one of the documented values",
+}
+
+
+def _refused(error: dict[str, Any], body: object) -> tuple[tuple[object, ...], str]:
+    """Where one validation error is in what was sent, and its message."""
+    loc = tuple(error.get("loc", ()))
+    if message := _TAG_REFUSALS.get(str(error.get("type"))):
+        field = str(error.get("ctx", {}).get("discriminator", "")).strip("'")
+        return (*loc, field), message
+    return _in_body(loc, body), str(error.get("msg", ""))
+
+
 def _problem_type(exc: Exception) -> str:
     """The problem type for a refusal, or the default when it has none.
 
@@ -512,10 +537,10 @@ async def handle_request_validation_error(
     caller's own request, tell them nothing about this service, and without them
     a client cannot say which field was wrong.
     """
-    errors: list[dict[str, Any]] = getattr(exc, "errors", lambda: [])()
+    body = getattr(exc, "body", None)
+    errors = [_refused(error, body) for error in getattr(exc, "errors", lambda: [])()]
     detail = "; ".join(
-        f"{'.'.join(str(part) for part in error.get('loc', ())[1:])}: {error.get('msg', '')}"
-        for error in errors
+        f"{'.'.join(str(part) for part in loc[1:])}: {message}" for loc, message in errors
     )
     return problem(
         status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -524,10 +549,7 @@ async def handle_request_validation_error(
         # **The message only, never `input`.** Pydantic's error carries the
         # submitted value; a password typed into the wrong field must not come
         # back in the response, or land in a log that records response bodies.
-        errors=[
-            {"pointer": pointer(error.get("loc", ())), "message": str(error.get("msg", ""))}
-            for error in errors
-        ],
+        errors=[{"pointer": pointer(loc), "message": message} for loc, message in errors],
     )
 
 

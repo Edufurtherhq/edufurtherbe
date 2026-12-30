@@ -19,6 +19,7 @@ from app.core.config import Settings, get_settings
 from app.domain.enums import WrapKind
 from app.domain.notifications import Notification
 from app.domain.wraps import WrapRuleError, check_entry_email, effective_flags
+from app.infra.clients.notifications import template_gap
 from app.infra.db.analytics_scope import sendable
 from app.infra.db.marketing_choices import unsubscribed
 from app.infra.db.models.mentoring import MentorProfile
@@ -101,8 +102,8 @@ def check_template(settings: Settings, email: EntryEmail) -> None:
     """Refuse to queue ``email`` before ``EMAIL_TEMPLATES`` maps its
     template: a row re-checked at send time waits uncounted for one, and a
     batch of them would fill every hourly sweep's batch meanwhile."""
-    if not settings.email_templates.get(email.notification):
-        raise WrapRuleError(f"EMAIL_TEMPLATES does not map {email.notification} yet")
+    if gap := template_gap(settings, email.notification):
+        raise WrapRuleError(gap)
 
 
 async def subscribed(session: AsyncSession, mentors: list[UUID]) -> list[UUID]:
