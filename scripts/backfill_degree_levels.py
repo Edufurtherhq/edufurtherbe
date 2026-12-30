@@ -3,8 +3,8 @@
     railway run uv run python scripts/backfill_degree_levels.py            # dry run
     railway run uv run python scripts/backfill_degree_levels.py --apply    # write
 
-Read from the entry's abbreviation ("PhD" is a doctorate). Only entries made in
-this app, never imported ones, and never one that has a level. Safe to re-run:
+Read from the entry's abbreviation ("PhD" is a doctorate). Imported
+entries too, and never one that has a level. Safe to re-run:
 a second run finds nothing to do. The rules are in `app.domain.degrees` and
 `app.infra.db.degree_levels`; this only wires them up.
 """
