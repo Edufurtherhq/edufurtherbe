@@ -2,17 +2,20 @@
 
 from __future__ import annotations
 
+import datetime as dt
 from collections.abc import Mapping
 from uuid import UUID
 
-from sqlalchemy import delete, insert, or_, select
+from sqlalchemy import and_, delete, insert, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.emails import normalise_email
 from app.domain.enums import SiteRequestKind
+from app.domain.site_requests import KEPT_DAYS
 from app.infra.db.models import SiteRequest
+from app.infra.db.retention import delete_past
 
-__all__ = ["add_site_request", "forget_site_requests", "site_request"]
+__all__ = ["add_site_request", "forget_site_requests", "site_request", "sweep_site_requests"]
 
 
 async def add_site_request(
@@ -56,3 +59,15 @@ async def forget_site_requests(session: AsyncSession, email: str) -> None:
             )
         )
     )
+
+
+async def sweep_site_requests(session: AsyncSession, *, now: dt.datetime, dry_run: bool) -> int:
+    """Delete every form older than its kind is kept (`KEPT_DAYS`); the count.
+    A dry run counts. The caller commits."""
+    past = or_(
+        *(
+            and_(SiteRequest.kind == kind, SiteRequest.created_at < now - dt.timedelta(days=days))
+            for kind, days in KEPT_DAYS.items()
+        )
+    )
+    return await delete_past(session, SiteRequest, past, dry_run=dry_run)

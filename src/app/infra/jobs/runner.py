@@ -78,6 +78,7 @@ from app.infra.db.session_writer import (
     settle_attendance,
 )
 from app.infra.db.session_writer.attendance import RECORDS_READ_BUDGET
+from app.infra.db.site_requests import sweep_site_requests
 from app.infra.db.triggers import timestamps_from_source_across
 from app.infra.db.visitor_day_keys import prune_past_keys
 from app.infra.etl.institutions import country_ids, link_education, mirror
@@ -101,17 +102,19 @@ MEMBER_SYNC_BUDGET = dt.timedelta(seconds=90)
 
 
 def retention_counts(
-    files: dict[str, int], *, idempotency_keys: int, visitor_day_keys: int
+    files: dict[str, int], *, idempotency_keys: int, visitor_day_keys: int, site_requests: int
 ) -> dict[str, int]:
     """What the daily retention job reports — the one place its keys are named.
 
     The file steps' keys come from `sweep_counts` and `message_sweep_counts`;
-    this adds the two key sweeps'. In a dry run each is what *would* be removed.
+    this adds the two key sweeps' and the public forms'. In a dry run each is
+    what *would* be removed.
     """
     return {
         **files,
         "idempotency_keys_deleted": idempotency_keys,
         "visitor_day_keys_deleted": visitor_day_keys,
+        "site_requests_deleted": site_requests,
     }
 
 
@@ -443,14 +446,15 @@ class RuntimeJobs:
 
     async def _sweep_intake_files(self, *, dry_run: bool) -> dict[str, int]:
         """The daily retention job: intake files, message files never sent
-        (decision 302), expired idempotency keys, and past visitor day keys.
+        (decision 302), expired idempotency keys, past visitor day keys, and the
+        public site's forms past their time (decision 397).
 
-        The key sweeps (#353, decision 348) ride here rather than on schedules
+        The last three (#353, decision 348) ride here rather than on schedules
         of their own, because every step exists for one reason — not keeping
         what could tie data to a person past its use — and another schedule
         would be one more thing to set up on every environment. Visits delete
-        past day keys too; this run catches a day nobody visited after. Both
-        key sweeps run even with no storage configured.
+        past day keys too; this run catches a day nobody visited after. All
+        three run even with no storage configured.
         """
         settings = self.settings
         now = dt.datetime.now(dt.UTC)
@@ -460,6 +464,9 @@ class RuntimeJobs:
                 keys = await sweep_expired_keys(session, now=now, dry_run=dry_run)
             async with factory() as session:
                 day_keys = await prune_past_keys(session, today=activity_day(now), dry_run=dry_run)
+                await session.commit()
+            async with factory() as session:
+                forms = await sweep_site_requests(session, now=now, dry_run=dry_run)
                 await session.commit()
             with httpx.Client(timeout=CATALOGUE_TIMEOUT) as client:
                 storage = intake_storage_for(settings, client)
@@ -487,7 +494,9 @@ class RuntimeJobs:
                             unused_hours=settings.intake_file_unused_hours,
                             dry_run=dry_run,
                         )
-            return retention_counts(files, idempotency_keys=keys, visitor_day_keys=day_keys)
+            return retention_counts(
+                files, idempotency_keys=keys, visitor_day_keys=day_keys, site_requests=forms
+            )
 
     async def _purge_deleted_users(self, *, dry_run: bool) -> dict[str, int]:
         """Purge self-deleted accounts past their 30 days (`account_purge`).
