@@ -17,6 +17,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncEngine
+from tests.integration.factories import until_blocked
 from tests.integration.helpers.api_admin import make_user
 from tests.integration.helpers.api_preview_sessions import (
     BASE,
@@ -360,7 +361,7 @@ async def test_two_starts_at_once_in_one_sign_in_queue_and_leave_one_live(
     async with sessions() as one, sessions() as two:
         await preview_store.start(one, owner, first_user)
         second = asyncio.create_task(preview_store.start(two, owner, second_user))
-        await asyncio.sleep(0.5)
+        await until_blocked(db_engine, second)
         assert not second.done(), "the second start did not wait for the first"
         await one.commit()
         await second

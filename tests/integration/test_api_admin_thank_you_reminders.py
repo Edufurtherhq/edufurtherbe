@@ -20,6 +20,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncEngine
+from tests.integration.factories import until_blocked
 from tests.integration.helpers.api_admin_credit_reads import an_admin
 from tests.integration.helpers.api_admin_credits import a_user
 from tests.integration.thank_you_fakes import (  # noqa: F401 - wired_fixture is a fixture
@@ -432,8 +433,7 @@ async def test_a_claim_holds_the_invite_so_two_admins_send_one_reminder(
             await claim_reminder(second, invite.id)
         await second.rollback()
         waiting = asyncio.ensure_future(claim_reminder(second, invite.id))
-        await asyncio.sleep(0.2)
-        assert not waiting.done()
+        await until_blocked(db_engine, waiting)
         await first.commit()
         assert await waiting is RemindSkip.REMINDED_RECENTLY
         await second.rollback()

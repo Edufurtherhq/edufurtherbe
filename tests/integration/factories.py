@@ -442,7 +442,7 @@ async def add_block(engine: AsyncEngine, mentor: UUID, day: object) -> None:
         )
 
 
-async def until_blocked(engine: AsyncEngine) -> None:
+async def until_blocked(engine: AsyncEngine, racer: asyncio.Task[object] | None = None) -> None:
     """Wait for a second writer to actually be waiting on a lock.
 
     **Rather than sleeping for a plausible interval**, which would make this
@@ -452,11 +452,15 @@ async def until_blocked(engine: AsyncEngine) -> None:
     the committed row and be refused by the *check* instead of the constraint —
     the test would go green for the wrong reason, which is worse than flaking.
 
+    Given `racer`, the task expected to block, one that ends instead stops the
+    wait at once, and its own exception is what the test reports.
+
     Extracted here when reviews needed the same interleaving. It was private to
     the booking test until a second caller existed, which is the shape
     non-negotiable #8 asks for rather than a copy.
     """
-    for _ in range(300):
+    # Up to about half a minute: a slow machine is not a missing lock.
+    for _ in range(3000):
         await asyncio.sleep(0.01)
         async with engine.connect() as conn:
             waiting = (
@@ -469,6 +473,9 @@ async def until_blocked(engine: AsyncEngine) -> None:
             ).scalar_one()
         if waiting:
             return
+        if racer is not None and racer.done():
+            await racer
+            break
     raise AssertionError("the second writer never blocked, so nothing raced")
 
 

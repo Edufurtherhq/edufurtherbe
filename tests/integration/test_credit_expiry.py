@@ -22,6 +22,7 @@ from uuid import UUID, uuid4
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
+from tests.integration.factories import until_blocked
 
 from app.core.config import Settings
 from app.domain.credits import credit_ladder
@@ -508,20 +509,10 @@ async def test_a_spend_landing_mid_sweep_does_not_inflate_the_delta(
         )
 
         sweeping = asyncio.create_task(run_sweep(db_engine, now=SWEEP_TIME))
-        # Long enough for the sweep to reach its `SELECT … FOR UPDATE` and
-        # block. Without this the sweep might not have read yet when the commit
-        # lands, and the unlocked version would pass on timing rather than on
-        # correctness — which is the whole failure this test is watching for.
-        await asyncio.sleep(0.5)
-
-        # **The exception first, and that order matters.** If the sweep raised
-        # during the sleep the task is already done, and asserting on
-        # `done()` alone would fail naming a lock that was never the problem
-        # while the real traceback surfaced only as an "exception never
-        # retrieved" warning after the run.
-        if sweeping.done():
-            sweeping.result()
-            pytest.fail("the sweep finished without blocking on the spender's row lock")
+        # Until the sweep blocks on its `SELECT … FOR UPDATE`. Committing before
+        # it has read would let the unlocked version pass on timing rather than
+        # on correctness, which is the whole failure this test is watching for.
+        await until_blocked(db_engine, sweeping)
 
         await spender.commit()
         # Bounded, because an unbounded await on a lock that never clears hangs
