@@ -16,7 +16,7 @@ import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
-from tests.integration.factories import add_session_type, make_public_mentor
+from tests.integration.factories import add_session_type, make_public_mentor, until_blocked
 from tests.integration.helpers.api_me_session_type_writes import as_mentor, body
 from tests.integration.helpers.conferencing_options import add_option
 
@@ -296,15 +296,6 @@ async def test_a_pin_takes_no_link_from_the_default(
     assert resolved == ("google_meet", None)
 
 
-async def _waiting(engine: AsyncEngine) -> bool:
-    """Whether some backend is blocked on a lock right now."""
-    async with engine.connect() as conn:
-        found = await conn.execute(
-            text("SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' LIMIT 1")
-        )
-        return found.first() is not None
-
-
 @pytest.mark.isolated_db
 async def test_a_pin_and_a_default_switch_wait_for_each_other_and_never_deadlock(
     db_engine: AsyncEngine,
@@ -322,10 +313,7 @@ async def test_a_pin_and_a_default_switch_wait_for_each_other_and_never_deadlock
         pinning = asyncio.create_task(
             offering_option(pin, mentor, ConferencingProvider.GOOGLE_MEET)
         )
-        for _ in range(100):
-            if await _waiting(db_engine):
-                break
-            await asyncio.sleep(0.05)
+        await until_blocked(db_engine, pinning)
         await set_default_option(switch, mentor, ConferencingProvider.GOOGLE_MEET, None)
         await switch.commit()
         option = await asyncio.wait_for(pinning, timeout=10)

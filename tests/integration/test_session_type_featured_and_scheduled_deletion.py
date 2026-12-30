@@ -26,7 +26,7 @@ from pydantic import SecretStr
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
-from tests.integration.factories import add_session_type, make_public_mentor
+from tests.integration.factories import add_session_type, make_public_mentor, until_blocked
 from tests.integration.helpers.api_me_session_type_delete import URL, book
 from tests.integration.helpers.api_me_session_type_writes import as_mentor
 
@@ -258,8 +258,7 @@ async def test_two_features_at_once_serialise(db_engine: AsyncEngine) -> None:
         racing = asyncio.create_task(
             update_session_type(second, mentor, beta, {"is_featured": True})
         )
-        done, _ = await asyncio.wait({racing}, timeout=1)
-        assert not done, "the second feature did not wait for the first"
+        await until_blocked(db_engine, racing)
         await first.commit()
         assert await racing is True
         await second.commit()

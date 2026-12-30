@@ -16,6 +16,7 @@ import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
+from tests.integration.factories import until_blocked
 from tests.integration.helpers.api_booking import (
     URL,
     a_bookable_offering,
@@ -116,33 +117,11 @@ async def test_a_reclaim_in_flight_survives_the_sweep(db_engine: AsyncEngine) ->
 
         sweeping = asyncio.create_task(sweep(db_engine, dry_run=False))
         # Proven, not slept on: the sweep's DELETE is waiting on a row lock.
-        await until_a_delete_waits_on_a_lock(db_engine)
-        assert not sweeping.done(), "the sweep did not wait for the reclaim's lock"
+        await until_blocked(db_engine, sweeping)
         await reclaimer.commit()
         await sweeping
 
     assert await present(db_engine, name), "the sweep deleted a key a client had just reclaimed"
-
-
-async def until_a_delete_waits_on_a_lock(engine: AsyncEngine, *, timeout: float = 10.0) -> None:
-    """Return once a `DELETE FROM idempotency_keys` is blocked on a lock."""
-    deadline = asyncio.get_running_loop().time() + timeout
-    while True:
-        async with engine.connect() as conn:
-            waiting = (
-                await conn.execute(
-                    text(
-                        "SELECT count(*) FROM pg_stat_activity "
-                        "WHERE wait_event_type = 'Lock' "
-                        "AND query ILIKE 'DELETE FROM idempotency_keys%'"
-                    )
-                )
-            ).scalar_one()
-        if waiting:
-            return
-        if asyncio.get_running_loop().time() > deadline:
-            raise AssertionError("the sweep never blocked on the reclaimed row's lock")
-        await asyncio.sleep(0.05)
 
 
 async def test_a_short_batch_does_not_end_a_backlogged_sweep(db_engine: AsyncEngine) -> None:

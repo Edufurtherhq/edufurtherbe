@@ -339,6 +339,7 @@ async def test_a_pick_cannot_slip_past_a_retirement_in_flight(
     async with maker() as one, maker() as two:
         await pick_handle(one, owner_id, "arrived-now")
         racer = asyncio.create_task(pick_handle(two, stranger_id, "leaving-now"))
+        # Not a lock: this racer is refused without waiting.
         await asyncio.sleep(0.3)
         await one.commit()
 
