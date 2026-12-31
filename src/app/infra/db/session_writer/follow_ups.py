@@ -5,10 +5,10 @@
 withdraw, cancel and the expiry sweep. Each of those used to repeat the steps,
 and a missed one is how `release_meeting` came to be needed after the fact.
 
-**A convention, not a guarantee** (decision 240): `book_session` and
-`transition` change the status and their callers run these, so a new way in —
-an admin cancel, a reschedule — must call them too. The steps themselves are not
-exported from the package, so reaching past these takes a deliberate import.
+**Each only saves a queued setup** (decisions 401, 402); `set_up_session` makes
+the calls afterwards. Every ending queues its own (`transitions`), and so do a
+request and an offered time. A confirmation is still a convention (decision
+240): whoever confirms a session calls `on_confirmed`.
 """
 
 from __future__ import annotations
@@ -19,17 +19,17 @@ import logging
 from dataclasses import dataclass
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.domain.attendance import session_ends_at
-from app.domain.availability import LONGEST_SESSION
 from app.domain.enums import SessionStatus
-from app.domain.notifications import session_reminders_for
+from app.domain.notifications import reminders_for
+from app.domain.sessions import EXPIRY_GRACE, EXPIRY_KIND, request_deadline
+from app.domain.suggestions import SUGGESTION_REMINDER_KIND, suggestion_reminder_at
 from app.infra.clients.meetings import (
     CalendarPort,
-    NullCalendar,
     RoomsPort,
     calendar_for,
     rooms_for,
@@ -39,24 +39,24 @@ from app.infra.clients.scheduler import (
     callback_destination,
     scheduler_for,
 )
+from app.infra.db.holds import active_hold
 from app.infra.db.member_sync import enqueue_member_sync
 from app.infra.db.models.sessions import FREES_THE_HOUR, Session
+from app.infra.db.models.suggestions import SessionSuggestion
 from app.infra.db.pending_requests import upcoming_session
-from app.infra.db.predicates import session_ends
 from app.infra.db.session_setups import enqueue_setup
 from app.infra.db.session_writer.meetings import (
-    ReleaseOutcome,
     make_event,
     make_room,
+    may_have_event,
     release_meeting,
     set_venue,
-    withdraw_event,
 )
 from app.infra.db.session_writer.reminders import (
     REMINDER_CALLBACK_PATH,
-    schedule_session_reminders,
+    schedule_callbacks,
+    session_callbacks,
 )
-from app.infra.pacing import Deadline
 
 logger = logging.getLogger(__name__)
 
@@ -128,9 +128,10 @@ SETUP_IS_FRESH = dt.timedelta(minutes=5)
 async def set_up_session(
     session: AsyncSession, session_id: UUID, queued_at: dt.datetime, *, follow_ups: FollowUps
 ) -> bool:
-    """Make a confirmed session's room and invite, and schedule its reminders:
-    the calls `on_confirmed` left for after the save. ``False`` when it has
-    ended or is over. Raises `SetupIncompleteError` naming what was not made.
+    """Make what a session is owed from Daily, Google and QStash, now that its
+    change is saved: read from what it is **now**, so it does not matter which
+    change queued it. ``False`` once it is over. Raises `SetupIncompleteError`
+    naming what was not made.
 
     **Commits, and holds no transaction during a call.** Safe to repeat
     (decision 400): what is already there is skipped or read back.
@@ -138,51 +139,64 @@ async def set_up_session(
     now = dt.datetime.now(dt.UTC)
     row = (
         await session.execute(
-            select(Session.status, Session.starts_at, Session.duration_minutes).where(
-                Session.id == session_id
-            )
+            select(
+                Session.status, Session.starts_at, Session.duration_minutes, Session.respond_by
+            ).where(Session.id == session_id)
         )
     ).one_or_none()
     if row is None or session_ends_at(row.starts_at, int(row.duration_minutes)) <= now:
         return False
-    if row.status != SessionStatus.CONFIRMED:
-        if row.status in FREES_THE_HOUR and not await withdraw_event(
-            session, session_id, calendar=follow_ups.calendar
-        ):
-            raise SetupIncompleteError("its calendar invite may remain")
-        return False
-    starts_at = row.starts_at
-    undone = []
-    if not await make_room(session, session_id, rooms=follow_ups.rooms):
-        undone.append("no video room")
-    if not await make_event(
-        session,
-        session_id,
-        calendar=follow_ups.calendar,
-        app_base_url=follow_ups.app_base_url,
-        now=now,
-    ):
-        undone.append("no calendar invite")
     since = queued_at if now - queued_at <= SETUP_IS_FRESH else now
-    # Off the event loop (#370): four QStash round trips.
-    published = await asyncio.to_thread(
-        schedule_session_reminders,
-        session_id,
-        starts_at,
-        scheduler=follow_ups.scheduler,
-        callback_url=follow_ups.callback_url or "",
-        now=since,
-    )
-    owed = len(session_reminders_for(starts_at, now=since))
-    if follow_ups.callback_url and published < owed:
-        undone.append(f"{published} of {owed} reminders scheduled")
+    undone: list[str] = []
+    callbacks: list[tuple[str, dt.datetime]] = []
+    if row.status == SessionStatus.CONFIRMED:
+        if not await make_room(session, session_id, rooms=follow_ups.rooms):
+            undone.append("no video room")
+        if not await make_event(
+            session,
+            session_id,
+            calendar=follow_ups.calendar,
+            app_base_url=follow_ups.app_base_url,
+            now=now,
+        ):
+            undone.append("no calendar invite")
+        callbacks = session_callbacks(row.starts_at, now=since)
+    elif row.status == SessionStatus.PENDING_MENTOR_APPROVAL:
+        # The deadline's nudges, then **the request's own expiry at it** (owner,
+        # 2026-10-13), which the hourly sweep backs up if it is lost.
+        deadline = request_deadline(row.respond_by, row.starts_at)
+        if deadline > now:
+            expiry = (EXPIRY_KIND, deadline + EXPIRY_GRACE)
+            callbacks = [*reminders_for(deadline, now=since), expiry]
+    elif row.status in FREES_THE_HOUR:
+        held_until = await session.scalar(
+            select(SessionSuggestion.held_until).where(
+                SessionSuggestion.session_id == session_id, *active_hold(now)
+            )
+        )
+        if not await release_meeting(session, session_id, calendar=follow_ups.calendar):
+            undone.append("its calendar invite may remain")
+        if held_until is not None and (at := suggestion_reminder_at(held_until)) > since:
+            callbacks = [(SUGGESTION_REMINDER_KIND, at)]
+    await session.commit()
+    if callbacks and follow_ups.callback_url:
+        # Off the event loop (#370): up to five QStash round trips.
+        published = await asyncio.to_thread(
+            schedule_callbacks,
+            session_id,
+            callbacks,
+            scheduler=follow_ups.scheduler,
+            callback_url=follow_ups.callback_url,
+        )
+        if published < len(callbacks):
+            undone.append(f"{published} of {len(callbacks)} reminders scheduled")
     if undone:
         raise SetupIncompleteError(", ".join(undone))
     return True
 
 
 class SetupIncompleteError(Exception):
-    """A confirmed session still lacks something a vendor makes; asked again."""
+    """A session is still owed something from a vendor; asked again."""
 
 
 async def migrated_to_confirm(
@@ -208,99 +222,12 @@ async def migrated_to_confirm(
     return [(row.id, row.starts_at) for row in rows]
 
 
-async def on_ended(
-    session: AsyncSession, session_id: UUID, *, calendar: CalendarPort
-) -> ReleaseOutcome:
-    """An ended session leaves no live event in either party's calendar.
-    Does not commit."""
-    return await release_meeting(session, session_id, calendar=calendar)
-
-
-#: How many ended sessions one settlement run retries at most (#423).
-RELEASE_RETRIES_PER_RUN = 5
-
-
-async def _unreleased(
-    session: AsyncSession, *, now: dt.datetime, untouched_since: dt.datetime, limit: int
-) -> list[UUID]:
-    """Ended sessions that kept their event and have not yet run their course,
-    in a random order.
-
-    **Ended is `FREES_THE_HOUR`**: exactly the statuses whose transitions call
-    `on_ended`, and not `completed` or `no_show`, whose event is a true record.
-
-    **Until the session would have ended.** The invite still tells both parties
-    the hour is on, even after the start; once the session's window has closed
-    nobody can turn up, and deleting the event would email both a cancellation
-    of something already over (every migrated ended session with an event id
-    would get one).
-
-    **Untouched since the run began**, so a row this run's own ending just
-    tried is not tried twice.
-
-    **Random, not soonest first.** With a fixed bound, events Google always
-    refuses would hold every slot of an ordered queue until their sessions
-    ended; drawn at random, every candidate gets a turn.
-    """
-    ends_at = session_ends()
-    ids = await session.scalars(
-        select(Session.id)
-        .where(
-            Session.status.in_(FREES_THE_HOUR),
-            Session.external_calendar_event_id.is_not(None),
-            Session.updated_at < untouched_since,
-            # Only bounds the scan to `ix_sessions_starts_at`; `ends_at` decides.
-            Session.starts_at > now - LONGEST_SESSION,
-            ends_at > now,
-        )
-        .order_by(func.random())
-        .limit(limit)
+async def on_ended(session: AsyncSession, session_id: UUID) -> None:
+    """Queue the removal of an ended session's calendar event, with the ending
+    itself. **Calls nobody**; does not commit. Nothing for a request that was
+    never confirmed: it has no event."""
+    owed = await session.scalar(
+        select(Session.id).where(Session.id == session_id, may_have_event())
     )
-    return list(ids)
-
-
-async def retry_releases(
-    session: AsyncSession,
-    *,
-    now: dt.datetime,
-    calendar: CalendarPort,
-    deadline: Deadline,
-    untouched_since: dt.datetime,
-    dry_run: bool = False,
-    limit: int = RELEASE_RETRIES_PER_RUN,
-) -> int:
-    """Retry the calendar release an ending could not finish (#423).
-
-    `release_meeting` keeps the event id when Google refuses so that a later
-    run can try again; this is that run. Each session goes through `on_ended`,
-    the one way an ending releases its event (decision 240), and is **committed
-    on its own**: a refusal keeps that row's id and the next row still runs.
-    Returns how many events were removed, or on a dry run how many would be
-    tried, calling nothing.
-
-    **Paced by `deadline`** (`infra.pacing`): no row is started without time to
-    finish it, so the retry cannot run its job out.
-
-    **A dead platform grant stops the run**, with one warning: every other row
-    would fail the same way, and each would keep its id regardless.
-
-    **Nothing to call, nothing cleared.** `NullCalendar` removes nothing and
-    reports success, so clearing ids on it would lose the only handle on events
-    a configured calendar could still remove.
-    """
-    if isinstance(calendar, NullCalendar):
-        return 0
-    pending = await _unreleased(session, now=now, untouched_since=untouched_since, limit=limit)
-    if dry_run:
-        return len(pending)
-    released = 0
-    for session_id in pending:
-        if deadline.stops("calendar release retries"):
-            break
-        outcome = await on_ended(session, session_id, calendar=calendar)
-        await session.commit()
-        if outcome is ReleaseOutcome.REVOKED:
-            logger.warning("platform calendar access revoked; calendar releases paused")
-            break
-        released += outcome is ReleaseOutcome.RELEASED
-    return released
+    if owed is not None:
+        await enqueue_setup(session, session_id)

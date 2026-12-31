@@ -25,6 +25,7 @@ from tests.integration.factories import (
     until_blocked,
 )
 from tests.integration.helpers.account_purge import one
+from tests.integration.helpers.api_response_deadline import make_overdue
 from tests.integration.helpers.api_session_transitions import a_booking, url
 from tests.integration.meeting_fakes import FakeCalendar
 
@@ -484,11 +485,7 @@ async def test_a_request_past_its_deadline_is_expired_before_the_credits_go(
     after its credits were expired."""
     wire(api_client, FakeAuthAdmin())
     lapsed = await a_booking(db_engine, api_client, "del-lapsed")
-    async with db_engine.begin() as conn:
-        await conn.execute(
-            text("UPDATE sessions SET respond_by = now() - interval '1 minute' WHERE id = :s"),
-            {"s": lapsed["id"]},
-        )
+    await make_overdue(db_engine, lapsed["id"])
 
     assert (await delete_me(api_client, lapsed["mentee"])).status_code == 204
 

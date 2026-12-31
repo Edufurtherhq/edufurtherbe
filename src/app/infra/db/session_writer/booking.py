@@ -28,7 +28,6 @@ flight.
 
 from __future__ import annotations
 
-import asyncio
 import datetime as dt
 import logging
 from collections.abc import Mapping
@@ -63,14 +62,10 @@ from app.domain.intake import AskedQuestion, GivenAnswer, answer_problems
 from app.domain.notifications import (
     Notification,
     recipients,
-    reminders_for,
 )
 from app.domain.sessions import (
-    EXPIRY_GRACE,
-    EXPIRY_KIND,
     respond_by,
 )
-from app.infra.clients.scheduler import SchedulerError, SchedulerPort
 from app.infra.db.booking_rules import (
     effective_break_minutes,
     effective_duration_minutes,
@@ -94,6 +89,7 @@ from app.infra.db.models.user import User
 from app.infra.db.outbox import enqueue, enqueue_session_analytics
 from app.infra.db.predicates import LIVE
 from app.infra.db.public_visibility import mentor_is_public, session_type_is_live
+from app.infra.db.session_setups import enqueue_setup
 from app.infra.db.session_writer.transitions import queue_session_confirmed
 from app.infra.db.slot_store import ReadAhead, offered_slot
 
@@ -250,8 +246,6 @@ async def book_session(
     payload: dict[str, Any],
     *,
     now: dt.datetime,
-    scheduler: SchedulerPort | None = None,
-    callback_url: str | None = None,
     busy_elsewhere: ReadAhead | None = None,
     require_answers: bool,
     window: BookingWindow,
@@ -604,34 +598,11 @@ async def book_session(
             session, mentee_id, session_id, payload.get("entry_point"), now=now
         )
 
-    # **The request's deadline nudges, scheduled here and fired by a callback
-    # later.** These are not the session reminders: a session confirmed outright
-    # gets those from the setup `follow_ups.on_confirmed` queues (decision 401).
-    #
-    # Only for a request that waits: an auto-confirmed session has no deadline
-    # to nudge the mentor about. And only for the ones far enough ahead
-    # (`reminders_for`): one due within the hour would be the booking message
-    # again.
-    #
-    # **A scheduling failure does not fail the booking.** The session exists and
-    # holds its slot; the mentor is simply not nudged, and the deadline still
-    # arrives on its own. Refusing the booking because a scheduler was slow
-    # would lose something that cannot be recovered to protect something that
-    # can.
-    if deadline is not None and scheduler is not None and callback_url:
-        # The nudges, then **the request's own expiry at its deadline** (owner,
-        # 2026-10-13), which the hourly sweep backs up if it is lost.
-        callbacks = [*reminders_for(deadline, now=now), (EXPIRY_KIND, deadline + EXPIRY_GRACE)]
-        for kind, at in callbacks:
-            try:
-                await asyncio.to_thread(
-                    scheduler.schedule,
-                    url=callback_url,
-                    body={"session_id": str(session_id), "kind": kind},
-                    at=at,
-                )
-            except (SchedulerError, NotImplementedError) as exc:
-                logger.info("callback %s for session %s not scheduled: %s", kind, session_id, exc)
+    # A request that waits is owed its deadline's nudges and its own expiry,
+    # scheduled once this is saved (decision 402). A session confirmed outright
+    # gets its setup from `follow_ups.on_confirmed`, which the caller runs next.
+    if deadline is not None:
+        await enqueue_setup(session, session_id)
 
     # **The event is written by the same transaction as the status**, per the
     # model's own note: a trigger projecting one onto the other would be a

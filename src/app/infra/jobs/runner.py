@@ -13,7 +13,6 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.core.config import Settings, get_settings, member_sync_gaps
@@ -78,7 +77,6 @@ from app.infra.db.session_writer import (
     follow_ups_for,
     measure_minutes,
     remind_unreviewed,
-    retry_releases,
     set_up_session,
     settle_attendance,
 )
@@ -98,7 +96,7 @@ INSTITUTION_TABLES = ("institutions", "education_entries")
 CATALOGUE_TIMEOUT = httpx.Timeout(60.0, connect=15.0)
 
 #: How long QStash waits on one `settle-sessions` delivery: the run paces
-#: every send, release and check against it (#423). A copy of the manifest's `timeout`,
+#: every send, setup and check against it (#423). A copy of the manifest's `timeout`,
 #: because the service may run without `config/`;
 #: `test_runtime_schedules` fails when the two diverge.
 SETTLE_SESSIONS_BUDGET = dt.timedelta(seconds=120)
@@ -294,15 +292,7 @@ class RuntimeJobs:
         deadline = Deadline.after(SETTLE_SESSIONS_BUDGET)
         async with self._engine() as engine, AsyncSession(engine) as session:
             now = dt.datetime.now(dt.UTC)
-            # The database's clock at the run's first transaction: every
-            # row this run writes gets an `updated_at` at or after it.
-            run_started = (await session.execute(select(func.now()))).scalar_one()
-            calendar = self._calendar()
-            # **A dry run deletes nothing in Google**: rolling back the
-            # database does not unsend the cancellation Google emails.
-            expired = await expire_requests(
-                session, now=now, calendar=NullCalendar() if dry_run else calendar
-            )
+            expired = await expire_requests(session, now=now)
             # Presence first (#382): a party no webhook reported is read
             # from Daily's records, and a session those cannot be read for
             # waits rather than settling on silence.
@@ -387,7 +377,7 @@ class RuntimeJobs:
                 follow_ups=follow_ups_for(
                     self.settings,
                     rooms=rooms,
-                    calendar=calendar,
+                    calendar=self._calendar(),
                     scheduler=self._live_in_production(
                         scheduler_for(self.settings), NullScheduler, "QSTASH_TOKEN"
                     ),
@@ -422,19 +412,8 @@ class RuntimeJobs:
                 await session.rollback()
             else:
                 await session.commit()
-            # After everything above is committed: Google round trips,
-            # bounded, paced and committed per row (#423). A dry run only
-            # counts.
-            released = await retry_releases(
-                session,
-                now=now,
-                calendar=calendar,
-                deadline=deadline,
-                untouched_since=run_started,
-                dry_run=dry_run,
-            )
             # **Mentors' calendars last**: nobody waits on a check, so a slow
-            # Google costs only checks, never a message or a release above. The
+            # Google costs only checks, never a message or a setup above. The
             # email telling a mentor their calendar stopped goes out with the
             # next run.
             oauth = self._calendar_health()
@@ -472,7 +451,6 @@ class RuntimeJobs:
                 "tags_failed": tagged.get("failed", 0),
                 "analytics_sent": tracked.get("sent", 0),
                 "analytics_failed": tracked.get("failed", 0),
-                "released_calendar_events": released,
             }
 
     async def _refresh_next_available(self, *, dry_run: bool) -> dict[str, int]:

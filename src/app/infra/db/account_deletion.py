@@ -31,11 +31,9 @@ async def delete_account(
     *,
     now: dt.datetime,
     refunds: RefundPolicy,
-) -> list[UUID] | None:
-    """Soft-delete this account and everything open on it. Returns the ended
-    sessions whose calendar events the caller releases after committing, or
-    ``None`` when the account is already gone (a second request racing the
-    first). Does not commit.
+) -> bool:
+    """Soft-delete this account and everything open on it. ``False`` when it is
+    already gone (a second request racing the first). Does not commit.
 
     **The account row is locked first.** A booking takes a key-share lock on both
     parties' rows (`booking.py`), so a booking and a deletion run one after the
@@ -46,9 +44,9 @@ async def delete_account(
         select(User.id).where(User.id == user_id, LIVE).with_for_update()
     )
     if locked.first() is None:
-        return None
+        return False
 
-    ended = await end_for_deleted_account(session, user_id, now=now, refunds=refunds)
+    await end_for_deleted_account(session, user_id, now=now, refunds=refunds)
     # After the sessions: a request the person withdrew refunds a fresh lot,
     # which goes with the rest.
     await expire_user_credits(session, user_id)
@@ -72,4 +70,4 @@ async def delete_account(
         .where(User.id == user_id)
         .values(deleted_at=now, deletion_purge_at=now + RESTORE_WINDOW)
     )
-    return ended
+    return True

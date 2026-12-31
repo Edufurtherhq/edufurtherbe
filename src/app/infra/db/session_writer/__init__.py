@@ -28,8 +28,6 @@ from app.infra.db.session_writer.follow_ups import (
     follow_ups_for,
     migrated_to_confirm,
     on_confirmed,
-    on_ended,
-    retry_releases,
     set_up_session,
 )
 from app.infra.db.session_writer.meet_fallback import (
@@ -44,7 +42,8 @@ from app.infra.db.session_writer.reminders import (
     remind_before_session,
     remind_if_still_waiting,
     remind_unreviewed,
-    schedule_session_reminders,
+    schedule_callbacks,
+    session_callbacks,
     upcoming_confirmed,
 )
 from app.infra.db.session_writer.suggestions import (
@@ -81,7 +80,6 @@ __all__ = [
     "observe_departure",
     "observe_presence",
     "on_confirmed",
-    "on_ended",
     "patch_meet",
     "plan_move_to_meet",
     "presence_to_confirm",
@@ -91,8 +89,8 @@ __all__ = [
     "remind_suggestion",
     "remind_unreviewed",
     "report_call",
-    "retry_releases",
-    "schedule_session_reminders",
+    "schedule_callbacks",
+    "session_callbacks",
     "set_up_session",
     "settle_attendance",
     "suggest_time",

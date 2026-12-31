@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
+from collections.abc import Sequence
 from uuid import UUID
 
 from sqlalchemy import exists, select
@@ -41,45 +42,41 @@ logger = logging.getLogger(__name__)
 REMINDER_CALLBACK_PATH = "/api/v1/callbacks/reminders"
 
 
-def schedule_session_reminders(
+def schedule_callbacks(
     session_id: UUID,
-    starts_at: dt.datetime,
+    callbacks: Sequence[tuple[str, dt.datetime]],
     *,
     scheduler: SchedulerPort,
     callback_url: str,
-    now: dt.datetime,
 ) -> int:
-    """Publish the nudges for a session that is now real. Returns how many.
-
-    Called by `set_up_session`, after the confirmation is saved, and by the
-    operator script that publishes them again. Never for a *pending* request,
-    which would tell both parties their session is tomorrow when nobody has
-    agreed to it yet.
+    """Ask to be called back about a session: ``(kind, when)`` each. Returns how
+    many were scheduled.
 
     **A refusal is logged and the rest go on**: the caller compares the count
     with what was owed, and a setup that fell short is tried again (decision
-    401).
+    401). Nothing scheduled is ever cancelled; the callback re-reads the session.
 
     Not a coroutine: it touches no database, and its callers run it in a thread
-    (#370), one hop for all four QStash calls.
+    (#370), one hop for every QStash call.
     """
-    if not callback_url:
-        return 0
     published = 0
-    for reminder, at in session_reminders_for(starts_at, now=now):
+    for kind, at in callbacks:
         try:
             scheduler.schedule(
-                url=callback_url,
-                body={"session_id": str(session_id), "kind": reminder.kind},
-                at=at,
+                url=callback_url, body={"session_id": str(session_id), "kind": kind}, at=at
             )
         except (SchedulerError, NotImplementedError) as exc:
-            logger.info(
-                "session reminder %s for %s not scheduled: %s", reminder.kind, session_id, exc
-            )
+            logger.info("callback %s for session %s not scheduled: %s", kind, session_id, exc)
         else:
             published += 1
     return published
+
+
+def session_callbacks(starts_at: dt.datetime, *, now: dt.datetime) -> list[tuple[str, dt.datetime]]:
+    """The nudges a confirmed session is still owed. Never for a *pending*
+    request, which would tell both parties their session is tomorrow when
+    nobody has agreed to it yet."""
+    return [(reminder.kind, at) for reminder, at in session_reminders_for(starts_at, now=now)]
 
 
 async def upcoming_confirmed(

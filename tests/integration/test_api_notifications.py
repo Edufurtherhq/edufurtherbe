@@ -18,6 +18,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 from tests.integration.helpers.api_notifications import Recorder, a_booking, queued, sweep
+from tests.integration.helpers.api_response_deadline import make_overdue
 
 from app.domain.messages import build_variables
 from app.domain.notifications import Channel, Notification
@@ -128,11 +129,7 @@ async def test_an_expiry_queues_for_both(
     mentor let it lapse and the mentee has been waiting on an answer that is no
     longer coming."""
     booking = await a_booking(db_engine, api_client, "nf-expire", confirmation=True)
-    async with db_engine.begin() as conn:
-        await conn.execute(
-            text("UPDATE sessions SET respond_by = now() - interval '1 minute' WHERE id = :i"),
-            {"i": booking["id"]},
-        )
+    await make_overdue(db_engine, booking["id"])
     async with async_sessionmaker(db_engine, expire_on_commit=False)() as session:
         await expire_requests(session, now=dt.datetime.now(dt.UTC))
         await session.commit()
@@ -330,7 +327,11 @@ async def test_the_idempotency_key_is_the_row_itself(
     async with db_engine.connect() as conn:
         row_id = (
             await conn.execute(
-                text("SELECT id FROM outbox_events WHERE entity_id = :i"), {"i": booking["id"]}
+                text(
+                    "SELECT id FROM outbox_events "
+                    "WHERE entity_id = :i AND destination <> 'session_setup'"
+                ),
+                {"i": booking["id"]},
             )
         ).scalar_one()
     assert any(m["idempotency_key"] == str(row_id) for m in recorder.sent)
@@ -390,7 +391,10 @@ async def test_a_recipient_with_no_address_is_skipped_not_failed(
     booking = await a_booking(db_engine, api_client, "nf-noaddress", confirmation=True)
     async with db_engine.begin() as conn:
         await conn.execute(
-            text("UPDATE outbox_events SET destination = 'whatsapp' WHERE entity_id = :i"),
+            text(
+                "UPDATE outbox_events SET destination = 'whatsapp' "
+                "WHERE entity_id = :i AND destination <> 'session_setup'"
+            ),
             {"i": booking["id"]},
         )
 

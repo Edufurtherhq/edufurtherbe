@@ -1,4 +1,4 @@
-"""What the suites about work done after a change is saved share (decision 401)."""
+"""What the suites about work done after a change is saved share (decisions 401, 402)."""
 
 from __future__ import annotations
 

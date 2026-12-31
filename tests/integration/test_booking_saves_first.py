@@ -25,6 +25,7 @@ from tests.integration.helpers.api_meeting_provisioning import (
     move_start,
     venue_of,
 )
+from tests.integration.helpers.api_notifications import queued
 from tests.integration.helpers.api_session_door import attendance_of, status_of
 from tests.integration.helpers.entry_trouble import door_url
 from tests.integration.helpers.runtime_jobs import jobs_on
@@ -297,36 +298,36 @@ async def test_a_retry_keeps_the_venue_that_was_booked(
     assert (venue["meeting_provider"], venue["external_room_id"]) == ("daily", "room-1")
 
 
-async def test_a_session_cancelled_before_the_retry_gets_nothing(
+async def test_a_session_cancelled_before_it_was_set_up_gets_nothing(
     api_client: httpx.AsyncClient, db_engine: AsyncEngine, vendors: Vendors
 ) -> None:
+    """And Google may have made the event and lost the answer, so it is
+    withdrawn by the id it would have."""
     vendors.rooms.refuses_create = vendors.calendar.refuses_create = True
     setup = await a_mentor_on(db_engine, "sf-cancelled", "daily")
     booked = await book(api_client, setup)
-    await cancel(api_client, setup | booked, "mentee_headers")
     vendors.rooms.refuses_create = vendors.calendar.refuses_create = False
     made = len(vendors.rooms.calls), len(vendors.calendar.calls)
 
-    assert (await retry(db_engine, booked["id"], vendors))["skipped"] == 1
+    await cancel(api_client, setup | booked, "mentee_headers")
 
     assert (len(vendors.rooms.calls), len(vendors.calendar.calls)) == made
-    # Google may have made the event and lost the answer, so it is withdrawn by
-    # the id it would have.
     assert vendors.calendar.cancelled == [event_id(booked["id"])]
+    rows = await queued(db_engine, booked["id"], setups=True)
+    assert [r["status"] for r in rows] == ["skipped", "sent"]
 
 
 async def test_an_invite_that_may_remain_is_withdrawn_later(
     api_client: httpx.AsyncClient, db_engine: AsyncEngine, vendors: Vendors
 ) -> None:
-    vendors.calendar.refuses_create = True
+    vendors.calendar.refuses_create = vendors.calendar.refuses_cancel = True
     setup = await a_mentor_on(db_engine, "sf-remains", "daily")
     booked = await book(api_client, setup)
     await cancel(api_client, setup | booked, "mentee_headers")
-    vendors.calendar.refuses_cancel = True
-
-    assert (await retry(db_engine, booked["id"], vendors))["failed"] == 1
+    assert (await setup_row(db_engine, booked["id"]))[0] == "pending"
     vendors.calendar.refuses_cancel = False
-    assert (await retry(db_engine, booked["id"], vendors))["skipped"] == 1
+
+    assert (await retry(db_engine, booked["id"], vendors))["sent"] == 1
 
     assert vendors.calendar.cancelled == [event_id(booked["id"])]
 
@@ -403,6 +404,35 @@ async def test_a_session_cancelled_while_google_answers_loses_its_invite(
     assert await status_of(db_engine, booked["id"]) == "cancelled"
     assert vendors.calendar.cancelled == ["event-1"]
     assert (await venue_of(db_engine, booked["id"]))["external_calendar_event_id"] is None
+
+
+@pytest.mark.parametrize("then", ["refuses_create", "refuses_cancel"])
+async def test_an_invite_left_by_that_race_is_still_owed(
+    api_client: httpx.AsyncClient, db_engine: AsyncEngine, vendors: Vendors, then: str
+) -> None:
+    """The cancellation's own setup has already run and found nothing to remove.
+    Google may have made the event all the same, or refuses to remove it."""
+    vendors.calendar.refuses_create = True
+    setup = await a_mentor_on(db_engine, "sf-race", "daily")
+    booked = await book(api_client, setup)
+    loop = asyncio.get_running_loop()
+
+    class Slow(FakeCalendar):
+        def create_event(self, **kwargs: Any) -> CalendarEvent:
+            work = cancel(api_client, setup | booked, "mentee_headers")
+            asyncio.run_coroutine_threadsafe(work, loop).result(10)
+            setattr(self, then, True)
+            return super().create_event(**kwargs)
+
+    vendors.calendar = Slow()
+    await retry(db_engine, booked["id"], vendors)
+    assert await status_of(db_engine, booked["id"]) == "cancelled"
+    assert (await setup_row(db_engine, booked["id"]))[0] == "pending"
+
+    vendors.calendar = FakeCalendar()
+    assert (await retry(db_engine, booked["id"], vendors))["sent"] == 1
+
+    assert len(vendors.calendar.cancelled) == 1
 
 
 async def test_a_session_already_over_is_put_on_no_calendar(

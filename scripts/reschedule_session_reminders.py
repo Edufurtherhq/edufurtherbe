@@ -7,8 +7,8 @@ For reminders the scheduler refused when a session was confirmed: until
 2026-12-03 production QStash was on the free plan, which refuses any message
 more than 7 days ahead, so a booking confirmed further out lost its later
 reminders and nothing retried them. This publishes each upcoming confirmed
-session's reminders that are still ahead (`schedule_session_reminders`, the
-same call a confirmation makes) to the same callback.
+session's reminders that are still ahead (`session_callbacks`, the same ones a
+confirmation schedules) to the same callback.
 
 **Safe to re-run, and safe where a reminder was already scheduled**: the
 callback re-reads the session and queues nothing unless it is still confirmed,
@@ -31,7 +31,6 @@ from functools import partial
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.core.config import get_settings
-from app.domain.notifications import session_reminders_for
 from app.infra.clients.scheduler import (
     NullScheduler,
     SchedulerPort,
@@ -41,7 +40,8 @@ from app.infra.clients.scheduler import (
 from app.infra.db.engine import create_session_factory
 from app.infra.db.session_writer import (
     REMINDER_CALLBACK_PATH,
-    schedule_session_reminders,
+    schedule_callbacks,
+    session_callbacks,
     upcoming_confirmed,
 )
 from app.infra.etl.cli import EXIT_OK, EXIT_REFUSED
@@ -61,17 +61,18 @@ async def run(
     planned = 0
     published = 0
     for session_id, starts_at in upcoming:
-        due = [r.kind for r, _ in session_reminders_for(starts_at, now=now)]
+        due = session_callbacks(starts_at, now=now)
         planned += len(due)
-        line = f"  {starts_at.isoformat()}  {session_id}  {','.join(due) or '-'}"
+        line = (
+            f"  {starts_at.isoformat()}  {session_id}  {','.join(kind for kind, _ in due) or '-'}"
+        )
         if apply and due:
             sent = await asyncio.to_thread(
-                schedule_session_reminders,
+                schedule_callbacks,
                 session_id,
-                starts_at,
+                due,
                 scheduler=scheduler,
                 callback_url=callback_url,
-                now=now,
             )
             published += sent
             line += f"  published {sent}/{len(due)}"

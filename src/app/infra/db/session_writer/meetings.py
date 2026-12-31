@@ -7,12 +7,12 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import logging
-from enum import StrEnum
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select, update
+from sqlalchemy import ColumnElement, exists, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.domain.attendance import (
     CALL_GRACE_CEILING,
@@ -32,6 +32,7 @@ from app.domain.messages import session_page_url
 from app.infra.clients.meetings import (
     CalendarAccessRevokedError,
     CalendarPort,
+    NullCalendar,
     NullRooms,
     RoomsPort,
     VenueUnavailableError,
@@ -44,23 +45,10 @@ from app.infra.db.models.sessions import (
 )
 from app.infra.db.models.user import User
 from app.infra.db.predicates import LIVE
+from app.infra.db.session_setups import enqueue_setup
 from app.infra.db.session_type_store import resolve_venue
 
 logger = logging.getLogger(__name__)
-
-
-class ReleaseOutcome(StrEnum):
-    """What `release_meeting` did with a session's calendar event."""
-
-    #: The session carried no event.
-    NOTHING = "nothing"
-    #: The event is gone and its id cleared.
-    RELEASED = "released"
-    #: The calendar refused; the id is kept for a later run.
-    KEPT = "kept"
-    #: The platform's own Google grant is dead; the id is kept, and no other
-    #: release can succeed until the grant is replaced.
-    REVOKED = "revoked"
 
 
 async def set_venue(session: AsyncSession, session_id: UUID) -> None:
@@ -192,8 +180,8 @@ async def make_event(
     session already over, which would invite both to an hour gone by.
 
     **A session ended while Google answered loses its event again**: whoever
-    ended it found no event to remove. The id is stored first, so a refused
-    removal is the hourly `retry_releases`' to finish.
+    ended it found no event to remove. Its removal is queued as well, whether or
+    not Google answered, for a refusal or an answer that was lost.
     """
     row = (
         await session.execute(
@@ -250,6 +238,10 @@ async def make_event(
         )
     except (VenueUnavailableError, NotImplementedError) as exc:
         logger.info("no calendar event for session %s: %s", session_id, exc)
+        status = await session.scalar(select(Session.status).where(Session.id == session_id))
+        if status in FREES_THE_HOUR:
+            await enqueue_setup(session, session_id)
+        await session.commit()
         return False
     if event is None:  # No calendar configured: nothing to retry.
         return True
@@ -261,31 +253,11 @@ async def make_event(
         .values(external_calendar_event_id=event.external_id)
         .returning(Session.status)
     )
+    if status in FREES_THE_HOUR:
+        await enqueue_setup(session, session_id)
     await session.commit()
     if status in FREES_THE_HOUR:
-        await release_meeting(session, session_id, calendar=calendar)
-        await session.commit()
-    return True
-
-
-async def withdraw_event(
-    session: AsyncSession, session_id: UUID, *, calendar: CalendarPort
-) -> bool:
-    """Remove an ended session's event whose making was never recorded: Google
-    made it, the answer was lost, and whoever ended the session found no id to
-    release. Its id is the session's own (`event_id`), and one that never existed
-    counts as removed. ``False`` when Google refused. **Commits.**"""
-    stored = await session.scalar(
-        select(Session.external_calendar_event_id).where(Session.id == session_id)
-    )
-    await session.commit()
-    if stored:  # `release_meeting` and its hourly retry know this one.
-        return True
-    try:
-        await asyncio.to_thread(calendar.cancel_event, event_id(str(session_id)))
-    except (VenueUnavailableError, NotImplementedError) as exc:
-        logger.info("calendar event for session %s not withdrawn: %s", session_id, exc)
-        return False
+        return await release_meeting(session, session_id, calendar=calendar)
     return True
 
 
@@ -399,54 +371,72 @@ async def _stored_link(session: AsyncSession, session_id: UUID) -> str | None:
     return str(stored) if stored else None
 
 
+def may_have_event() -> ColumnElement[bool]:
+    """Whether a session can have a calendar event: one is stored, or it was
+    confirmed, so one may have been made and the answer lost."""
+    return or_(
+        Session.meeting_provider.is_not(None), Session.external_calendar_event_id.is_not(None)
+    )
+
+
 async def release_meeting(
     session: AsyncSession, session_id: UUID, *, calendar: CalendarPort
-) -> ReleaseOutcome:
-    """Remove the calendar event a session no longer needs. Does not commit.
+) -> bool:
+    """Remove the calendar event a session that ended before it happened no
+    longer needs. ``False`` when it may still be there. **Commits**, before
+    Google is called and after.
 
-    **The partner of `make_event`, and it was missing.**
-    `external_calendar_event_id` was written when the event was made and read by
-    nobody — harmless while no event was ever created, and a live defect the
-    moment one is: a cancelled session would leave a meeting sitting in both
-    parties' calendars forever, with an invitation nobody withdrew.
+    By the id stored, or else by the id it would have (`event_id`): Google may
+    have made it and the answer been lost, and one that never existed counts as
+    removed. With no calendar configured nothing can be removed, so a stored id
+    is kept.
 
-    Called from every path that ends a session before it happens — declined,
-    withdrawn, cancelled, expired — but **not** from `completed` or `no_show`,
-    where the session did take place or its time has passed and the event is a
-    true record of what was scheduled.
+    **A moved session's goes only once the new one exists**, so neither party is
+    left with no invite at all while Google is down.
 
-    **A failure does not fail the transition**, for the reason every venue call
-    in this module gives: the session is already off, and refusing to record
-    that because a third party was slow would leave the two facts disagreeing.
-    A stale event is recoverable by hand; a session that is cancelled in Google
-    and confirmed here is not.
+    Not for `completed` or `no_show`: that event is a true record.
     """
-    external_id = (
+    moved_to = aliased(Session)
+    row = (
         await session.execute(
-            select(Session.external_calendar_event_id).where(Session.id == session_id)
+            select(
+                Session.external_calendar_event_id,
+                may_have_event().label("may_have_event"),
+                exists()
+                .where(
+                    moved_to.rescheduled_from_session_id == session_id,
+                    moved_to.status == SessionStatus.CONFIRMED,
+                    moved_to.external_calendar_event_id.is_(None),
+                )
+                .label("replacement_waits"),
+            ).where(Session.id == session_id)
         )
-    ).scalar_one_or_none()
-    if not external_id:
-        return ReleaseOutcome.NOTHING
-
+    ).one()
+    await session.commit()
+    stored = row.external_calendar_event_id
+    if not row.may_have_event:
+        return True
+    if isinstance(calendar, NullCalendar):
+        return not stored
+    if row.replacement_waits:
+        return False
     try:
-        await asyncio.to_thread(calendar.cancel_event, str(external_id))
+        await asyncio.to_thread(calendar.cancel_event, str(stored or event_id(str(session_id))))
     except CalendarAccessRevokedError:
         # A warning, unlike a refusal: the grant will not come back on its own.
         logger.warning(
             "platform calendar access revoked; event for session %s not removed",
             session_id,
         )
-        return ReleaseOutcome.REVOKED
+        return False
     except (VenueUnavailableError, NotImplementedError) as exc:
         logger.info("calendar event for session %s not removed: %s", session_id, exc)
-        return ReleaseOutcome.KEPT
+        return False
 
-    # Cleared only on success, so a failed removal leaves the id in place and
-    # the hourly `retry_releases` tries again (#423) — where clearing it
-    # regardless would lose the only handle on an event still in somebody's
-    # calendar.
+    # Cleared only on success: until then it is the handle on an event still in
+    # somebody's calendar.
     await session.execute(
         update(Session).where(Session.id == session_id).values(external_calendar_event_id=None)
     )
-    return ReleaseOutcome.RELEASED
+    await session.commit()
+    return True

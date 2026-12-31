@@ -44,10 +44,10 @@ from app.domain.sessions import (
     role_of,
     too_late_to_cancel,
 )
-from app.infra.clients.meetings import CalendarPort
 from app.infra.db.availability_writer import block_session_window
 from app.infra.db.credit_writer import refund_credit
 from app.infra.db.models.sessions import (
+    FREES_THE_HOUR,
     Session,
     SessionEvent,
 )
@@ -287,6 +287,8 @@ async def _end(
     )
     if not moved:
         await _report(session, session_id, row, rule.to, event_id, reason_code, now=now)
+    if rule.to in FREES_THE_HOUR:
+        await on_ended(session, session_id)
 
     # **Whether the mentee's credit comes back is `domain.refunds`'s call**
     # (decision 229): a request that never became a session always refunds; a
@@ -490,7 +492,6 @@ async def expire_requests(
     session: AsyncSession,
     *,
     now: dt.datetime,
-    calendar: CalendarPort | None = None,
     session_ids: Sequence[UUID] | None = None,
 ) -> int:
     """Kill every unanswered request past its deadline. Returns the count.
@@ -580,17 +581,9 @@ async def expire_requests(
             ),
         )
 
-    # **An expired request ends a session too, so its event goes with it.**
-    # The calendar is optional only for tests; the runner always passes one. A
-    # caller passing none leaves the ids in place for `retry_releases` (#423).
-    #
-    # `expired` is a sequence of row mappings, not of ids — it is built with
-    # `.mappings()` and the notification block above reads `row["id"]` from it.
-    # This loop was written against a branch where it was ids, and taking it
-    # verbatim would hand `release_meeting` a mapping where it wants a `UUID`.
-    if calendar is not None:
-        for row in expired:
-            await on_ended(session, row["id"], calendar=calendar)
+    # A request that expired may still carry an event from the legacy app.
+    for row in expired:
+        await on_ended(session, row["id"])
     return len(expired)
 
 
@@ -600,11 +593,8 @@ async def end_for_deleted_account(
     *,
     now: dt.datetime,
     refunds: RefundPolicy,
-) -> list[UUID]:
-    """End every open session of an account being deleted, and return the ids
-    whose calendar event the caller releases **after it commits**: one Google
-    call per session does not belong inside a transaction holding these locks,
-    and the hourly `retry_releases` backstops a release that never runs.
+) -> None:
+    """End every open session of an account being deleted.
 
     **Open is what the deletion modal counts**: a confirmed session that has not
     started, or a request the mentor can still answer (`pending_requests`). Each
@@ -675,4 +665,3 @@ async def end_for_deleted_account(
             refunds=refunds,
             notify=True,
         )
-    return [*lapsed, *(row["id"] for row in rows)]

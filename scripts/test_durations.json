@@ -147,7 +147,6 @@
  "tests/integration/test_booking_window_break.py": 7.06,
  "tests/integration/test_booking_window_config.py": 20.18,
  "tests/integration/test_calendar_health.py": 7.94,
- "tests/integration/test_calendar_release_retry.py": 22.76,
  "tests/integration/test_choice_questions.py": 12.85,
  "tests/integration/test_conferencing_options.py": 9.71,
  "tests/integration/test_cors.py": 0.14,

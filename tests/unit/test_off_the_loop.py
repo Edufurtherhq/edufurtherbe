@@ -1,5 +1,6 @@
-"""The guard the suites enforce #370 with: it must refuse, and only refuse, a
-call made on the event loop. A guard that never fires passes every suite."""
+"""The guards the suites enforce #370 and decision 402 with: they must refuse,
+and only refuse, a call made on the event loop or inside the request's own
+transaction. A guard that never fires passes every suite."""
 
 from __future__ import annotations
 
@@ -8,7 +9,12 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import pytest
-from tests.off_the_loop import BlockedTheLoopError, guarded
+from tests.off_the_loop import (
+    BlockedTheLoopError,
+    CalledInATransactionError,
+    guarded,
+    watched,
+)
 
 
 @dataclass
@@ -68,3 +74,49 @@ async def test_what_a_fake_recorded_reads_through() -> None:
 def test_outside_any_loop_nothing_is_refused() -> None:
     """Scripts and jobs run sync code with no loop; that is not blocking one."""
     assert guarded("notifier", Adapter()).send() == "sent"
+
+
+@dataclass
+class RequestSession:
+    """Only what the guard reads of a session."""
+
+    open: bool = False
+
+    def in_transaction(self) -> bool:
+        return self.open
+
+
+@pytest.mark.asyncio
+async def test_a_call_inside_the_requests_transaction_is_refused_until_it_ends() -> None:
+    first, second = RequestSession(), RequestSession()
+    sessions = iter([first, second])
+    make = watched(lambda: next(sessions))
+    make()
+    first.open = True
+    make()
+    ask = guarded("calendar", Adapter()).send
+
+    with pytest.raises(CalledInATransactionError, match=r"calendar\.send"):
+        await asyncio.to_thread(ask)
+    first.open = False
+    assert await asyncio.to_thread(ask) == "sent"
+    second.open = True
+    with pytest.raises(CalledInATransactionError):
+        await asyncio.to_thread(ask)
+
+
+@pytest.mark.asyncio
+async def test_another_requests_transaction_is_not_this_ones() -> None:
+    async def another_request() -> None:
+        watched(lambda: RequestSession(open=True))()
+
+    await asyncio.create_task(another_request())
+
+    assert await asyncio.to_thread(guarded("calendar", Adapter()).send) == "sent"
+
+
+@pytest.mark.asyncio
+async def test_the_outboxs_senders_may_be_called_inside_one() -> None:
+    watched(lambda: RequestSession(open=True))()
+
+    assert await asyncio.to_thread(guarded("notifier", Adapter()).send) == "sent"

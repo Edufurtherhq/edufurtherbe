@@ -48,7 +48,6 @@ from app.infra.db.session_writer import (
     expire_requests,
     observe_departure,
     observe_presence,
-    on_ended,
     remind_before_session,
     remind_if_still_waiting,
     remind_suggestion,
@@ -127,10 +126,7 @@ async def reminder_callback(request: Request, session: SessionDep) -> bool:
         queued = await remind_before_session(session, UUID(str(session_id)), str(kind))
     elif kind == EXPIRY_KIND:
         # **The request's deadline** (owner, 2026-10-13): expired now, through
-        # the sweep's own code, if it is still unanswered and past it. Without
-        # a calendar here: the status commits first and the event is released
-        # after (below), so Google never cancels an invite for a request a
-        # failed commit leaves pending.
+        # the sweep's own code, if it is still unanswered and past it.
         queued = (
             await expire_requests(
                 session,
@@ -167,11 +163,6 @@ async def reminder_callback(request: Request, session: SessionDep) -> bool:
             entity_id=UUID(str(session_id)),
             kind=str(kind),
         )
-        await session.commit()
-    if queued and kind == EXPIRY_KIND:
-        # The expired request's calendar event, after its status committed. A
-        # refusal keeps the id for the hourly `retry_releases` (#423).
-        await on_ended(session, UUID(str(session_id)), calendar=_calendar(request))
         await session.commit()
     if queued and kind == LAST_REMINDER_KIND:
         # **The Meet arrives with the last reminder** (#384), after the email
