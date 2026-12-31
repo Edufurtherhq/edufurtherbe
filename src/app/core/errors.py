@@ -4,6 +4,8 @@ Transport-agnostic on purpose: no HTTP status codes here. The API layer maps
 these to responses, which is what keeps ``domain/`` free of framework concepts.
 """
 
+from typing import ClassVar
+
 
 class AppError(Exception):
     """Base class for every error this application raises deliberately."""
@@ -472,6 +474,22 @@ class ServiceUnavailableError(AppError):
     client may try again later. Subclassed once per problem type, never raised
     itself."""
 
+    #: Seconds the client is told to wait, sent as `Retry-After`. ``None`` where
+    #: waiting would not help, such as a feature not set up here.
+    RETRY_AFTER_SECONDS: ClassVar[int | None] = None
+
+    def problem_headers(self) -> dict[str, str]:
+        wait = self.RETRY_AFTER_SECONDS
+        return {} if wait is None else retry_after(wait)
+
+
+class DatabaseBusyError(ServiceUnavailableError):
+    """Every database connection this service may hold is in use, and none came
+    free in time (ADR 0005)."""
+
+    #: A connection frees up as soon as another request finishes.
+    RETRY_AFTER_SECONDS = 5
+
 
 class WritingAssistUnavailableError(ServiceUnavailableError):
     """The writing assistant has no answer to give right now (decision 267).
@@ -496,9 +514,6 @@ class AnalyticsUpstreamError(ServiceUnavailableError):
 
     #: How long the page is told to wait before asking again.
     RETRY_AFTER_SECONDS = 60
-
-    def problem_headers(self) -> dict[str, str]:
-        return retry_after(self.RETRY_AFTER_SECONDS)
 
 
 class PushUnavailableError(ServiceUnavailableError):

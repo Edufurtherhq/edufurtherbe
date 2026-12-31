@@ -11,7 +11,12 @@ from fastapi.middleware.cors import CORSMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.api import errors
-from app.api.deps.core import PREVIEW_HEADER, READ_ONLY_METHODS, get_session_factory
+from app.api.deps.core import (
+    PREVIEW_HEADER,
+    READ_ONLY_METHODS,
+    close_engines,
+    get_session_factory,
+)
 from app.api.deps.public_pages import KeptPages
 from app.api.deps.site import (
     SITE_READS_PER_MINUTE,
@@ -105,14 +110,16 @@ from app.infra.clients.notifications import email_bcc_gaps, live_notifier, site_
 from app.infra.clients.posthog_errors import SHUTDOWN_DEADLINE, error_reporter_for
 from app.infra.clients.video_host import video_host_for
 from app.infra.clients.web_push import sender_for
+from app.infra.db.engine import NoConnectionFree
 from app.infra.db.outbox import collect_queued, deliver, stop_collecting
 from app.infra.observability import configure_logging, configure_sentry
 
 #: Routes called by machines, never through the front end's proxy, so the
 #: origin lock passes them: each checks a signature or a sealed state itself.
 #: Google's OAuth redirect (`me_calendar.callback_router`) shares the callbacks
-#: prefix, so it is exempt by the first entry.
-EDGE_PROXY_EXEMPT = (callbacks.router.prefix, internal_jobs.router.prefix)
+#: prefix, so it is exempt by the first entry. A full pool answers them without
+#: `Retry-After` (`errors.database_busy_handler`).
+MACHINE_ROUTES = (callbacks.router.prefix, internal_jobs.router.prefix)
 
 # Tag metadata, so /docs explains each group rather than listing bare paths.
 # A reader arriving at the schema cold should learn what a group is for and what
@@ -545,11 +552,14 @@ class SendWhatWasQueued:
 @asynccontextmanager
 async def _lifespan(application: FastAPI) -> AsyncIterator[None]:
     """At shutdown, give the error reports still in flight `SHUTDOWN_DEADLINE`
-    seconds in all, so a redeploy after a burst of 500s does not drop them."""
+    seconds in all, so a redeploy after a burst of 500s does not drop them, and
+    close the database connections."""
     yield
     reporter = getattr(application.state, "error_reporter", None)
     if reporter is not None:
         await reporter.drain(SHUTDOWN_DEADLINE)
+    # Last: closing waits on the network, and must not cost the reports above.
+    await close_engines()
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -592,6 +602,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Registered before the routers so every failure below leaves in the same
     # shape — RFC 9457 Problem Details, never FastAPI's own `{"detail": ...}`.
     errors.register(application)
+    # Here, not in `errors`, because only the wiring layer may name a driver's error.
+    application.add_exception_handler(
+        NoConnectionFree, errors.database_busy_handler(MACHINE_ROUTES)
+    )
     errors.document_problem_422(application)
     errors.document_preview(application, header=PREVIEW_HEADER, read_only_methods=READ_ONLY_METHODS)
 
@@ -609,7 +623,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Outside the body limit, so a refused request reads no body; inside the
     # per-viewer headers, the request id and CORS, so its 403 carries all three.
     if secrets := resolved.edge_proxy_secrets():
-        application.add_middleware(EdgeProxyMiddleware, secrets=secrets, exempt=EDGE_PROXY_EXEMPT)
+        application.add_middleware(EdgeProxyMiddleware, secrets=secrets, exempt=MACHINE_ROUTES)
 
     # Inside CORS for the same reason as the body limit: every response under
     # the per-viewer prefixes, a `404` included, leaves with its cache headers.

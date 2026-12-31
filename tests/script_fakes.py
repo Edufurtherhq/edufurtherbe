@@ -11,7 +11,6 @@ from collections.abc import Callable
 from typing import Any
 
 import pytest
-from sqlalchemy.ext.asyncio import AsyncEngine
 
 #: The one factory `database_engine` builds every engine through.
 ENGINE_FACTORY = "app.infra.db.engine.create_database_engine"
@@ -25,19 +24,6 @@ class FakeEngine:
 
     async def dispose(self) -> None:
         self.disposed = True
-
-
-class BorrowedEngine:
-    """The test's real engine, lent to the code under test, which must not dispose it."""
-
-    def __init__(self, engine: AsyncEngine) -> None:
-        self._engine = engine
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self._engine, name)
-
-    async def dispose(self) -> None:
-        return None
 
 
 def no_database(*_args: Any, **_kwargs: Any) -> None:

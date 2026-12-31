@@ -200,6 +200,11 @@ def build_api_app(
     return app
 
 
+def settings_on(database: str) -> Settings:
+    """The default settings on ``database``, reading nothing from this machine."""
+    return Settings(_env_file=None, database_url=SecretStr(database))
+
+
 def client_for(app: Any) -> httpx.AsyncClient:
     """An ASGI client for `app` — the one way a test talks to an app it built.
 
@@ -525,7 +530,7 @@ async def db_engine(db_target: DatabaseTarget) -> AsyncIterator[AsyncEngine]:
     ``Settings`` is constructed directly rather than read from the environment,
     so this fixture neither depends on nor disturbs the process environment.
     """
-    settings = Settings(_env_file=None, database_url=SecretStr(db_target.url))
+    settings = settings_on(db_target.url)
     if not db_target.own:
         async with rolled_back_engine(settings, db_target.url) as engine:
             yield engine

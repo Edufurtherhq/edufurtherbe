@@ -15,6 +15,7 @@ from app.infra.db.engine import (
     database_engine,
     to_async_dsn,
 )
+from conftest import settings_on
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
@@ -57,9 +58,7 @@ async def test_batch_work_outlives_the_request_path_timeout(migrated_database: s
 
 
 async def test_a_statement_inside_the_timeout_completes(migrated_database: str) -> None:
-    engine = create_database_engine(
-        Settings(_env_file=None, database_url=SecretStr(migrated_database))
-    )
+    engine = create_database_engine(settings_on(migrated_database))
     try:
         async with engine.connect() as conn:
             assert (await conn.execute(text("SHOW statement_timeout"))).scalar() == "1min"

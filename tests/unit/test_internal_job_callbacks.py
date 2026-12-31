@@ -11,8 +11,11 @@ from typing import Any
 import httpx
 import jwt
 import pytest
+from tests.script_fakes import FakeEngine
 
+from app.api.deps import jobs as jobs_deps
 from app.core.config import Settings
+from app.infra.db.engine import NoConnectionFree
 from app.infra.jobs.runner import JobResult
 from app.main import create_app
 
@@ -177,3 +180,58 @@ async def test_a_job_id_for_another_environment_is_refused(
 
     assert response.status_code == 422
     assert jobs.calls == []
+
+
+@pytest.mark.asyncio
+async def test_every_delivery_uses_the_one_job_engine(
+    job_app: tuple[Any, RecordingJobs], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An engine per delivery would give each job a pool of its own (ADR 0005)."""
+    app, jobs = job_app
+    app.state.runtime_jobs = None
+    app.state.job_engine = FakeEngine()
+    given: list[object] = []
+
+    def runner(_settings: Settings, *, engine: object) -> RecordingJobs:
+        given.append(engine)
+        return jobs
+
+    monkeypatch.setattr(jobs_deps, "RuntimeJobs", runner)
+    name = "credit-reminders"
+    path = f"/api/v1/internal/jobs/{name}"
+    body = json.dumps({"job_id": f"edufurther-staging-{name}"}).encode()
+
+    for _ in range(2):
+        response = await post(app, name, body, token=signature(body, path))
+        assert response.status_code == 200, response.text
+
+    assert given == [app.state.job_engine, app.state.job_engine]
+    assert not app.state.job_engine.disposed
+
+
+@pytest.mark.asyncio
+async def test_a_full_pool_leaves_the_retry_schedule_to_qstash(
+    job_app: tuple[Any, RecordingJobs],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """QStash takes `Retry-After` over its own backoff, so five seconds would
+    spend all of a monthly job's retries in two minutes."""
+    app, jobs = job_app
+
+    async def no_connection(_name: str, **_kwargs: Any) -> JobResult:
+        raise NoConnectionFree
+
+    monkeypatch.setattr(jobs, "run", no_connection)
+    name = "monthly-credits"
+    path = f"/api/v1/internal/jobs/{name}"
+    body = json.dumps({"job_id": f"edufurther-staging-{name}"}).encode()
+
+    response = await post(app, name, body, token=signature(body, path))
+
+    assert response.status_code == 503
+    assert response.json()["type"] == "/problems/service-busy"
+    assert "retry-after" not in response.headers
+    assert [r.levelname for r in caplog.records if "no database connection" in r.message] == [
+        "ERROR"
+    ]

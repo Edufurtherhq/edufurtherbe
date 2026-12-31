@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-from pydantic import SecretStr
-
-from app.core.config import Settings
 from app.infra.jobs.runner import RuntimeJobs
+from conftest import settings_on
 
 
 def jobs_on(database: str) -> RuntimeJobs:
-    return RuntimeJobs(Settings(_env_file=None, database_url=SecretStr(database)))
+    return RuntimeJobs(settings_on(database))

@@ -61,6 +61,7 @@ from app.infra.db.admin_store import (
     pending_institutions,
     pending_mentors,
 )
+from app.infra.db.engine import NoConnectionFree
 from app.infra.db.featured_store import (
     featured_schedule,
     remove_featured,
@@ -471,12 +472,15 @@ async def bulk_decided(
 
     One failure must not undo the others, so each mentor commits alone, and a
     database error on one is rolled back, logged and reported in `failed`.
-    Repeated ids count once. A second run finds nothing in review and approves
-    nobody twice, so no key is needed to make a retry safe.
+    Repeated ids count once. **With no connection free it stops**, and the rest
+    are `failed` too: each would wait out the pool in turn. A second run finds
+    nothing in review and approves nobody twice, so no key is needed to make a
+    retry safe.
     """
     approved: list[UUID] = []
     failed: list[UUID] = []
-    for user_id in dict.fromkeys(payload.user_ids):
+    waiting = list(dict.fromkeys(payload.user_ids))
+    for at, user_id in enumerate(waiting):
         try:
             done = await approve_application(
                 session, user_id=user_id, admin_id=admin_id, note=payload.message
@@ -484,6 +488,10 @@ async def bulk_decided(
             if done:
                 await enqueue_member_sync(session, (user_id,), settings=_configured(request))
             await session.commit()
+        except NoConnectionFree:
+            logger.warning("bulk approve stopped: no database connection free")
+            failed.extend(waiting[at:])
+            break
         except SQLAlchemyError:
             await session.rollback()
             logger.exception("bulk approve failed for mentor %s", user_id)

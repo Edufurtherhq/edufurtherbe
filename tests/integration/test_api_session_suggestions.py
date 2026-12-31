@@ -19,7 +19,6 @@ from uuid import UUID
 
 import httpx
 import pytest
-from pydantic import SecretStr
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 from tests.integration.factories import until_blocked
@@ -42,7 +41,7 @@ from app.core.config import Settings
 from app.core.errors import ConflictError
 from app.domain.refunds import refund_policy
 from app.domain.suggestions import SUGGESTION_REMINDER_KIND, SUGGESTION_REMINDER_LEAD
-from conftest import A_REASON, PLATFORM_RESPONSE_WINDOW, PLATFORM_WINDOW
+from conftest import A_REASON, PLATFORM_RESPONSE_WINDOW, PLATFORM_WINDOW, settings_on
 
 #: The deployment default: `MENTEE_CANCEL_REFUND_HOURS` unset.
 REFUNDS = refund_policy(Settings(_env_file=None))  # type: ignore[call-arg]
@@ -548,7 +547,7 @@ async def test_the_locked_recheck_counts_the_offerings_break(
 async def drained(engine: AsyncEngine, migrated_database: str) -> list[str]:
     """The names of what one run of the drain sends."""
     notifier = Recorder()
-    configured = Settings(_env_file=None, database_url=SecretStr(migrated_database))
+    configured = settings_on(migrated_database)
     await sweep(engine, notifier, settings=configured)
     return [str(message["notification"]) for message in notifier.sent]
 

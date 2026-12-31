@@ -71,7 +71,7 @@ Daily tests the endpoint as it registers, so the app must already be up.
 
 `DATABASE_URL`: statement and lock timeouts are applied as a plain `SET`, which
 works on a direct connection or a session-mode pooler, **not** the transaction
-pooler (ADR 0005, open question "Pooling mode"). **Use the session pooler,
+pooler (ADR 0005). **Use the session pooler,
 port 5432.** On the transaction pooler (port 6543) every query fails with
 `prepared statement "__asyncpg_stmt_1__" already exists` and each deploy fails
 its `/ready` check; the app does not refuse that port (seen 2026-11-07).

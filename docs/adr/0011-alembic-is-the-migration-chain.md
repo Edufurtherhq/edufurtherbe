@@ -142,6 +142,5 @@ they disagree, the database is right and the disagreement is a bug in one of the
   `db-migration` standard says the application's user should not hold DDL rights;
   Supabase provides one `postgres` role. Unresolved, and it needs an answer before
   the first deployed migration rather than before the first written one.
-- **Pooling mode**, still open from ADR 0005. Transaction-mode pooling is
-  incompatible with client-side prepared statements and will require `NullPool`
-  and a disabled asyncpg statement cache. Not configured on a guess.
+- ~~**Pooling mode**, still open from ADR 0005.~~ Settled 2026-12-31: session
+  mode (ADR 0005, *Amendment: the connection budget*).

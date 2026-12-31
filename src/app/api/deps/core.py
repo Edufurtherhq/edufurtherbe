@@ -20,7 +20,7 @@ from fastapi import Depends, Header, Request, Response, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import text
 from sqlalchemy.dialects import postgresql
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from sqlalchemy.orm import aliased
 
 from app.core.config import MIN_BOOKING_WINDOW_DAYS, Settings, get_settings
@@ -51,7 +51,12 @@ from app.domain.sessions import response_window_hours
 from app.infra.auth.supabase import SupabaseTokenVerifier, TokenClaims, issuer_for
 from app.infra.db import preview_store
 from app.infra.db.analytics_scope import sendable
-from app.infra.db.engine import create_database_engine, create_session_factory
+from app.infra.db.engine import (
+    create_database_engine,
+    create_session_factory,
+    job_pool,
+    web_pool,
+)
 from app.infra.db.first_sign_in import provision_first_sign_in, record_auth_method
 from app.infra.db.idempotency import Held, Mismatched, Replayed, reserve
 from app.infra.db.models.user import User
@@ -131,13 +136,37 @@ def get_verifier() -> SupabaseTokenVerifier:
 
 
 @lru_cache(maxsize=1)
+def _web_engine() -> AsyncEngine:
+    settings = get_settings()
+    return create_database_engine(settings, pool=web_pool(settings))
+
+
+@lru_cache(maxsize=1)
+def get_job_engine() -> AsyncEngine:
+    """The one engine every scheduled job shares, built once and apart from the
+    requests' own: a job using all of its connections never holds up a page."""
+    settings = get_settings()
+    return create_database_engine(settings, pool=job_pool(settings))
+
+
+@lru_cache(maxsize=1)
 def get_session_factory() -> async_sessionmaker[AsyncSession]:
-    """The engine and session factory, built once.
+    """The requests' engine and session factory, built once.
 
     An engine per request would open a connection pool per request — the kind of
     thing that works in development and exhausts the database under any load.
     """
-    return create_session_factory(create_database_engine(get_settings()))
+    return create_session_factory(_web_engine())
+
+
+async def close_engines() -> None:
+    """Close the pools this process opened, if any: at shutdown, so a redeploy
+    hands its connections back rather than leaving the pooler to notice."""
+    for engine in (_web_engine, get_job_engine):
+        if engine.cache_info().currsize:
+            await engine().dispose()
+            engine.cache_clear()
+    get_session_factory.cache_clear()
 
 
 async def get_session(request: Request) -> AsyncIterator[AsyncSession]:
@@ -157,10 +186,15 @@ def _session_factory(request: Request) -> async_sessionmaker[AsyncSession]:
 
 
 @asynccontextmanager
-async def _own_transaction(request: Request) -> AsyncIterator[AsyncSession]:
+async def _own_transaction(request: Request, session: AsyncSession) -> AsyncIterator[AsyncSession]:
     """A session apart from the request's, committed on leaving cleanly: for a
-    record that must stand whatever the request does next, without committing
-    anything the request itself has started."""
+    record that must stand whatever the request does next.
+
+    **The request's own ``session`` is rolled back first**, which hands its
+    connection back: holding one while waiting for a second lets a few requests
+    fill the pool and stop every other. Only for a preview, whose request has
+    done nothing but read."""
+    await session.rollback()
     async with _session_factory(request)() as session:
         yield session
         await session.commit()
@@ -389,11 +423,11 @@ def in_preview(request: Request) -> bool:
     return getattr(request.state, "preview", None) is not None
 
 
-async def _refuse(request: Request) -> None:
+async def _refuse(request: Request, session: AsyncSession) -> None:
     """Log the refused request as `blocked_write` (its method and route
     template) in its own transaction, then answer `403 read-only-view-as`."""
     preview: LivePreview = request.state.preview
-    async with _own_transaction(request) as own:
+    async with _own_transaction(request, session) as own:
         row = await preview_store.load(own, preview.owner, preview.id)
         if row is not None and row.ended_at is None:
             await preview_store.log_blocked_write(
@@ -424,7 +458,7 @@ async def _previewed_user(
         preview_id = UUID(header)
     except ValueError as exc:
         raise PreviewNotFoundError from exc
-    async with _own_transaction(request) as own:
+    async with _own_transaction(request, session) as own:
         row = await preview_store.for_header(own, admin["id"], preview_id, claims.session_id)
         if row is not None and row.ended_at is None:
             await preview_store.touch(own, Owner(admin["id"], row.auth_session_id), preview_id)
@@ -439,7 +473,7 @@ async def _previewed_user(
         revealed_at=row.revealed_at,
     )
     if request.method not in READ_ONLY_METHODS and in_preview(request):
-        await _refuse(request)
+        await _refuse(request, session)
     target = await _user_row(session, user_id=row.target_user_id)
     if target is None:
         raise NotFoundError(NO_LINKED_ACCOUNT)
@@ -518,13 +552,13 @@ async def get_current_user(
 CurrentUserDep = Annotated[dict[str, Any], Depends(get_current_user)]
 
 
-async def refuse_in_preview(request: Request, user: CurrentUserDep) -> None:
+async def refuse_in_preview(request: Request, user: CurrentUserDep, session: SessionDep) -> None:
     """Refuse this route in a preview whatever its method: for a read that
     shows what a preview must not, or hands out the means to write (a sealed
     consent link). The same `403` and `blocked_write` as any write."""
     del user  # resolved first: it is what puts a preview on the request
     if in_preview(request):
-        await _refuse(request)
+        await _refuse(request, session)
 
 
 RefuseInPreviewDep = Annotated[None, Depends(refuse_in_preview)]

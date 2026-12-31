@@ -12,7 +12,7 @@ from pydantic import ValidationError
 from app.api.edge_proxy import DETAIL, HEADER, EdgeProxyMiddleware
 from app.api.errors import CONTENT_TYPE
 from app.core.config import EDGE_PROXY_SECRET_MIN_LENGTH, Settings, env_key
-from app.main import EDGE_PROXY_EXEMPT, create_app
+from app.main import MACHINE_ROUTES, create_app
 
 CURRENT = "c" * EDGE_PROXY_SECRET_MIN_LENGTH
 NEXT = "n" * 64
@@ -42,7 +42,7 @@ class Recorder:
 
 async def call(path: str, *, value: str | None = None) -> tuple[httpx.Response, Recorder]:
     app = Recorder()
-    gated = EdgeProxyMiddleware(app, secrets=(CURRENT, NEXT), exempt=EDGE_PROXY_EXEMPT)
+    gated = EdgeProxyMiddleware(app, secrets=(CURRENT, NEXT), exempt=MACHINE_ROUTES)
     headers = {} if value is None else {HEADER: value}
     transport = httpx.ASGITransport(app=gated)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
@@ -255,7 +255,7 @@ def test_every_route_is_locked_unless_it_is_a_named_machine_route(
     """Pinned rather than derived: a new route under an exempt prefix, or outside
     `/api/`, changes this list, so adding one is a decision somebody reviews."""
     paths = openapi_spec["paths"]
-    lock = EdgeProxyMiddleware(Recorder(), secrets=(CURRENT,), exempt=EDGE_PROXY_EXEMPT)
+    lock = EdgeProxyMiddleware(Recorder(), secrets=(CURRENT,), exempt=MACHINE_ROUTES)
 
     unlocked = sorted(
         (method.upper(), path)

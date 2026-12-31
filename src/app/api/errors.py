@@ -16,7 +16,7 @@ request at all.
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
 import structlog
@@ -39,6 +39,7 @@ from app.core.errors import (
     BookingWithMentorExistsError,
     ConfigurationError,
     ConflictError,
+    DatabaseBusyError,
     EmailLineConflictError,
     EmailLineInvalidError,
     EmailNotFoundError,
@@ -258,6 +259,7 @@ TYPE_BY_ERROR: dict[type[AppError], str] = {
     NotConnectedError: "/problems/not-connected",
     RecipientPausedError: "/problems/recipient-paused",
     RecipientClosedError: "/problems/recipient-closed",
+    DatabaseBusyError: "/problems/service-busy",
     WritingAssistUnavailableError: "/problems/writing-assist-unavailable",
     PushUnavailableError: "/problems/push-unavailable",
     FileTooLargeError: "/problems/file-too-large",
@@ -442,6 +444,36 @@ def _app_error_response(exc: Exception) -> JSONResponse:
     # unmapped error is a gap in this table, and reporting it as the caller's
     # fault would hide that.
     return problem(status_code=OPERATOR_ERROR, title="Internal Server Error")
+
+
+def database_busy_handler(
+    machine_routes: tuple[str, ...],
+) -> Callable[[Request, Exception], Awaitable[JSONResponse]]:
+    """Answers a request that found no database connection free in time: a `503`
+    to try again after, not a `500`.
+
+    Under ``machine_routes`` it carries **no `Retry-After`**: QStash takes the
+    header over its own schedule, and would spend a job's retries in seconds
+    rather than half an hour. And it is an error in the log, not a warning,
+    because no person is there to notice.
+    """
+
+    async def handle(request: Request, _exc: Exception) -> JSONResponse:
+        machine = request.url.path.startswith(machine_routes)
+        logging.getLogger(__name__).log(
+            logging.ERROR if machine else logging.WARNING,
+            "no database connection free serving %s %s",
+            request.method,
+            route_template(request),
+        )
+        response = _app_error_response(
+            DatabaseBusyError("The service is busy. Try again in a moment.")
+        )
+        if machine:
+            del response.headers["Retry-After"]
+        return response
+
+    return handle
 
 
 async def handle_unexpected_error(request: Request, exc: Exception) -> JSONResponse:
