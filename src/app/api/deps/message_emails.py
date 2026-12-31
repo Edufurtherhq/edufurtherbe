@@ -41,6 +41,10 @@ __all__ = [
 #: path published and the path verified must be the same string.
 MESSAGE_EMAIL_CALLBACK_PATH = "/api/v1/callbacks/message-emails"
 
+#: How far ahead a held job asks again at least: more than QStash's clock and
+#: ours can disagree by.
+EARLY_MARGIN = dt.timedelta(seconds=10)
+
 
 async def _publish(request: Request, recipient: UUID, at: dt.datetime) -> None:
     """Publish the job for ``recipient`` at ``at``. Raises when it cannot."""
@@ -85,10 +89,13 @@ async def message_email_callback(request: Request, session: SessionDep) -> bool:
         recipient = MessageEmailCallback.model_validate_json(body).recipient_id
     except PydanticValidationError as exc:
         raise ValidationError("not a message email callback") from exc
-    outcome = await queue_unread_email(session, recipient, dt.datetime.now(dt.UTC))
+    now = dt.datetime.now(dt.UTC)
+    outcome = await queue_unread_email(session, recipient, now)
     await session.commit()
     if outcome.retry_at is not None:
-        await _publish(request, recipient, outcome.retry_at)
+        # Never the second this delivery was asked for: arriving early by our clock,
+        # it would ask again for the same one, and QStash drops a repeat.
+        await _publish(request, recipient, max(outcome.retry_at, now + EARLY_MARGIN))
     logger.info(
         "unread message email",
         extra={

@@ -105,6 +105,27 @@ def test_a_callback_is_published_for_an_instant_not_a_delay() -> None:
     assert json.loads(request.content)["kind"] == "t12"
 
 
+def test_the_same_callback_published_twice_carries_one_id() -> None:
+    """QStash ignores a second message with an id it saw in the last ten
+    minutes, so a publish retried after a lost answer fires once. Anything that
+    makes it another callback makes it another id."""
+    api, seen = scheduler(lambda _: httpx.Response(200, json={"messageId": "m1"}))
+    at = dt.datetime(2026, 9, 1, tzinfo=dt.UTC)
+
+    api.schedule(url=URL, body={"session_id": "abc", "kind": "s24"}, at=at)
+    api.schedule(url=URL, body={"kind": "s24", "session_id": "abc"}, at=at)
+    api.schedule(url=URL, body={"session_id": "abc", "kind": "s1"}, at=at)
+    api.schedule(url=URL, body={"session_id": "xyz", "kind": "s24"}, at=at)
+    api.schedule(url=f"{URL}/other", body={"session_id": "abc", "kind": "s24"}, at=at)
+    api.schedule(
+        url=URL, body={"session_id": "abc", "kind": "s24"}, at=at + dt.timedelta(minutes=1)
+    )
+
+    first, again, *others = (r.headers["Upstash-Deduplication-Id"] for r in seen)
+    assert first == again
+    assert len({first, *others}) == 5
+
+
 def test_a_refusal_is_raised_so_the_caller_can_decide() -> None:
     """The booking swallows it — a session that exists without a reminder is
     recoverable, where a booking refused because a scheduler was slow is not."""

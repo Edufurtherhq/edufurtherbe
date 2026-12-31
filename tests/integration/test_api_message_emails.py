@@ -182,6 +182,28 @@ async def test_a_second_batch_inside_the_hour_waits_for_it_to_end(world: World) 
     assert await emailed(world.engine, later["id"]) is not None
 
 
+async def test_a_job_delivered_early_asks_again_for_a_later_second(world: World) -> None:  # noqa: F811
+    """QStash's clock can run ahead of ours. Asking again for the same second
+    would be the same callback, which QStash drops, and the email with it."""
+    mentor, mentee = await pair(world.engine, "early")
+    await said(world, mentee, mentor, "First")
+    await fire(world, mentor)
+    await said(world, mentee, mentor, "Second")
+    async with world.engine.begin() as conn:
+        ends = await conn.scalar(
+            text(
+                "UPDATE messages SET emailed_at = now() - interval '59 minutes 57 seconds' "
+                "WHERE emailed_at IS NOT NULL RETURNING emailed_at + interval '1 hour'"
+            )
+        )
+    world.scheduler.published.clear()
+
+    assert (await fire(world, mentor)).json() == {"queued": False}
+
+    (again,) = world.scheduler.published
+    assert again["at"] > ends + dt.timedelta(seconds=2)
+
+
 async def test_a_held_job_that_cannot_requeue_asks_qstash_to_retry(world: World) -> None:  # noqa: F811
     mentor, mentee = await pair(world.engine, "hour-retry")
     await said(world, mentee, mentor, "First")

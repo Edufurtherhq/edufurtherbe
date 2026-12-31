@@ -117,12 +117,6 @@ def _migrated_unconfirmed(now: dt.datetime) -> tuple[ColumnElement[bool], ...]:
     )
 
 
-def _no_room_of_ours(session_id: UUID, room: str | None) -> bool:
-    """The room column holds nothing, or the legacy app's token, rather than
-    the room `provision_meeting` names for this session."""
-    return room != room_name(str(session_id), ConferencingProvider.DAILY)
-
-
 async def migrated_to_confirm(
     session: AsyncSession, *, now: dt.datetime
 ) -> list[tuple[UUID, dt.datetime]]:
@@ -131,20 +125,16 @@ async def migrated_to_confirm(
 
     A load writes the row but runs none of `on_confirmed`, so such a session has
     no room of its own, no invite and no reminders. **Listed while it has no
-    calendar event and no room of ours.** A session whose room was made but
-    whose invite failed is not listed again, because a second room under the
-    same name is refused; `confirmation_gaps` reports it instead. One where both
-    failed is listed again and a rerun is safe (decision 162's reminder index
-    sends each reminder once).
+    calendar event**, whatever else was made: a rerun is safe, since a room
+    already made is read back (decision 400) and decision 162's reminder index
+    sends each reminder once.
     """
     rows = await session.execute(
-        select(Session.id, Session.starts_at, Session.external_room_id)
+        select(Session.id, Session.starts_at)
         .where(*_migrated_unconfirmed(now))
         .order_by(Session.starts_at, Session.id)
     )
-    return [
-        (row.id, row.starts_at) for row in rows if _no_room_of_ours(row.id, row.external_room_id)
-    ]
+    return [(row.id, row.starts_at) for row in rows]
 
 
 async def clear_legacy_venue(session: AsyncSession, session_id: UUID, *, now: dt.datetime) -> None:
@@ -160,7 +150,10 @@ async def clear_legacy_venue(session: AsyncSession, session_id: UUID, *, now: dt
         )
     )
     found = row.one_or_none()
-    if found is None or not _no_room_of_ours(session_id, found.external_room_id):
+    # A room the new app made is not the load's to drop.
+    if found is None or found.external_room_id == room_name(
+        str(session_id), ConferencingProvider.DAILY
+    ):
         return
     await session.execute(
         update(Session)

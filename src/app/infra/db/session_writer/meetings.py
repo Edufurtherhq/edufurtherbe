@@ -98,6 +98,7 @@ async def provision_meeting(
                     Session.starts_at,
                     Session.duration_minutes,
                     Session.meeting_url,
+                    Session.external_room_id,
                     Session.mentee_id,
                     Session.mentor_id,
                 ).where(Session.id == session_id)
@@ -131,7 +132,16 @@ async def provision_meeting(
     plan = plan_for(provider)
 
     meeting_url: str | None = custom_url if plan.reuses_a_static_room else row["meeting_url"]
+    # **A room of ours from an earlier try is kept, or its address is dropped
+    # with it.** A second try whose room call fails must not lose the first's
+    # room; and a venue that needs none must not hand out that room's bare URL,
+    # which nobody can open without a token.
     external_room_id: str | None = None
+    if row["external_room_id"] == room_name(str(session_id), ConferencingProvider.DAILY):
+        if plan.needs_room:
+            external_room_id = row["external_room_id"]
+        elif not plan.reuses_a_static_room:
+            meeting_url = None
     external_event_id: str | None = None
 
     # The room is open exactly as long as the door: from the join window opening

@@ -54,6 +54,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 from urllib.parse import urlencode
+from uuid import UUID
 
 import httpx
 
@@ -122,6 +123,12 @@ TIMEOUT = httpx.Timeout(15.0)
 #: catches it and continues without a link: a session with no link is
 #: recoverable, and refusing the booking because a third party was slow is not.
 VenueUnavailableError = UpstreamError
+
+
+def _refusal(exc: VenueUnavailableError) -> int | None:
+    """The status a provider refused with, or ``None`` when it never answered."""
+    cause = exc.__cause__
+    return cause.response.status_code if isinstance(cause, httpx.HTTPStatusError) else None
 
 
 @dataclass(frozen=True, slots=True)
@@ -289,25 +296,51 @@ class DailyRooms:
         **The returned URL is not a door.** A private room refuses anybody
         without a token, so this is the room's address and `token_for` is what
         opens it — which is the whole point of not publishing the link.
+
+        **Safe to repeat**: a name already taken gives back the room that has it.
         """
-        room = self._post(
-            "/rooms",
-            {
-                "name": name,
-                "privacy": "private",
-                "properties": {
-                    "nbf": int(opens_at.timestamp()),
-                    "exp": int(closes_at.timestamp()),
-                    # So a refused join is visibly refused rather than a blank
-                    # page the participant has to interpret.
-                    "enable_prejoin_ui": True,
-                    # Stated rather than left to the domain default (owner,
-                    # 2026-11-22): sharing a document is half of mentoring.
-                    "enable_screenshare": True,
+        gate = {"nbf": int(opens_at.timestamp()), "exp": int(closes_at.timestamp())}
+        try:
+            room = self._post(
+                "/rooms",
+                {
+                    "name": name,
+                    "privacy": "private",
+                    "properties": {
+                        **gate,
+                        # So a refused join is visibly refused rather than a blank
+                        # page the participant has to interpret.
+                        "enable_prejoin_ui": True,
+                        # Stated rather than left to the domain default (owner,
+                        # 2026-11-22): sharing a document is half of mentoring.
+                        "enable_screenshare": True,
+                    },
                 },
-            },
-        )
+            )
+        except VenueUnavailableError as exc:
+            room = self._already_made(name, exc, gate=gate)
         return MeetingRoom(url=str(room["url"]), external_id=str(room.get("name") or name))
+
+    def _already_made(
+        self, name: str, refused: VenueUnavailableError, *, gate: dict[str, int]
+    ) -> dict[str, Any]:
+        """The private room an earlier try made under ``name``, or ``refused`` again.
+
+        Daily answers a taken name with the `400` it gives any bad request, and
+        documents its wording as subject to change, so the room itself is the
+        evidence. A public one is never used: its URL alone lets anybody in. Nor
+        is one open at other hours, which would shut both parties out.
+        """
+        if _refusal(refused) != httpx.codes.BAD_REQUEST:
+            raise refused
+        try:
+            room = self._call("GET", f"/rooms/{name}")
+        except VenueUnavailableError:
+            raise refused from refused.__cause__
+        config = room.get("config") or {}
+        if room.get("privacy") != "private" or gate != {key: config.get(key) for key in gate}:
+            raise refused
+        return room
 
     def token_for(
         self,
@@ -555,6 +588,24 @@ class _Grant:
 _tokens = _TokenCache()
 
 
+#: The private property that ties an event to its session.
+SESSION_PROPERTY = "edufurther_session_id"
+
+
+def event_id(session_id: str) -> str:
+    """The id of a session's calendar event: the session's own, written the way
+    Google takes a caller's id (lowercase `a` to `v` and digits, 5 or more)."""
+    return UUID(session_id).hex
+
+
+def _second(event: dict[str, Any], edge: str) -> int | None:
+    """The second an event starts or ends. Google answers in the calendar's own
+    offset and drops fractions of a second (measured), so seconds are compared,
+    never text; an all-day event has none."""
+    value = (event.get(edge) or {}).get("dateTime")
+    return int(dt.datetime.fromisoformat(value).timestamp()) if value else None
+
+
 class GoogleCalendar:
     """The platform's own Google account, creating the event and inviting both
     parties.
@@ -619,9 +670,13 @@ class GoogleCalendar:
         later happens to the session. A Daily room's URL used to go here, and
         a bare room URL is refused without a token. It sits in the description
         rather than the location, which some clients render as a map pin.
+
+        **Safe to repeat**: the id is the session's (`event_id`), so Google
+        refuses a second one and the first is read back, inviting nobody again.
         """
         ends_at = session_ends_at(starts_at, duration_minutes)
         body: dict[str, Any] = {
+            "id": event_id(organiser_id),
             "summary": summary,
             "start": {"dateTime": starts_at.isoformat()},
             "end": {"dateTime": ends_at.isoformat()},
@@ -639,17 +694,52 @@ class GoogleCalendar:
             # without knocking. Owner, 2026-10-08, from the #389 security review.
             "guestsCanSeeOtherGuests": False,
             "guestsCanInviteOthers": False,
-            "extendedProperties": {"private": {"edufurther_session_id": organiser_id}},
+            "extendedProperties": {"private": {SESSION_PROPERTY: organiser_id}},
         }
         if join_url:
             body["description"] = f"Join here: {join_url}"
-        event = self._call(
-            "POST",
-            f"/calendars/{self._calendar_id}/events",
-            params={"sendUpdates": "all"},
-            json=body,
-        )
+        try:
+            event = self._call(
+                "POST",
+                f"/calendars/{self._calendar_id}/events",
+                params={"sendUpdates": "all"},
+                json=body,
+            )
+        except VenueUnavailableError as exc:
+            event = self._already_made(organiser_id, exc, hours=(starts_at, ends_at))
         return CalendarEvent(external_id=str(event["id"]))
+
+    def _already_made(
+        self,
+        organiser_id: str,
+        refused: VenueUnavailableError,
+        *,
+        hours: tuple[dt.datetime, dt.datetime],
+    ) -> dict[str, Any]:
+        """The live event an earlier try made for this session, or ``refused`` again.
+
+        A removed event keeps its id for good and reads back `cancelled`: it is
+        on nobody's calendar, so it is no answer. Nor is one at other hours,
+        which tells both parties the wrong time. The session on it is checked
+        because this calendar is shared by whatever else writes to it."""
+        if _refusal(refused) != httpx.codes.CONFLICT:
+            raise refused
+        try:
+            event = self._call("GET", self._event_path(event_id(organiser_id)))
+        except VenueUnavailableError:
+            raise refused from refused.__cause__
+        private = event.get("extendedProperties", {}).get("private", {})
+        if (
+            event.get("status") == "cancelled"
+            or private.get(SESSION_PROPERTY) != organiser_id
+            or [_second(event, "start"), _second(event, "end")]
+            != [int(at.timestamp()) for at in hours]
+        ):
+            raise refused
+        return event
+
+    def _event_path(self, external_id: str) -> str:
+        return f"/calendars/{self._calendar_id}/events/{external_id}"
 
     def add_conference(self, external_id: str, *, request_id: str) -> str:
         """Patch a Meet onto an existing event and return its link (#384).
@@ -672,7 +762,7 @@ class GoogleCalendar:
         No link at the end, whether refused, still pending or a ``success``
         without one, is :class:`VenueUnavailableError`.
         """
-        path = f"/calendars/{self._calendar_id}/events/{external_id}"
+        path = self._event_path(external_id)
         version = {"conferenceDataVersion": "1"}
         event = self._call("GET", path, params=version)
         if not event.get("hangoutLink") and _conference_status(event) != "pending":
@@ -735,16 +825,12 @@ class GoogleCalendar:
         try:
             self._call(
                 "DELETE",
-                f"/calendars/{self._calendar_id}/events/{external_id}",
+                self._event_path(external_id),
                 params={"sendUpdates": "all" if self._reaches is None else "none"},
             )
         except VenueUnavailableError as exc:
             # The status, never the message: the event id is in the message.
-            cause = exc.__cause__
-            if isinstance(cause, httpx.HTTPStatusError) and cause.response.status_code in (
-                httpx.codes.NOT_FOUND,
-                httpx.codes.GONE,
-            ):
+            if _refusal(exc) in (httpx.codes.NOT_FOUND, httpx.codes.GONE):
                 return
             raise
 

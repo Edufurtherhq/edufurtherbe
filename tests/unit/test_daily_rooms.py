@@ -74,6 +74,64 @@ def test_the_room_name_is_kept_as_its_handle() -> None:
     assert room.external_id == "ef-daily-2"
 
 
+#: Daily's answer to a second room under a name it already has.
+TAKEN = httpx.Response(
+    400, json={"error": "invalid-request-error", "info": "a room named ef-daily-9 already exists"}
+)
+
+
+def made(**overrides: Any) -> httpx.Response:
+    """The room an earlier try made, as Daily reads it back."""
+    gate = {"nbf": int(OPENS.timestamp()), "exp": int(CLOSES.timestamp())}
+    room = {"name": "ef-daily-9", "url": "https://ef.daily.co/ef-daily-9", "privacy": "private"}
+    return httpx.Response(
+        200, json=room | {"config": gate | {"start_audio_off": False}} | overrides
+    )
+
+
+def test_a_room_already_made_is_the_answer() -> None:
+    """The name is the session's, so a taken one means an earlier try got through
+    and its answer never came back. The room is read, not made twice."""
+    api, seen = rooms(lambda r: TAKEN if r.method == "POST" else made())
+
+    room = api.create(name="ef-daily-9", opens_at=OPENS, closes_at=CLOSES)
+
+    assert (room.url, room.external_id) == ("https://ef.daily.co/ef-daily-9", "ef-daily-9")
+    assert [(r.method, r.url.path) for r in seen] == [
+        ("POST", "/v1/rooms"),
+        ("GET", "/v1/rooms/ef-daily-9"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "found",
+    [
+        httpx.Response(404, json={"error": "not-found"}),
+        made(privacy="public"),
+        made(config={"nbf": int(OPENS.timestamp()), "exp": int(OPENS.timestamp())}),
+        made(config=None),
+    ],
+    ids=["no-such-room", "public-room", "other-hours", "no-hours"],
+)
+def test_a_refusal_with_no_such_room_to_use_stays_a_refusal(found: httpx.Response) -> None:
+    """A public room admits anybody holding its URL, and one open at other hours
+    is shut when the parties arrive, so neither is handed out."""
+    api, _ = rooms(lambda r: TAKEN if r.method == "POST" else found)
+
+    with pytest.raises(VenueUnavailableError, match="/rooms failed"):
+        api.create(name="ef-daily-9", opens_at=OPENS, closes_at=CLOSES)
+
+
+def test_a_daily_that_is_down_is_not_asked_a_second_time() -> None:
+    """Its answer would be the same, after another wait inside the booking."""
+    api, seen = rooms(lambda _: httpx.Response(502))
+
+    with pytest.raises(VenueUnavailableError):
+        api.create(name="ef-daily-9", opens_at=OPENS, closes_at=CLOSES)
+
+    assert len(seen) == 1
+
+
 # --------------------------------------------------------------------------
 # Minting a token
 # --------------------------------------------------------------------------
