@@ -327,7 +327,6 @@
  "tests/unit/test_errors.py": 0.0,
  "tests/unit/test_export_openapi.py": 1.27,
  "tests/unit/test_featured.py": 0.01,
- "tests/unit/test_finish_in_thread.py": 0.14,
  "tests/unit/test_free_busy.py": 0.01,
  "tests/unit/test_google_calendar.py": 0.13,
  "tests/unit/test_help_area_answer_rules.py": 0.0,

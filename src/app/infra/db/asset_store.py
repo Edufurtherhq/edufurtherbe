@@ -12,17 +12,18 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable
 from dataclasses import dataclass
-from uuid import UUID
+from uuid import UUID, uuid4
 
-from sqlalchemy import bindparam, insert, select, update
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy import Update, select, update
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+from sqlalchemy.orm import InstrumentedAttribute
 
 from app.core.errors import NO_SUCH_USER, NotFoundError
 from app.domain.assets import (
     AssetKind,
+    holds_picture,
     is_legacy_default_banner,
     legacy_banner_url,
     legacy_image_url,
@@ -50,24 +51,9 @@ WITH_ASSETS = (
     .order_by(User.id)
 )
 
-# `target_user`, not `user_id`: SQLAlchemy reserves a bind parameter named after
-# a column of the table being updated for its own SET clause, and the collision
-# surfaces as a CompileError at execution rather than at construction.
-SET_AVATAR = (
-    update(Profile)
-    .where(Profile.user_id == bindparam("target_user"))
-    .values(avatar_url=bindparam("url"))
-)
-
-SET_BANNER = (
-    update(Profile)
-    .where(Profile.user_id == bindparam("target_user"))
-    .values(banner_url=bindparam("url"))
-)
-
 #: Statements that read or write an existing ``users`` row, for the parity test.
-#: The two `UPDATE`s target `user_profiles` keyed on `user_id`, which cascades
-#: from `users` — they carry no `users` predicate because they never join it.
+#: `_point_at` targets `user_profiles` keyed on `user_id`, which cascades
+#: from `users` — it carries no `users` predicate because it never joins it.
 USER_STATEMENTS = (WITH_ASSETS,)
 
 
@@ -114,11 +100,18 @@ class AssetStore:
         file is not a modification of the user's data. Without this, re-hosting
         rewrites every migrated profile timestamp to the run clock.
         """
-        statement = SET_AVATAR if kind is AssetKind.AVATAR else SET_BANNER
         async with self._engine.begin() as connection:
             async with timestamps_from_source(connection, "user_profiles"):
-                result = await connection.execute(statement, {"target_user": user_id, "url": url})
+                result = await connection.execute(_point_at(user_id, kind, url))
             return result.rowcount > 0
+
+
+def _column(kind: AssetKind) -> InstrumentedAttribute[str | None]:
+    return Profile.avatar_url if kind is AssetKind.AVATAR else Profile.banner_url
+
+
+def _point_at(user_id: UUID, kind: AssetKind, url: str | None) -> Update:
+    return update(Profile).where(Profile.user_id == user_id).values({_column(kind).key: url})
 
 
 async def replace_url(
@@ -139,8 +132,8 @@ async def replace_url(
 
     The previous URL is read rather than returned by the `UPDATE`: PostgreSQL's
     `RETURNING` yields the new row, not the old one. The caller uses it to remove
-    the image that was replaced — which is safe because object paths are keyed on
-    the user as well as the content, so no two profiles share an object.
+    the image that was replaced, which is safe because every upload has an object
+    of its own (`object_path`).
 
     **Upsert, for the same reason `upsert_profile` is one**: the profile row is
     created on first write, and `/me` reports `has_profile: false` until then. A
@@ -150,22 +143,25 @@ async def replace_url(
     which drives both entry points against a user who has neither.
     """
     avatar = kind is AssetKind.AVATAR
-    column = Profile.avatar_url if avatar else Profile.banner_url
+    column = _column(kind)
     found = await session.execute(select(column).where(Profile.user_id == user_id))
     row = found.first()
     if row is None:
         values: dict[str, object] = {column.key: url}
         if avatar:
             values |= focus_columns(focus, looked=looked)
-        await session.execute(insert(Profile).values(user_id=user_id, **values))
+        # The other kind's first upload may write the row at the same moment.
+        await session.execute(
+            insert(Profile)
+            .values(user_id=user_id, **values)
+            .on_conflict_do_update(index_elements=[Profile.user_id], set_=values)
+        )
         return None
 
     previous: str | None = row[0]
-    statement = SET_AVATAR if avatar else SET_BANNER
-    await session.execute(statement, {"target_user": user_id, "url": url})
-    # Only a different picture resets the focus. Object paths are content
-    # hashes, so the same file uploaded again is the same URL — and a mentor's
-    # chosen crop of it still holds.
+    await session.execute(_point_at(user_id, kind, url))
+    # Only a different picture resets the focus: the one already shown keeps its
+    # URL (`store_image`), and a mentor's chosen crop of it still holds.
     if avatar and previous != url:
         await session.execute(
             update(Profile)
@@ -189,7 +185,7 @@ async def clear_image(session: AsyncSession, user_id: UUID, kind: AssetKind) -> 
     report the same object for deletion — the second finds nothing. Does not
     commit; the caller deletes the object after it has.
     """
-    column = Profile.avatar_url if kind is AssetKind.AVATAR else Profile.banner_url
+    column = _column(kind)
     # **Scoped to the live owner in the statement itself**, as every owner write
     # must be: `OwnerDep` resolved the caller a moment ago, but an account
     # soft-deleted since then must not have its profile written. The user row
@@ -203,9 +199,7 @@ async def clear_image(session: AsyncSession, user_id: UUID, kind: AssetKind) -> 
     previous = found.scalar_one_or_none()
     if previous is None:
         return None
-    await session.execute(
-        update(Profile).where(Profile.user_id == owner).values({column.key: None})
-    )
+    await session.execute(_point_at(owner, kind, None))
     return str(previous)
 
 
@@ -221,13 +215,24 @@ async def store_image(
     **The one pipeline** for an image entering a profile: the upload endpoint
     and the demo seed both call it, so a demo avatar is processed, stored and
     focused exactly as a mentor's own upload is. Returns the new URL and the
-    one it replaced. Does not commit.
+    one it replaced, which the caller deletes.
+
+    **Commits before it starts and when it is done**: no transaction is held
+    while the image is worked on or Storage answers (decision 402), so what the
+    caller had written is saved first. A failure in between leaves no object,
+    since a public photo no profile names would never be deleted.
+
+    **Every upload has an object of its own**, so deleting a replaced one can
+    never take a later upload with it (#320). The picture already shown keeps
+    its object, written again in place, and so its URL and its chosen crop.
 
     The blocking steps — decoding, detection, the synchronous storage client —
     run on worker threads, so a large photo does not stall other requests.
     The face is found in the **re-encoded** image, so the point matches the
     picture that is actually served.
     """
+    shown = await _shown(session, user_id, kind)
+    await session.commit()
     image = await asyncio.to_thread(process, payload, kind)
     # **Before the upload**, so nothing detection does can leave a stored
     # object that no profile points at.
@@ -238,97 +243,45 @@ async def store_image(
         except FaceDetectionError:
             # Never a reason to refuse a photo. Left unprocessed for the backfill.
             logger.warning("face detection failed on upload", extra={"user_id": str(user_id)})
-    path = object_path(user_id, kind, image.payload, image.content_type)
-    # **Before the storage write, held to the caller's commit**, so a clean-up
-    # deleting this same object cannot run between the write and the pointer.
-    await lock_image(session, user_id, kind)
-    url = await asyncio.to_thread(storage.upload, path, image.payload, image.content_type)
-    previous = await replace_url(session, user_id, kind, url, focus=focus, looked=looked)
+    in_place = None if shown is None else storage.path_of(shown)
+    if in_place is not None and holds_picture(in_place, user_id, kind, image.payload):
+        url = await asyncio.to_thread(storage.upload, in_place, image.payload, image.content_type)
+        still_shown = await _shown(session, user_id, kind) == url
+        await session.rollback()
+        if still_shown:
+            return url, url
+        # Removed or replaced while it was being written, so nothing shows it
+        # and that clean-up may have run already: gone, and stored as new.
+        await asyncio.to_thread(storage.drop_url, url)
+    path = object_path(user_id, kind, image.payload, image.content_type, upload=uuid4().hex)
+    committing = False
+    try:
+        url = await asyncio.to_thread(storage.upload, path, image.payload, image.content_type)
+        await lock_image(session, user_id, kind)
+        previous = await replace_url(session, user_id, kind, url, focus=focus, looked=looked)
+        committing = True
+        await session.commit()
+    except Exception:
+        # An upload that timed out may have worked, and so may a commit that
+        # lost its answer: only then is the profile asked.
+        url = storage.public_url(path)
+        await session.rollback()
+        saved = committing and await _shown(session, user_id, kind) == url
+        await session.rollback()
+        if not saved:
+            await asyncio.to_thread(storage.drop_url, url)
+        raise
     return url, previous
 
 
+async def _shown(session: AsyncSession, user_id: UUID, kind: AssetKind) -> str | None:
+    return await session.scalar(select(_column(kind)).where(Profile.user_id == user_id))
+
+
 async def lock_image(session: AsyncSession, user_id: UUID, kind: AssetKind) -> None:
-    """Serialise writing one user's image of one kind with deleting it (#320).
-
-    Held until the transaction ends. Object paths are content-addressed and
-    keyed on the user and kind, so the same file uploaded again lands on the
-    same object: an upload rewriting it and a clean-up deleting it must not
-    interleave. Per user and kind, because a path is only ever referenced by
-    that user's column of that kind.
-    """
+    """One write at a time to a user's image of one kind, until the transaction
+    ends, so two uploads at once each report the one they replaced."""
     await xact_lock(session, LockNamespace.IMAGE, f"{user_id}:{kind}")
-
-
-async def _finish_in_thread(call: Callable[[str], bool], argument: str) -> bool:
-    """Run ``call`` on a worker thread, and **finish it even if cancelled**.
-
-    A cancelled `asyncio.to_thread` leaves the thread running while the caller
-    unwinds, and unwinding ends the transaction that holds the image lock, so a
-    delete still in flight could land after an identical upload took the lock
-    and committed. Waiting for the thread before re-raising keeps the lock held
-    until the delete has actually finished.
-
-    **However often it is cancelled** (#362): each wait is shielded and a cancel
-    is only noted, so a second cancel cannot interrupt the wait the first one
-    started. The first cancel is re-raised, after the thread is done, and a
-    failure of the thread's own is logged first, since the cancel replaces it.
-    Bounded by the storage client's timeout and retry cap. A loop shutting down
-    that cancels this task's thread wrapper too ends the wait early, but then
-    the database connection closes with it and the lock goes either way.
-    """
-    task = asyncio.ensure_future(asyncio.to_thread(call, argument))
-    cancel: asyncio.CancelledError | None = None
-    while not task.done():
-        try:
-            # `wait`, not `await task`: cancelling the waiter leaves the task
-            # alone, and a finished task's own failure is not raised here.
-            await asyncio.wait({task})
-        except asyncio.CancelledError as exc:
-            cancel = cancel or exc
-    if cancel is not None:
-        if not task.cancelled() and task.exception() is not None:
-            logger.warning(
-                "an image delete failed while its request was cancelled",
-                exc_info=task.exception(),
-            )
-        raise cancel
-    return task.result()
-
-
-async def release_image(
-    session: AsyncSession, storage: SupabaseStorage, user_id: UUID, kind: AssetKind, url: str
-) -> bool:
-    """Delete an image the profile no longer points at; ``True`` if one was removed.
-
-    **Race-free against an upload of the same bytes (#320).** Under the lock
-    `store_image` holds from before its storage write until its commit, this
-    re-reads the column and deletes the object only if the profile does not
-    point at it. So either the upload committed first and the object is kept,
-    or the delete runs first and the upload's write lands after it.
-
-    Only a **live** account's profile keeps the object: a user soft-deleted
-    since the re-upload holds nothing worth keeping, so the clean-up proceeds.
-
-    Run after the change that dropped the reference has committed. **Never
-    fatal**, `drop_url`'s contract: a failure leaves an orphan and is logged,
-    never raised into a change that is already done. Commits its own
-    transaction to release the lock.
-    """
-    column = Profile.avatar_url if kind is AssetKind.AVATAR else Profile.banner_url
-    try:
-        await lock_image(session, user_id, kind)
-        live = await session.scalar(
-            select(Profile.user_id)
-            .join(User, User.id == Profile.user_id)
-            .where(Profile.user_id == user_id, column == url, LIVE)
-        )
-        dropped = False if live is not None else await _finish_in_thread(storage.drop_url, url)
-        await session.commit()
-    except SQLAlchemyError:
-        logger.warning("could not check a replaced image before deleting it", exc_info=True)
-        await session.rollback()
-        return False
-    return dropped
 
 
 async def stored_avatar_focus(session: AsyncSession, user_id: UUID) -> tuple[object, object]:

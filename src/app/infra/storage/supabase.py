@@ -24,9 +24,8 @@ from app.infra.http.retry import send_with_backoff
 
 logger = logging.getLogger(__name__)
 
-#: Upload. `x-upsert` lets a re-run overwrite rather than 409 — which matters
-#: because the object name is a content hash, so an "overwrite" writes identical
-#: bytes to an identical path.
+#: Upload. `x-upsert` lets a re-run overwrite rather than 409: a name carries
+#: its content's hash, so an "overwrite" writes identical bytes.
 OBJECT = "/storage/v1/object"
 #: What a browser fetches. The bucket must be public for this to resolve.
 PUBLIC_OBJECT = "/storage/v1/object/public"

@@ -30,6 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 #: seam is guarded by adding its name here.
 ADAPTER_SEAMS = frozenset(
     {
+        "analytics_reader",
         "audiences",
         "auth_admin",
         "calendar",
@@ -48,15 +49,22 @@ ADAPTER_SEAMS = frozenset(
 )
 
 
-#: The outbox's own senders: a drain keeps its rows locked while it sends them,
-#: so no other drain sends them too, and it runs after the reply.
-SENDERS = frozenset({"audiences", "notifier", "web_push"})
-
-#: Calls that still hold a transaction, until their own PR moves them after the
-#: save. Nothing may be added here.
-NOT_YET_MOVED = frozenset(
-    {"calendar_account_email", "calendar_exchange", "intake_storage", "storage", "video_host"}
+#: Calls made with a row locked on purpose, by method so nothing else of the same
+#: adapter is let through: the outbox's sends, whose lock stops a second one, and
+#: a marketing choice's, whose lock keeps Emailit's order (`apply_choices`).
+LOCKED_ON_PURPOSE = frozenset(
+    {
+        "audiences.resume_marketing",
+        "audiences.stop_marketing",
+        "audiences.tag_contact",
+        "audiences.untag_contact",
+        "notifier.send",
+        "web_push.send",
+    }
 )
+
+#: Methods of an adapter that call nobody: they build a string or sign a token.
+LOCAL = frozenset({"storage.path_of", "storage.public_url", "video_host.playback_token"})
 
 #: The sessions this request opened.
 _opened: ContextVar[tuple[AsyncSession, ...]] = ContextVar("opened", default=())
@@ -80,7 +88,7 @@ class CalledInATransactionError(AssertionError):
 def refuse_in_a_transaction(what: str) -> None:
     """Fail if the request making this call has a transaction open. Read on the
     worker thread, whose context `asyncio.to_thread` copies from the request."""
-    if what.partition(".")[0] in SENDERS | NOT_YET_MOVED:
+    if what in LOCAL | LOCKED_ON_PURPOSE:
         return
     if any(session.in_transaction() for session in _opened.get()):
         raise CalledInATransactionError(
@@ -94,6 +102,8 @@ class BlockedTheLoopError(AssertionError):
 
 def refuse_on_the_loop(what: str) -> None:
     """Fail if the caller is on a thread running an event loop."""
+    if what in LOCAL:
+        return
     try:
         asyncio.get_running_loop()
     except RuntimeError:

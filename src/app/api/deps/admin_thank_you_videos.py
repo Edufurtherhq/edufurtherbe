@@ -8,8 +8,9 @@ only while the clip is reviewable, a withdrawal under the invite's lock. The
 admin's id is recorded on the verdict (`reviewed_by`) and logged with every
 action; a reason is never logged, since it may name people.
 
-**A withdrawal deletes the clip at the host first**, holding the invite's lock
-across the call so no clip is recorded between the deletion and the write. A
+**A withdrawal deletes the clip at the host first**, with nothing locked while
+it answers, then locks the invite and reads the clip again: one recorded
+meanwhile is deleted too, and the write follows under that lock. A
 host failure answers `502` with the row unchanged, for the admin to retry; a
 second withdrawal is answered as the first, calling nobody.
 
@@ -173,13 +174,18 @@ async def withdrawn_thank_you_video(
     invite_id: UUID, admin_id: ThankYouReviewerDep, request: Request, session: SessionDep
 ) -> AdminThankYouVideoRead:
     """Delete the clip at the host, then close the invite (module docstring)."""
-    held = await lock_for_withdrawal(session, invite_id)
-    if held is None:
-        raise NotFoundError(NO_SUCH_INVITE)
-    status, asset_id = held
+    deleted: str | None = None
+    while True:
+        held = await lock_for_withdrawal(session, invite_id)
+        if held is None:
+            raise NotFoundError(NO_SUCH_INVITE)
+        status, asset_id = held
+        if asset_id is None or asset_id == deleted or status == ThankYouInviteStatus.WITHDRAWN:
+            break
+        await session.rollback()
+        await _delete_clip(video_host(request), invite_id, asset_id)
+        deleted = asset_id
     if status != ThankYouInviteStatus.WITHDRAWN:
-        if asset_id is not None:
-            await _delete_clip(video_host(request), invite_id, asset_id)
         await withdraw(session, invite_id)
         await follow_approval(session, invite_id, status, ThankYouInviteStatus.WITHDRAWN)
         await session.commit()

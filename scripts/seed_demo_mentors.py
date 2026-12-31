@@ -406,7 +406,6 @@ async def _delete_avatars(storage: object, urls: list[str]) -> None:
 async def _avatar(session: AsyncSession, storage: object, user_id: UUID, file: Path) -> None:
     """The real avatar path — `store_image`, the upload endpoint's own pipeline."""
     await store_image(session, storage, AssetKind.AVATAR, user_id, file.read_bytes())  # type: ignore[arg-type]
-    await session.commit()
 
 
 def main() -> int:

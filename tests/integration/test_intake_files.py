@@ -46,6 +46,7 @@ from app.core.config import Settings
 from app.domain.enums import IntakeFileType
 from app.infra.db.engine import create_session_factory
 from app.infra.db.intake_file_store import sweep_intake_files
+from app.infra.storage.supabase import SupabaseStorage
 from conftest import (
     PDF_BYTES,
     PROBLEM_JSON,
@@ -155,6 +156,40 @@ async def test_a_file_over_the_configured_limit_is_refused(
     assert [e["pointer"] for e in over.json()["errors"]] == ["/file"]
     assert over.json()["type"] == "/problems/file-too-large"
     assert len(intake_fake.uploads) == 1
+
+
+@pytest.mark.parametrize(
+    ("upload_fails", "delete_fails", "kept"),
+    [
+        pytest.param(True, None, 0, id="refused"),
+        pytest.param("lost", None, 0, id="stored, unanswered"),
+        pytest.param(True, "status", 1, id="left for the sweep"),
+    ],
+)
+async def test_a_failed_upload_leaves_nothing_unaccounted_for(
+    files_client: httpx.AsyncClient,
+    db_engine: AsyncEngine,
+    intake_fake: FakeStorage,
+    upload_fails: bool | str,
+    delete_fails: str | None,
+    kept: int,
+) -> None:
+    """The object may have been written all the same, so its row goes only once
+    the object has."""
+    mentee, headers = await a_mentee(db_engine, "file-failed")
+    intake_fake.upload_fails = upload_fails
+    intake_fake.delete_fails = delete_fails
+
+    try:
+        assert (await upload(files_client, headers)).status_code >= 500
+    except httpx.ReadTimeout:
+        assert upload_fails == "lost"
+    async with db_engine.connect() as conn:
+        rows = await conn.scalar(
+            text("SELECT count(*) FROM intake_files WHERE uploader_id = :u"), {"u": mentee}
+        )
+    assert rows == kept
+    assert len(intake_fake.deletes) >= 1
 
 
 async def test_an_unconfigured_bucket_refuses_as_misconfigured(
@@ -440,6 +475,33 @@ async def delete_account(engine: AsyncEngine, user_id: Any) -> None:
         )
 
 
+async def test_an_upload_that_may_still_arrive_keeps_its_row(
+    files_client: httpx.AsyncClient,
+    db_engine: AsyncEngine,
+    intake_fake: FakeStorage,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No answer, and nothing there to delete yet: the sweep looks later, even
+    for an account deleted meanwhile."""
+    mentee, headers = await a_mentee(db_engine, "file-late")
+
+    def unanswered(*_: Any) -> str:
+        raise httpx.ReadTimeout("storage did not answer")
+
+    monkeypatch.setattr(SupabaseStorage, "upload", unanswered)
+    with pytest.raises(httpx.ReadTimeout):
+        await upload(files_client, headers)
+    await delete_account(db_engine, mentee)
+
+    assert (await sweep(db_engine, intake_fake, retention_days=None))["departed"] == 0
+    async with db_engine.connect() as conn:
+        file_id = await conn.scalar(
+            text("SELECT id FROM intake_files WHERE uploader_id = :u"), {"u": mentee}
+        )
+    await age(db_engine, str(file_id), hours=1)
+    assert (await sweep(db_engine, intake_fake, retention_days=None))["departed"] == 1
+
+
 async def test_a_deleted_uploaders_files_go_whatever_the_retention(
     files_client: httpx.AsyncClient, db_engine: AsyncEngine, intake_fake: FakeStorage
 ) -> None:
@@ -456,6 +518,7 @@ async def test_a_deleted_uploaders_files_go_whatever_the_retention(
         "kept": (await file_row(db_engine, kept) or {})["storage_key"],
     }
     await delete_account(db_engine, linked_row["uploader_id"])
+    await age(db_engine, unlinked, hours=1)
 
     dry = await sweep(db_engine, intake_fake, retention_days=None, dry_run=True)
     assert dry["departed"] == 2

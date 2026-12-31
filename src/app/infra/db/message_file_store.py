@@ -30,7 +30,7 @@ from app.domain.enums import IntakeFileType
 from app.domain.intake_files import MAX_PENDING_UPLOADS, unused_cutoff
 from app.infra.db.chat_store import FILE_COLUMNS, connections, other_party
 from app.infra.db.models.messaging import Conversation, Message, MessageAttachment
-from app.infra.db.uploads import commit_with_object, refuse_pending, within_upload_rate
+from app.infra.db.uploads import refuse_pending, save_then_store, within_upload_rate
 from app.infra.storage.supabase import StorageError, SupabaseStorage
 
 logger = logging.getLogger(__name__)
@@ -77,7 +77,7 @@ async def store_message_file(
     unused_hours: int,
     now: dt.datetime,
 ) -> dict[str, Any]:
-    """Write the row, then the object, then commit; the new file's description.
+    """Save the row, then the object (`save_then_store`); the new file's description.
 
     The intake bounds on this table's own rows (`uploads`): at most
     `MAX_PENDING_UPLOADS` still sendable (`_usable`), then the hourly count, which
@@ -109,7 +109,14 @@ async def store_message_file(
             .returning(MessageAttachment.id)
         )
     ).scalar_one()
-    await commit_with_object(session, storage, key=key, payload=payload, kind=kind)
+    await save_then_store(
+        session,
+        storage,
+        undo=delete(MessageAttachment).where(MessageAttachment.id == file_id),
+        key=key,
+        payload=payload,
+        kind=kind,
+    )
     return {"file_id": file_id, "filename": filename, "size": len(payload), "content_type": kind}
 
 

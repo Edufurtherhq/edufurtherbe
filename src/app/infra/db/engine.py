@@ -142,6 +142,15 @@ class PoolLimits:
     size: int
     overflow: int
     wait_seconds: int
+    #: Seconds Postgres lets a transaction sit idle before it ends it; ``None``,
+    #: for as long as it likes.
+    idle_transaction_seconds: int | None = None
+
+
+#: Nothing a request does leaves its transaction idle (decision 402), so this is
+#: for the bug that does: it frees the locks and the connection, and the request
+#: fails. The jobs have none, since a run may pause between two vendor calls.
+REQUEST_IDLE_TRANSACTION_SECONDS = 60
 
 
 def web_pool(settings: Settings) -> PoolLimits:
@@ -150,6 +159,7 @@ def web_pool(settings: Settings) -> PoolLimits:
         settings.database_pool_size,
         settings.database_pool_overflow,
         settings.database_pool_wait_seconds,
+        REQUEST_IDLE_TRANSACTION_SECONDS,
     )
 
 
@@ -225,6 +235,10 @@ def create_database_engine(
     )
     if seconds is not None:
         apply_on_connect(engine, statement_timeout=f"{seconds}s")
+    if pool is not None and pool.idle_transaction_seconds is not None:
+        apply_on_connect(
+            engine, idle_in_transaction_session_timeout=f"{pool.idle_transaction_seconds}s"
+        )
     return engine
 
 

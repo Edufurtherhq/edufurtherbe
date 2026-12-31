@@ -7,12 +7,9 @@ racing for one file cannot both win — the second re-reads a row that is no
 longer unlinked and matches nothing. A download finds the row only if the
 caller uploaded it, is the mentor of the session it answers, or is an admin.
 
-**The object and the row are not one transaction**, because Storage is not the
-database. An upload writes the row, then the object, then commits, so a failed
-object write leaves no row. The sweep marks rows gone before it deletes their
-objects, so a row that says "live" always has its object; a crash between the
-two leaves a marked row whose object the next run deletes again (a missing
-object counts as deleted).
+**An upload is stored as `uploads.save_then_store` says.** The sweep marks rows
+gone before it deletes their objects; a crash between the two leaves a marked
+row whose object the next run deletes again (a missing object counts as deleted).
 """
 
 from __future__ import annotations
@@ -40,7 +37,12 @@ from app.infra.db.models.sessions import Session
 from app.infra.db.models.user import User
 from app.infra.db.per_user_cap import window_opened
 from app.infra.db.predicates import LIVE
-from app.infra.db.uploads import commit_with_object, refuse_pending, within_upload_rate
+from app.infra.db.uploads import (
+    MAY_BE_UPLOADING,
+    refuse_pending,
+    save_then_store,
+    within_upload_rate,
+)
 from app.infra.storage.supabase import StorageError, SupabaseStorage
 
 logger = logging.getLogger(__name__)
@@ -103,7 +105,7 @@ async def store_intake_file(
     kind: IntakeFileType,
     uploads_per_hour: int,
 ) -> dict[str, Any]:
-    """Write the row, then the object, then commit; the new file's description.
+    """Save the row, then the object (`save_then_store`); the new file's description.
 
     **Pending uploads are bounded per person, then upload rate is** (#281).
     The pending cap bounds storage but not rate (upload, book, upload again);
@@ -144,7 +146,14 @@ async def store_intake_file(
             .returning(IntakeFile.id)
         )
     ).scalar_one()
-    await commit_with_object(session, storage, key=key, payload=payload, kind=kind)
+    await save_then_store(
+        session,
+        storage,
+        undo=delete(IntakeFile).where(IntakeFile.id == file_id),
+        key=key,
+        payload=payload,
+        kind=kind,
+    )
     return {"file_id": file_id, "filename": filename, "size": len(payload), "content_type": kind}
 
 
@@ -275,7 +284,12 @@ async def sweep_intake_files(
         else None
     )
     uploader_gone = ~exists(select(User.id).where(User.id == IntakeFile.uploader_id, LIVE))
-    departed = and_(IntakeFile.deleted_at.is_(None), uploader_gone)
+    # An upload still running would arrive after its row had gone.
+    departed = and_(
+        IntakeFile.deleted_at.is_(None),
+        uploader_gone,
+        or_(IntakeFile.session_id.is_not(None), IntakeFile.created_at <= now - MAY_BE_UPLOADING),
+    )
     if dry_run:
         unused = (await session.execute(select(func.count()).where(abandoned))).scalar_one()
         expired = 0

@@ -191,6 +191,8 @@ async def calendar_connected(
     user_id = UUID(str(opened["user_id"]))
     # Before the code is exchanged: a consent started before a decline stores nothing.
     await refuse_while_declined(session, user_id)
+    # Nothing is held open while Google answers (decision 402).
+    await session.rollback()
 
     # Off the event loop (#370), like every outbound call on an async path.
     tokens = await asyncio.to_thread(

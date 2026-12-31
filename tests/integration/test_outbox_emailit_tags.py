@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
+import time
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -27,6 +29,7 @@ from app.core.config import Settings
 from app.domain.notifications import Notification
 from app.domain.thank_you_videos import APPROVED_TAG, RECEIVED_TAG
 from app.infra.clients.emailit_audiences import AudienceOutcome, AudiencesPort, GuardedAudiences
+from app.infra.db.engine import create_database_engine, web_pool
 from app.infra.db.models.platform import OutboxEvent
 from app.infra.db.outbox import (
     MAX_ATTEMPTS,
@@ -39,6 +42,7 @@ from app.infra.db.outbox import (
 )
 from app.infra.db.outbox_delivery import deliver
 from app.infra.jobs import runner
+from conftest import settings_on
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
@@ -385,6 +389,35 @@ async def test_a_request_adds_only_the_tags_it_queued(db_engine: AsyncEngine) ->
     assert audiences.tags == [(mine.mentee_email, (RECEIVED_TAG,))]
     statuses = {row["entity_id"]: row["status"] for row in await tag_rows(db_engine)}
     assert statuses == {mine.id: "sent", other.id: "pending"}
+
+
+@pytest.mark.isolated_db
+async def test_a_slow_send_after_a_request_is_recorded_not_cut_off(
+    db_engine: AsyncEngine, migrated_database: str
+) -> None:
+    """Sent on the requests' engine, whose idle limit is lifted for the claim:
+    ended there, the tag would be added and still pending, so added again."""
+    invite = await queued(db_engine)
+    settings = settings_on(migrated_database)
+    requests = create_database_engine(
+        settings, pool=replace(web_pool(settings), idle_transaction_seconds=1)
+    )
+
+    class Slow(FakeAudiences):
+        def tag_contact(self, *args: Any, **kwargs: Any) -> Any:
+            time.sleep(1.5)
+            return super().tag_contact(*args, **kwargs)
+
+    audiences = Slow()
+    try:
+        async with async_sessionmaker(requests)() as session:
+            await drain_emailit_tags(session, audiences=audiences, now=dt.datetime.now(dt.UTC))
+            await session.commit()
+    finally:
+        await requests.dispose()
+
+    assert audiences.tags == [(invite.mentee_email, (RECEIVED_TAG,))]
+    assert [row["status"] for row in await tag_rows(db_engine)] == ["sent"]
 
 
 @pytest.mark.parametrize("dry_run", [False, True])

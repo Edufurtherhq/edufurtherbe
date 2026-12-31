@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
+from dataclasses import replace
+
 import pytest
 from pydantic import SecretStr
 from sqlalchemy import text
@@ -13,7 +16,9 @@ from app.infra.db.engine import (
     apply_on_connect,
     create_database_engine,
     database_engine,
+    job_pool,
     to_async_dsn,
+    web_pool,
 )
 from conftest import settings_on
 
@@ -65,6 +70,38 @@ async def test_a_statement_inside_the_timeout_completes(migrated_database: str) 
             assert (await conn.execute(text("SELECT pg_sleep(0.1), 1"))).one()[1] == 1
     finally:
         await engine.dispose()
+
+
+async def test_a_transaction_a_request_leaves_idle_is_ended(migrated_database: str) -> None:
+    """And its connection is replaced, not handed to the next request."""
+    share = replace(web_pool(settings_on(migrated_database)), idle_transaction_seconds=1)
+    engine = create_database_engine(settings_on(migrated_database), pool=share)
+    try:
+        with pytest.raises(DBAPIError):
+            async with engine.connect() as conn:
+                await conn.execute(text("SELECT 1"))
+                await asyncio.sleep(1.5)
+                await conn.execute(text("SELECT 1"))
+        async with engine.connect() as conn:
+            assert (await conn.execute(text("SELECT 1"))).scalar() == 1
+    finally:
+        await engine.dispose()
+
+
+async def test_only_requests_have_an_idle_limit(migrated_database: str) -> None:
+    """A job may pause between two vendor calls, and a loader between two files."""
+    settings = settings_on(migrated_database)
+    limits = []
+    for pool in (web_pool(settings), job_pool(settings), None):
+        engine = create_database_engine(settings, pool=pool)
+        try:
+            async with engine.connect() as conn:
+                shown = await conn.execute(text("SHOW idle_in_transaction_session_timeout"))
+                limits.append(shown.scalar())
+        finally:
+            await engine.dispose()
+
+    assert limits == ["1min", "0", "0"]
 
 
 async def test_a_parameter_set_on_connect_holds_across_transactions(

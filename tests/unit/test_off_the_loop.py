@@ -116,7 +116,9 @@ async def test_another_requests_transaction_is_not_this_ones() -> None:
 
 
 @pytest.mark.asyncio
-async def test_the_outboxs_senders_may_be_called_inside_one() -> None:
+async def test_only_the_named_methods_may_be_called_inside_one() -> None:
     watched(lambda: RequestSession(open=True))()
 
     assert await asyncio.to_thread(guarded("notifier", Adapter()).send) == "sent"
+    with pytest.raises(CalledInATransactionError):
+        await asyncio.to_thread(guarded("audiences", Adapter()).send)

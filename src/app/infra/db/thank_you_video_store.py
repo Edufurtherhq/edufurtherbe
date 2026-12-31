@@ -17,10 +17,11 @@ second finds the clip recorded (`ClipAction.ALREADY_RECORDED`).
 
 **Marketing's review writes are conditional too** (decision 372): a verdict
 is stored only while the clip is reviewable, in the `UPDATE` itself, so a
-review that loses a race to a withdrawal writes nothing. A withdrawal and the
-account purge lock the invite rows (`FOR UPDATE`) before the host deletes the
-clip, and hold them through their write, so a webhook recording a clip waits
-and then finds the invite withdrawn or gone, and deletes that clip itself.
+review that loses a race to a withdrawal writes nothing. The account
+purge locks the invite rows (`FOR UPDATE`) before the host deletes the clip, and
+holds them through its write, so a webhook recording a clip waits and then finds
+the invite gone, and deletes that clip itself. A withdrawal locks only while it
+decides and writes (`withdrawn_thank_you_video`).
 
 **An admin's reminder claims one invite at a time** (`claim_reminder`): it
 locks the row, reads the 24-hour rule and stamps it, and the caller commits

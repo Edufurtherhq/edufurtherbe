@@ -1,25 +1,25 @@
-"""An image removal racing an upload of the same bytes must not delete the live object (#320).
+"""An image's clean-up must never delete a picture uploaded since (#320).
 
-Image objects are content-addressed, so the same file uploaded again lands on
-the same path. A removal clears the column, commits, then deletes the object;
-an upload of identical bytes in between rewrites that object and points the
-profile back at it. Without a guard, the removal's clean-up then deletes the
-object the profile now points at.
+Every upload has an object of its own, so the clean-up of one removed or
+replaced can run whenever it likes: before a re-upload of the same file, after
+it, or in the middle of it.
 """
 
 from __future__ import annotations
 
 import asyncio
-import threading
+from typing import Any
 from uuid import UUID, uuid4
 
+import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+from tests.integration.factories import until_blocked
 
 from app.domain.assets import AssetKind
-from app.infra.db.asset_store import clear_image, release_image, store_image
-from app.infra.db.locks import LockNamespace
+from app.infra.db import asset_store
+from app.infra.db.asset_store import clear_image, lock_image, replace_url, store_image
 from app.infra.storage.supabase import SupabaseStorage
 from conftest import FakeStorage, add_user, image_bytes, storage_for
 
@@ -53,11 +53,10 @@ async def stored_url(engine: AsyncEngine, user_id: UUID, kind: AssetKind) -> str
 
 async def upload(
     engine: AsyncEngine, storage: SupabaseStorage, user_id: UUID, kind: AssetKind, payload: bytes
-) -> str:
+) -> tuple[str, str | None]:
+    """The new URL, and the one it replaced."""
     async with AsyncSession(engine) as session:
-        url, _ = await store_image(session, storage, kind, user_id, payload)
-        await session.commit()
-    return url
+        return await store_image(session, storage, kind, user_id, payload)
 
 
 def object_exists(fake: FakeStorage, url: str) -> bool:
@@ -65,215 +64,158 @@ def object_exists(fake: FakeStorage, url: str) -> bool:
 
 
 @pytest.mark.parametrize("kind", KINDS)
-async def test_a_reupload_between_removal_and_cleanup_keeps_the_live_object(
+async def test_a_reupload_before_the_cleanup_keeps_its_own_object(
     db_engine: AsyncEngine, kind: AssetKind
 ) -> None:
-    """Removal commits, the same bytes are uploaded again, then the clean-up runs."""
+    """Removal commits, the same file is uploaded again, then the clean-up runs."""
     fake = FakeStorage()
     storage = storage_for(fake)
     payload = image_bytes("JPEG", (300, 300))
     user_id = await make_user(db_engine)
-    original = await upload(db_engine, storage, user_id, kind, payload)
+    original, _ = await upload(db_engine, storage, user_id, kind, payload)
 
     async with AsyncSession(db_engine) as removal:
         previous = await clear_image(removal, user_id, kind)
         await removal.commit()
-        again = await upload(db_engine, storage, user_id, kind, payload)
-        dropped = await release_image(removal, storage, user_id, kind, previous)
+    again, _ = await upload(db_engine, storage, user_id, kind, payload)
+    assert previous == original
+    dropped = storage.drop_url(original)
 
-    assert again == original == previous
-    assert dropped is False
-    assert await stored_url(db_engine, user_id, kind) == original
-    assert object_exists(fake, original), "the clean-up deleted the object the profile points at"
-
-
-class HeldDelete:
-    """Holds the storage DELETE open on its thread, and notes any upload write."""
-
-    def __init__(self, fake: FakeStorage) -> None:
-        self.deleting, self.release, self.uploading = (
-            threading.Event(),
-            threading.Event(),
-            threading.Event(),
-        )
-        real = fake.handle
-
-        def handle(request):  # type: ignore[no-untyped-def]
-            if request.method == "DELETE":
-                self.deleting.set()
-                self.release.wait(timeout=30)
-            elif request.method in ("POST", "PUT") and "/object/" in request.url.path:
-                self.uploading.set()
-            return real(request)
-
-        fake.handle = handle  # type: ignore[method-assign]
-        self.storage = storage_for(fake)
-
-
-async def wait_until_blocked(engine: AsyncEngine, held: HeldDelete) -> None:
-    """Return once the upload is waiting on the image lock; fail if it writes first.
-
-    Deterministic, not a sleep: the proof the upload is held back is a session
-    waiting on an advisory lock, and an upload write while the delete is still
-    open is the regression itself.
-    """
-    async with engine.connect() as conn:
-        for _ in range(600):
-            if held.uploading.is_set():
-                pytest.fail("the upload wrote its object while the delete was still in flight")
-            waiting = await conn.scalar(
-                # Only the image lock: its namespace, in the two-key form
-                # (`objsubid = 2`), so another advisory lock (should tests ever
-                # run in parallel) is not counted.
-                text(
-                    "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' "
-                    "AND NOT granted AND classid = CAST(:ns AS oid) AND objsubid = 2"
-                ),
-                {"ns": int(LockNamespace.IMAGE)},
-            )
-            if waiting:
-                return
-            await asyncio.sleep(0.05)
-    pytest.fail("the upload never waited on the image lock")
+    assert dropped is True
+    assert await stored_url(db_engine, user_id, kind) == again
+    assert object_exists(fake, again), "the clean-up deleted the object the profile points at"
+    assert not object_exists(fake, original)
 
 
 @pytest.mark.isolated_db
 @pytest.mark.parametrize("kind", KINDS)
-async def test_an_upload_racing_the_cleanup_waits_and_lands_after_it(
+async def test_a_removal_while_the_shown_picture_is_written_again(
     db_engine: AsyncEngine, kind: AssetKind
 ) -> None:
-    """The clean-up has checked and is mid-delete; the upload must not slip in between.
-
-    The delete is held open on a thread. An upload of the same bytes started then
-    must wait on the image lock, so its object is written after the delete
-    rather than before it.
-    """
+    """The removal and its clean-up both finish before the write in place lands:
+    no object is left that nothing points at, and the upload still counts."""
     fake = FakeStorage()
+    storage = storage_for(fake)
     payload = image_bytes("JPEG", (300, 300))
     user_id = await make_user(db_engine)
-    original = await upload(db_engine, storage_for(fake), user_id, kind, payload)
-    held = HeldDelete(fake)
+    original, _ = await upload(db_engine, storage, user_id, kind, payload)
+    loop = asyncio.get_running_loop()
+    real = fake.handle
+    removed: list[str | None] = []
 
-    async with AsyncSession(db_engine) as removal:
-        previous = await clear_image(removal, user_id, kind)
-        await removal.commit()
-        cleanup = asyncio.create_task(release_image(removal, held.storage, user_id, kind, previous))
-        await asyncio.to_thread(held.deleting.wait, 30)
-        racing = asyncio.create_task(upload(db_engine, held.storage, user_id, kind, payload))
-        await wait_until_blocked(db_engine, held)
-        held.release.set()
-        await cleanup
-        again = await racing
+    async def remove() -> None:
+        async with AsyncSession(db_engine) as removal:
+            removed.append(await clear_image(removal, user_id, kind))
+            await removal.commit()
 
-    assert again == original
-    assert await stored_url(db_engine, user_id, kind) == original
-    assert object_exists(fake, original), "the upload landed before the delete and was lost"
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.method in ("POST", "PUT") and not removed:
+            asyncio.run_coroutine_threadsafe(remove(), loop).result(10)
+            storage.drop_url(original)
+        return real(request)
+
+    fake.handle = handle  # type: ignore[method-assign]
+    again, replaced = await upload(db_engine, storage_for(fake), user_id, kind, payload)
+
+    assert removed == [original]
+    assert (again != original, replaced) == (True, None)
+    assert await stored_url(db_engine, user_id, kind) == again
+    assert [url for url in (original, again) if object_exists(fake, url)] == [again]
 
 
 @pytest.mark.isolated_db
 @pytest.mark.parametrize("kind", KINDS)
-async def test_a_cancelled_cleanup_holds_the_lock_until_its_delete_finishes(
+async def test_two_uploads_at_once_each_name_the_one_they_replaced(
     db_engine: AsyncEngine, kind: AssetKind
 ) -> None:
-    """A request cancelled mid-delete must not free the lock while the delete still runs.
-
-    The clean-up owns its session, as a request does, so cancelling it unwinds
-    that session and its transaction. An identical upload started then must
-    still wait until the in-flight delete has finished.
-    """
-    fake = FakeStorage()
-    payload = image_bytes("JPEG", (300, 300))
+    """The second waits for the first's pointer, so neither object is left with
+    nothing that would delete it."""
+    storage = storage_for(FakeStorage())
     user_id = await make_user(db_engine)
-    original = await upload(db_engine, storage_for(fake), user_id, kind, payload)
-    held = HeldDelete(fake)
+    original, _ = await upload(db_engine, storage, user_id, kind, image_bytes("JPEG", (300, 300)))
+    first = f"{original}-first"
 
-    async with AsyncSession(db_engine) as removal:
-        previous = await clear_image(removal, user_id, kind)
-        await removal.commit()
-
-    async def request_cleanup() -> None:
-        async with AsyncSession(db_engine) as session:
-            await release_image(session, held.storage, user_id, kind, previous)
-
-    cleanup = asyncio.create_task(request_cleanup())
-    await asyncio.to_thread(held.deleting.wait, 30)
-    cleanup.cancel()
-    racing = asyncio.create_task(upload(db_engine, held.storage, user_id, kind, payload))
-    await wait_until_blocked(db_engine, held)
-    held.release.set()
-    with pytest.raises(asyncio.CancelledError):
-        await cleanup
-    again = await racing
-
-    assert again == original
-    assert object_exists(fake, original), "the cancelled delete removed the re-uploaded object"
-
-
-@pytest.mark.parametrize("kind", KINDS)
-async def test_a_deleted_account_does_not_keep_the_object(
-    db_engine: AsyncEngine, kind: AssetKind
-) -> None:
-    """Re-uploaded, then the account deleted: only a live profile keeps an object."""
-    fake = FakeStorage()
-    storage = storage_for(fake)
-    payload = image_bytes("JPEG", (300, 300))
-    user_id = await make_user(db_engine)
-    original = await upload(db_engine, storage, user_id, kind, payload)
-
-    async with AsyncSession(db_engine) as removal:
-        previous = await clear_image(removal, user_id, kind)
-        await removal.commit()
-        await upload(db_engine, storage, user_id, kind, payload)
-        async with db_engine.begin() as conn:
-            await conn.execute(
-                text("UPDATE users SET deleted_at = now() WHERE id = :u"), {"u": user_id}
-            )
-        dropped = await release_image(removal, storage, user_id, kind, previous)
-
-    assert dropped is True
-    assert not object_exists(fake, original)
-
-
-@pytest.mark.parametrize("kind", KINDS)
-async def test_an_unreferenced_image_is_still_deleted(
-    db_engine: AsyncEngine, kind: AssetKind
-) -> None:
-    """The guard skips only a live object; a plain removal still cleans up."""
-    fake = FakeStorage()
-    storage = storage_for(fake)
-    user_id = await make_user(db_engine)
-    original = await upload(db_engine, storage, user_id, kind, image_bytes("JPEG", (300, 300)))
-
-    async with AsyncSession(db_engine) as removal:
-        previous = await clear_image(removal, user_id, kind)
-        await removal.commit()
-        dropped = await release_image(removal, storage, user_id, kind, previous)
-
-    assert dropped is True
-    assert await stored_url(db_engine, user_id, kind) is None
-    assert not object_exists(fake, original)
-
-
-@pytest.mark.parametrize("kind", KINDS)
-async def test_a_replaced_image_is_deleted_when_a_different_one_takes_its_place(
-    db_engine: AsyncEngine, kind: AssetKind
-) -> None:
-    """Remove, then upload a different picture: the old object goes, the new one stays."""
-    fake = FakeStorage()
-    storage = storage_for(fake)
-    user_id = await make_user(db_engine)
-    original = await upload(db_engine, storage, user_id, kind, image_bytes("JPEG", (300, 300)))
-
-    async with AsyncSession(db_engine) as removal:
-        previous = await clear_image(removal, user_id, kind)
-        await removal.commit()
-        replacement = await upload(
-            db_engine, storage, user_id, kind, image_bytes("PNG", (320, 200))
+    async with AsyncSession(db_engine) as session:
+        await lock_image(session, user_id, kind)
+        second = asyncio.create_task(
+            upload(db_engine, storage, user_id, kind, image_bytes("JPEG", (320, 320)))
         )
-        dropped = await release_image(removal, storage, user_id, kind, previous)
+        await until_blocked(db_engine, second)
+        assert await replace_url(session, user_id, kind, first) == original
+        await session.commit()
 
-    assert replacement != original
-    assert dropped is True
-    assert not object_exists(fake, original)
-    assert object_exists(fake, replacement)
-    assert await stored_url(db_engine, user_id, kind) == replacement
+    assert (await second)[1] == first
+
+
+@pytest.mark.isolated_db
+async def test_a_first_avatar_and_a_first_banner_at_once_are_both_kept(
+    db_engine: AsyncEngine,
+) -> None:
+    storage = storage_for(FakeStorage())
+    user_id = await make_user(db_engine)
+
+    async with AsyncSession(db_engine) as session:
+        await replace_url(session, user_id, AssetKind.AVATAR, "https://example.com/first")
+        banner = asyncio.create_task(
+            upload(db_engine, storage, user_id, AssetKind.BANNER, image_bytes("JPEG", (320, 320)))
+        )
+        await until_blocked(db_engine, banner)
+        await session.commit()
+
+    url, _ = await banner
+    assert await stored_url(db_engine, user_id, AssetKind.BANNER) == url
+    assert await stored_url(db_engine, user_id, AssetKind.AVATAR) == "https://example.com/first"
+
+
+@pytest.mark.parametrize("failure", ["upload", "pointer"])
+async def test_a_failed_upload_leaves_no_public_photo(
+    db_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    """Nothing would ever delete it: no profile names it, and an account's
+    deletion removes only what its profile names."""
+    fake = FakeStorage(upload_fails="lost" if failure == "upload" else False)
+    user_id = await make_user(db_engine)
+    if failure == "pointer":
+
+        async def refused(*_: Any, **__: Any) -> None:
+            raise RuntimeError("no connection")
+
+        monkeypatch.setattr(asset_store, "replace_url", refused)
+
+    with pytest.raises((httpx.ReadTimeout, RuntimeError)):
+        await upload(
+            db_engine, storage_for(fake), user_id, AssetKind.AVATAR, image_bytes("JPEG", (300, 300))
+        )
+
+    assert len(fake.uploads) == 1
+    assert fake.objects == {}
+
+
+async def test_a_commit_that_lost_its_answer_keeps_the_photo_it_saved(
+    db_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = FakeStorage()
+    user_id = await make_user(db_engine)
+
+    async with AsyncSession(db_engine) as session:
+        real, commits = session.commit, 0
+
+        async def commit() -> None:
+            nonlocal commits
+            commits += 1
+            await real()
+            if commits == 2:
+                raise RuntimeError("the connection dropped")
+
+        monkeypatch.setattr(session, "commit", commit)
+        with pytest.raises(RuntimeError):
+            await store_image(
+                session,
+                storage_for(fake),
+                AssetKind.AVATAR,
+                user_id,
+                image_bytes("JPEG", (300, 300)),
+            )
+
+    shown = await stored_url(db_engine, user_id, AssetKind.AVATAR)
+    assert shown is not None and object_exists(fake, shown)

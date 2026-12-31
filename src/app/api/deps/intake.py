@@ -67,6 +67,7 @@ async def intake_file_download(
         raise NotFoundError(NO_SUCH_FILE)
     return await streamed_file(
         request,
+        session,
         storage_key=row["storage_key"],
         filename=row["filename"],
         content_type=str(row["content_type"]),
