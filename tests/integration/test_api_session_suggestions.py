@@ -24,7 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 from tests.integration.factories import until_blocked
 from tests.integration.helpers.api_booking import a_mentee
 from tests.integration.helpers.api_credit_refunds import balance_of
-from tests.integration.helpers.api_notifications import Recorder, sweep
+from tests.integration.helpers.api_notifications import Recorder, message_types, sweep
 from tests.integration.helpers.api_session_reminders import wire
 from tests.integration.helpers.api_session_suggestions import (
     another_slot,
@@ -53,16 +53,9 @@ FUNDED = 20
 
 
 async def outbox_types(engine: AsyncEngine, session_id: str) -> list[str]:
-    async with engine.connect() as conn:
-        rows = await conn.execute(
-            text(
-                "SELECT event_type FROM outbox_events WHERE entity_id = :i "
-                "AND event_type NOT IN ('session_requested', 'session_booked') "
-                "ORDER BY created_at, id"
-            ),
-            {"i": session_id},
-        )
-        return [str(row[0]) for row in rows]
+    """The messages after the booking's own."""
+    booking = ("session_requested", "session_booked")
+    return [t for t in await message_types(engine, session_id) if t not in booking]
 
 
 # --------------------------------------------------------------------------

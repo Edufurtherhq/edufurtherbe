@@ -72,7 +72,7 @@ def vendors(api_client: httpx.AsyncClient) -> Vendors:
 
 
 async def setup_row(engine: AsyncEngine, session_id: str) -> tuple[str, int, str | None]:
-    (row,) = [r for r in await queued(engine, session_id) if r["destination"] == "session_setup"]
+    (row,) = await queued(engine, session_id, setups=True)
     return row["status"], row["attempts"], row["error_detail"]
 
 

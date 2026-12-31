@@ -95,22 +95,32 @@ async def a_booking(
     }
 
 
-async def queued(engine: AsyncEngine, session_id: str) -> list[dict[str, Any]]:
+async def queued(
+    engine: AsyncEngine, session_id: str, *, setups: bool = False
+) -> list[dict[str, Any]]:
+    """What a session queued for people, or with ``setups`` the setups of its
+    room, invite and reminders instead (decision 401)."""
     async with engine.connect() as conn:
         rows = (
             (
                 await conn.execute(
                     text(
                         "SELECT event_type, destination, status, attempts, payload, error_detail "
-                        "FROM outbox_events WHERE entity_id = :i ORDER BY created_at, id"
+                        "FROM outbox_events WHERE entity_id = :i "
+                        "AND (destination = 'session_setup') = :setups ORDER BY created_at, id"
                     ),
-                    {"i": session_id},
+                    {"i": session_id, "setups": setups},
                 )
             )
             .mappings()
             .all()
         )
     return [dict(row) for row in rows]
+
+
+async def message_types(engine: AsyncEngine, session_id: str) -> list[str]:
+    """Which messages a session queued, oldest first."""
+    return [str(row["event_type"]) for row in await queued(engine, session_id)]
 
 
 async def sweep(

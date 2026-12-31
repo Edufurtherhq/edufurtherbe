@@ -20,6 +20,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.helpers.api_booking import a_mentee
+from tests.integration.helpers.api_notifications import message_types
 from tests.integration.helpers.api_session_suggestions import (
     another_slot,
     book,
@@ -38,18 +39,6 @@ async def status_of(client: httpx.AsyncClient, session_id: str, headers: dict[st
     read = await client.get(f"/api/v1/sessions/{session_id}", headers=headers)
     assert read.status_code == 200, read.text
     return str(read.json()["status"])
-
-
-async def told(engine: AsyncEngine, session_id: str) -> list[str]:
-    """What the booking queued about itself."""
-    async with engine.connect() as conn:
-        rows = await conn.execute(
-            text(
-                "SELECT event_type FROM outbox_events WHERE entity_id = :i ORDER BY created_at, id"
-            ),
-            {"i": session_id},
-        )
-        return [str(row[0]) for row in rows]
 
 
 async def require_approval(engine: AsyncEngine, booking: dict[str, Any]) -> None:
@@ -77,7 +66,7 @@ async def test_booking_a_declines_offer_confirms_at_once(
     assert booked.json()["status"] == "confirmed"
     assert booked.json()["respond_by"] is None
     # A booking, not a request waiting on the mentor; both parties are told.
-    assert await told(db_engine, booked.json()["id"]) == ["session_booked"] * 2
+    assert await message_types(db_engine, booked.json()["id"]) == ["session_booked"] * 2
     assert (await suggestion_of(api_client, booking))["status"] == "booked"
 
 
@@ -152,7 +141,7 @@ async def test_a_cancels_offer_waits_for_approval_as_before(
 
     assert booked.status_code == 201, booked.text
     assert booked.json()["status"] == "pending_mentor_approval"
-    assert await told(db_engine, booked.json()["id"]) == ["session_requested"]
+    assert await message_types(db_engine, booked.json()["id"]) == ["session_requested"]
 
 
 async def test_a_cancels_lapsed_offer_is_not_taken_up(
