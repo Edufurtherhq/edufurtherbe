@@ -11,7 +11,7 @@ from fastapi import Depends, Request
 from pydantic import BaseModel, ConfigDict
 from pydantic import ValidationError as PydanticValidationError
 
-from app.api.deps.core import SessionDep, _configured, logger
+from app.api.deps.core import SessionDep, _configured, get_job_engine, logger
 from app.api.deps.sessions import _calendar, _reminder_callback_url, callback_url
 from app.api.schemas.jobs import RuntimeJobRead
 from app.core.errors import (
@@ -271,7 +271,14 @@ async def runtime_job_delivery(job_name: str, request: Request) -> RuntimeJobRea
             "upstash_message_id": message_id,
         },
     )
-    runner = wired(request.app.state, "runtime_jobs", lambda: RuntimeJobs(settings))
+    # Every delivery shares one engine, so jobs that overlap share one budget.
+    runner = wired(
+        request.app.state,
+        "runtime_jobs",
+        lambda: RuntimeJobs(
+            settings, engine=wired(request.app.state, "job_engine", get_job_engine)
+        ),
+    )
     result = await runner.run(job_name, job_id=payload.job_id, message_id=message_id)
     return RuntimeJobRead(
         job=result.name, job_id=result.job_id, status=result.status, counts=result.counts

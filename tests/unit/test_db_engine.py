@@ -4,14 +4,27 @@ No database is touched here — this is string handling and error behaviour, whi
 belongs in the fast tier.
 """
 
+from collections.abc import AsyncIterator
+
 import pytest
+import pytest_asyncio
 from pydantic import SecretStr
+from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.pool import QueuePool
 from tests.script_fakes import FakeEngine, patch_engine
 
+from app.api.deps import core
 from app.core.config import Settings
 from app.core.errors import AppError, ConfigurationError
 from app.infra.db import engine as engine_module
-from app.infra.db.engine import resolve_async_dsn, to_async_dsn
+from app.infra.db.engine import (
+    PoolLimits,
+    job_pool,
+    resolve_async_dsn,
+    to_async_dsn,
+    web_pool,
+)
+from app.main import create_app
 
 
 def settings_with(dsn: str | None) -> Settings:
@@ -102,8 +115,8 @@ def test_an_explicit_psycopg_driver_keeps_its_libpq_query() -> None:
 
 def test_pgbouncer_is_rejected_rather_than_dropped() -> None:
     """It signals the transaction pooler, which needs NullPool and a disabled
-    statement cache — an open question (ADR 0005). Dropping the parameter would
-    remove the only sign that the question has gone live."""
+    statement cache, and which ADR 0005 rejected. Dropping the parameter would
+    hide that the DSN names the wrong one."""
     with pytest.raises(ConfigurationError) as caught:
         to_async_dsn("postgresql://u:p@host:5432/db?pgbouncer=true")
 
@@ -215,3 +228,79 @@ def test_a_confirmed_url_replaces_database_url() -> None:
 
     assert built.url.drivername == "postgresql+asyncpg"
     assert built.url.database == "elsewhere"
+
+
+def limits_of(engine: AsyncEngine) -> tuple[int, int, float]:
+    """What a pool was built with: kept open, extra in a burst, seconds waited."""
+    pool = engine.pool
+    assert isinstance(pool, QueuePool)
+    return pool.size(), pool._max_overflow, pool.timeout()
+
+
+def test_requests_and_jobs_each_get_their_share_from_the_settings() -> None:
+    configured = settings_with(DSN).model_copy(
+        update={
+            "database_pool_size": 3,
+            "database_pool_overflow": 6,
+            "database_pool_wait_seconds": 7,
+            "job_database_pool_size": 1,
+            "job_database_pool_overflow": 2,
+        }
+    )
+
+    web = engine_module.create_database_engine(configured, pool=web_pool(configured))
+    jobs = engine_module.create_database_engine(configured, pool=job_pool(configured))
+
+    assert limits_of(web) == (3, 6, 7)
+    assert limits_of(jobs) == (1, 2, engine_module.JOB_POOL_WAIT_SECONDS)
+
+
+def test_the_default_budget_leaves_room_in_the_session_pooler() -> None:
+    """Supabase allows 15 clients by default; migrations and scripts need three."""
+    defaults = settings_with(DSN)
+
+    both = [web_pool(defaults), job_pool(defaults)]
+
+    assert sum(share.size + share.overflow for share in both) == 12
+
+
+def test_a_script_keeps_the_library_defaults() -> None:
+    assert limits_of(engine_module.create_database_engine(settings_with(DSN))) == (5, 10, 30)
+
+
+@pytest_asyncio.fixture
+async def no_engine_kept() -> AsyncIterator[None]:
+    """The process's engines, closed before and after: they are cached for its life."""
+    await core.close_engines()
+    yield
+    await core.close_engines()
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("no_engine_kept")
+async def test_shutdown_closes_only_the_engines_that_were_opened(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    made: list[FakeEngine] = []
+    shares: list[object] = []
+
+    def create(_settings: Settings, *, pool: PoolLimits) -> FakeEngine:
+        made.append(FakeEngine())
+        shares.append(pool)
+        return made[-1]
+
+    monkeypatch.setattr(core, "create_database_engine", create)
+    monkeypatch.setattr(core, "get_settings", lambda: settings_with(DSN))
+    app = create_app(settings_with(DSN))
+    async with app.router.lifespan_context(app):
+        pass
+    assert made == []
+
+    async with app.router.lifespan_context(app):
+        assert core.get_job_engine() is core.get_job_engine()
+        core.get_session_factory()
+
+    assert shares == [job_pool(settings_with(DSN)), web_pool(settings_with(DSN))]
+    assert [engine.disposed for engine in made] == [True, True]
+    # A later caller gets a new engine, never the closed one.
+    assert core.get_job_engine() is not made[0]

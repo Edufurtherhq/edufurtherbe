@@ -6,10 +6,12 @@ The only place the database URL is read. Nothing else calls
 
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from typing import Any, Final, Literal
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from sqlalchemy import event
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -22,6 +24,10 @@ from app.core.config import Settings
 from app.core.errors import ConfigurationError
 
 ASYNC_DRIVER = "postgresql+asyncpg"
+
+#: What a query raises when its pool is full and nothing came free in time. Named
+#: here so the wiring layer can answer it without naming the driver.
+NoConnectionFree = PoolTimeoutError
 
 #: Seconds asyncpg waits to open a connection. Its default is 60, which turns an
 #: unreachable database into a minute-long hang per request.
@@ -48,14 +54,13 @@ _LIBPQ_RENAMES = {"sslmode": "ssl"}
 
 # Rejected rather than dropped. `pgbouncer=true` says the DSN points at
 # Supabase's transaction pooler, which needs `NullPool` and a disabled asyncpg
-# statement cache — the pooling question ADR 0005 leaves open and this build
-# deliberately does not guess at. Discarding the parameter would remove the only
-# signal that the question has become live.
+# statement cache. ADR 0005 settled on the session pooler, so discarding the
+# parameter would hide that the DSN names the other one.
 _LIBPQ_REJECTED = {
     "pgbouncer": (
         "indicates Supabase's transaction pooler, which needs NullPool and a "
-        "disabled statement cache. That pooling decision is open (ADR 0005). "
-        "Use the direct connection port, or settle the pooling mode first."
+        "disabled statement cache. This service uses the session pooler "
+        "(ADR 0005): copy that connection string, on port 5432, instead."
     ),
 }
 
@@ -125,9 +130,40 @@ FROM_SETTINGS: Final = "settings"
 StatementTimeout = int | None | Literal["settings"]
 
 
+#: How long a scheduled job waits for one of the jobs' connections. Longer than a
+#: request's wait: nobody is watching, and QStash retries a job that gives up.
+JOB_POOL_WAIT_SECONDS = 30
+
+
+@dataclass(frozen=True, slots=True)
+class PoolLimits:
+    """One engine's share of the connection budget (ADR 0005)."""
+
+    size: int
+    overflow: int
+    wait_seconds: int
+
+
+def web_pool(settings: Settings) -> PoolLimits:
+    """The share of requests."""
+    return PoolLimits(
+        settings.database_pool_size,
+        settings.database_pool_overflow,
+        settings.database_pool_wait_seconds,
+    )
+
+
+def job_pool(settings: Settings) -> PoolLimits:
+    """The share of the scheduled jobs, however many run at once."""
+    return PoolLimits(
+        settings.job_database_pool_size, settings.job_database_pool_overflow, JOB_POOL_WAIT_SECONDS
+    )
+
+
 def create_database_engine(
     settings: Settings,
     *,
+    pool: PoolLimits | None = None,
     poolclass: type[Pool] | None = None,
     async_creator: Callable[[], Awaitable[Any]] | None = None,
     statement_timeout: StatementTimeout = FROM_SETTINGS,
@@ -142,6 +178,10 @@ def create_database_engine(
     the scheduled jobs keep it. ``None`` sets none, for batch work (a loader,
     a backfill) that must not be cut off at the request path's limit.
 
+    ``pool`` is this engine's share of the connection budget. The service's two
+    engines pass theirs; a script, which uses one or two connections and ends,
+    keeps SQLAlchemy's defaults.
+
     ``poolclass`` and ``async_creator`` are for the test suite's rolled-back
     engine (one connection it opens itself, with its own connect timeout);
     left unset they are SQLAlchemy's defaults, and everything else is the same.
@@ -154,14 +194,21 @@ def create_database_engine(
     including bound parameters, which for this schema means user emails and
     profile text in the application log.
 
-    Pooling is unresolved (ADR 0005 lists it as an open question). Supabase's
-    transaction-mode pooler is incompatible with client-side prepared statements,
-    and using it will mean ``poolclass=NullPool`` plus a disabled asyncpg
-    statement cache. Not configured here because it has not been tested against
-    a real project, and guessing would produce a setting nobody can justify.
+    **The pooler is Supabase's session mode** (ADR 0005). Its transaction mode is
+    incompatible with client-side prepared statements, and using it would mean
+    ``poolclass=NullPool`` plus a disabled asyncpg statement cache.
     """
     if isinstance(statement_timeout, int) and statement_timeout < 0:
         raise ValueError(f"statement_timeout must not be negative: {statement_timeout}")
+    limits = (
+        {}
+        if pool is None
+        else {
+            "pool_size": pool.size,
+            "max_overflow": pool.overflow,
+            "pool_timeout": pool.wait_seconds,
+        }
+    )
     engine = create_async_engine(
         to_async_dsn(url) if url is not None else resolve_async_dsn(settings),
         pool_pre_ping=True,
@@ -169,6 +216,7 @@ def create_database_engine(
         connect_args={"timeout": CONNECT_TIMEOUT},
         poolclass=poolclass,
         async_creator=async_creator,
+        **limits,
     )
     seconds = (
         settings.database_statement_timeout_seconds
@@ -203,8 +251,7 @@ def apply_on_connect(engine: AsyncEngine, **parameters: str) -> None:
     Session-level, so it holds for the connection's whole life in the pool,
     across transactions — on a direct connection or a session-mode pooler. A
     transaction-mode pooler would scatter it across backends; that mode is
-    unsupported until ADR 0005 settles pooling (it also breaks prepared
-    statements). Raw
+    unsupported (ADR 0005; it also breaks prepared statements). Raw
     asyncpg, so the SQLAlchemy adapter opens no transaction around it.
     """
     statements = [f"SET {name} = '{value}'" for name, value in parameters.items()]

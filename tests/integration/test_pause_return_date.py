@@ -14,7 +14,6 @@ from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
-from pydantic import SecretStr
 from sqlalchemy import Integer, literal, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from tests.integration.factories import token_for
@@ -30,7 +29,6 @@ from tests.integration.helpers.pause_return_date import (
 )
 from tests.integration.helpers.runtime_jobs import jobs_on
 
-from app.core.config import Settings
 from app.domain.enums import PauseReason
 from app.domain.listing import RETURN_REMINDER_HOUR
 from app.domain.messages import build_variables
@@ -40,7 +38,7 @@ from app.infra.db.models.mentoring import MentorProfile
 from app.infra.db.models.user import User
 from app.infra.db.outbox import drain
 from app.infra.jobs import runner
-from conftest import api_token, bearer
+from conftest import api_token, bearer, settings_on
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
@@ -486,7 +484,7 @@ async def drained(
     engine: AsyncEngine, migrated_database: str, now: dt.datetime | None = None
 ) -> list[str]:
     notifier = Recorder()
-    configured = Settings(_env_file=None, database_url=SecretStr(migrated_database))
+    configured = settings_on(migrated_database)
     await drain_outbox(engine, notifier, settings=configured, now=now)
     names = [str(message["notification"]) for message in notifier.sent]
     return [name for name in names if name == "mentor_return_reminder"]
@@ -1126,7 +1124,7 @@ async def test_a_queued_reminder_names_the_mentor_the_template_asks_for(
             session,
             notifier=Capture(),
             now=dt.datetime.now(dt.UTC),
-            settings=Settings(_env_file=None, database_url=SecretStr(migrated_database)),
+            settings=settings_on(migrated_database),
         )
         await session.commit()
 

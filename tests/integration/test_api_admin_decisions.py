@@ -23,7 +23,9 @@ from tests.integration.factories import (
 from tests.integration.helpers.api_admin import make_user, queued_for
 from tests.integration.helpers.api_admin_decisions import deciding_admin
 
+from app.api.deps import admin as admin_deps
 from app.domain.admin_notes import NOTE_BODY_MAX_LENGTH
+from app.infra.db.engine import NoConnectionFree
 from conftest import api_token, bearer
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
@@ -325,6 +327,33 @@ async def test_one_mentor_failing_undoes_nobody_else(
     assert await outbox(db_engine, broken, "mentor_approved") == []
     assert len(await outbox(db_engine, after, "mentor_approved")) == 1
     assert await state(db_engine, after) == ("approved", "listed")
+
+
+async def test_bulk_approve_stops_when_no_connection_is_free(
+    api_client: httpx.AsyncClient, db_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fifty mentors would each wait out the pool in turn; the rest are reported."""
+    token, _ = await deciding_admin(db_engine)
+    mentors = [await applicant(db_engine, name) for name in ("first", "second", "third")]
+    asked: list[UUID] = []
+
+    async def approve(_session: object, *, user_id: UUID, **_kwargs: object) -> bool:
+        asked.append(user_id)
+        if len(asked) > 1:
+            raise NoConnectionFree
+        return True
+
+    monkeypatch.setattr(admin_deps, "approve_application", approve)
+
+    response = await api_client.post(
+        f"{ADMIN}/mentors/approvals",
+        json={"user_ids": [str(mentor) for mentor in mentors]},
+        headers=bearer(token),
+    )
+
+    first, *rest = (str(mentor) for mentor in mentors)
+    assert response.json() == {"approved": [first], "failed": rest}
+    assert asked == mentors[:2]
 
 
 async def test_a_bulk_decline_is_refused_rather_than_approving(

@@ -637,6 +637,28 @@ class Settings(BaseSettings):
         default=60, ge=1, le=3600, validation_alias=env_key("database_statement_timeout_seconds")
     )
 
+    #: **The connection budget** (ADR 0005). Supabase's session pooler allows 15
+    #: clients by default and refuses the next, so requests and scheduled jobs
+    #: each get a fixed share: `size` kept open, `overflow` more in a burst.
+    #: The defaults add up to 12, leaving 3 for migrations and scripts. Raise
+    #: the pooler's limit in Supabase before raising these.
+    database_pool_size: int = Field(
+        default=4, ge=1, le=100, validation_alias=env_key("database_pool_size")
+    )
+    database_pool_overflow: int = Field(
+        default=4, ge=0, le=100, validation_alias=env_key("database_pool_overflow")
+    )
+    #: How long a request waits for a connection before it is told to try again.
+    database_pool_wait_seconds: int = Field(
+        default=5, ge=1, le=60, validation_alias=env_key("database_pool_wait_seconds")
+    )
+    job_database_pool_size: int = Field(
+        default=2, ge=1, le=100, validation_alias=env_key("job_database_pool_size")
+    )
+    job_database_pool_overflow: int = Field(
+        default=2, ge=0, le=100, validation_alias=env_key("job_database_pool_overflow")
+    )
+
     # The Bubble Data API, used to extract the legacy snapshot. Both optional for
     # the same reason as ``database_url``: the application imports on machines
     # that will never run an extract, and the script raises at the point of use.

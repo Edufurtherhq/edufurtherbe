@@ -34,6 +34,7 @@ from app.infra.clients.meetings import (
     free_busy,
 )
 from app.infra.clients.secrets import SealError, unseal
+from app.infra.db.engine import NoConnectionFree
 from app.infra.db.models.availability import CalendarConnection
 from app.infra.db.outbox import ERROR_CHARS, enqueue
 from app.infra.pacing import NO_DEADLINE, Deadline
@@ -527,9 +528,18 @@ class MentorFreeBusy:
         if self._session_factory is None:
             await record_failure(session, user_id, reason)
             return
-        async with self._session_factory() as own:
-            await record_failure(own, user_id, reason)
-            await own.commit()
+        try:
+            async with self._session_factory() as own:
+                await record_failure(own, user_id, reason)
+                await own.commit()
+        except NoConnectionFree:
+            # The caller holds one connection and this wants a second. The check
+            # is advisory, so a full pool never fails the caller: the next read
+            # finds the grant dead again and records it then.
+            logger.warning(
+                "no connection free to record a dead calendar grant",
+                extra={"user_id": str(user_id)},
+            )
 
     async def busy(
         self,

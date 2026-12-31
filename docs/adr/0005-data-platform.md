@@ -138,8 +138,9 @@ belongs in the database holding bookings and sessions.
 
 - **Which Supabase plan**, decided against the point-in-time-recovery need during
   the migration window rather than against monthly cost.
-- **Pooling mode** for the application's database connections. Still open.
-  Timeouts no longer wait on it (2026-10-12): every connection from
+- ~~**Pooling mode** for the application's database connections.~~ Settled
+  2026-12-31: see *Amendment: the connection budget* below. Timeouts were
+  settled first (2026-10-12): every connection from
   `create_database_engine` (the app and the job runner) gets `statement_timeout`
   (`DATABASE_STATEMENT_TIMEOUT_SECONDS`, default 60s) and migrations
   `lock_timeout = 10s`, both as a plain `SET` once connected — effective on a
@@ -151,3 +152,40 @@ belongs in the database holding bookings and sessions.
   `SET LOCAL` timeouts. Both are guarded by `tests/unit/test_apply_script_parity.py`.
 - **Whether Supabase Auth's magic-link flow satisfies decision #7 exactly**, in
   particular for the 1,200 migrated users matching on email. Not yet tested.
+
+## Amendment: the connection budget (2026-12-31)
+
+**The application connects through Supabase's session pooler, port 5432.** Our
+session settings (`statement_timeout`) and asyncpg's prepared statements both
+need a connection that stays ours between transactions, which transaction mode
+does not give. The direct connection has no IPv4 address on this plan.
+
+**The session pooler allows a fixed number of clients, 15 by default, and
+refuses the next one.** SQLAlchemy's defaults let one engine open 15, and every
+scheduled job opened an engine of its own beside the requests' one, so a busy
+minute could ask for 30 or more. The budget is now stated:
+
+| Who | Kept open | At most | Setting |
+|---|---|---|---|
+| Requests | 4 | 8 | `DATABASE_POOL_SIZE`, `DATABASE_POOL_OVERFLOW` |
+| Scheduled jobs, all together | 2 | 4 | `JOB_DATABASE_POOL_SIZE`, `JOB_DATABASE_POOL_OVERFLOW` |
+| Migrations and scripts | 0 | 3 | what is left |
+
+- **Two engines, not one**, so a job using its whole share never holds up a page.
+  Jobs share one engine for the life of the process; the command line runner
+  still opens and closes its own.
+- **A request waits 5 seconds for a connection** (`DATABASE_POOL_WAIT_SECONDS`),
+  then answers `503`, `/problems/service-busy`, with `Retry-After`. It was 30
+  seconds and then a `500`. A job waits 30; it and the callbacks answer without
+  `Retry-After`, which QStash would take over its own, longer schedule.
+- **One request, one connection.** Holding one while waiting for a second is how
+  a small pool stops altogether. A preview hands its connection back first
+  (`_own_transaction`); recording a dead calendar grant gives up when none is free.
+- **The budget is per process.** The service runs one. A second replica, or a
+  deploy that overlaps the old process with the new, doubles it for that long:
+  idle connections (6 a process) fit twice, bursts do not.
+
+Raise the pooler's limit in Supabase first, then the settings. Rejected: a
+bigger pool with no other change, because the requests spend their connection
+time waiting on vendors, which the later architecture fixes remove; and
+transaction mode, for the reason above.

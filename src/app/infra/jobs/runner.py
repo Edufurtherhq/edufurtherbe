@@ -6,13 +6,14 @@ import asyncio
 import datetime as dt
 import logging
 from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager, nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import httpx
 from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.core.config import Settings, get_settings, member_sync_gaps
 from app.core.errors import ConfigurationError, ValidationError
@@ -148,12 +149,21 @@ class RuntimeJobs:
         self,
         settings: Settings | None = None,
         *,
+        engine: AsyncEngine | None = None,
         institution_file: Path | None = None,
         reporter: Callable[[str], None] | None = None,
     ) -> None:
         self.settings = settings or get_settings()
+        self._shared_engine = engine
         self.institution_file = institution_file
         self.report = reporter or (lambda _message: None)
+
+    def _engine(self) -> AbstractAsyncContextManager[AsyncEngine]:
+        """The engine this run uses: the service's shared one, left open, or for
+        the command line one of its own, closed after the run."""
+        if self._shared_engine is not None:
+            return nullcontext(self._shared_engine)
+        return database_engine(self.settings)
 
     async def run(
         self,
@@ -277,7 +287,7 @@ class RuntimeJobs:
 
     async def _settle_sessions(self, *, dry_run: bool) -> dict[str, int]:
         deadline = Deadline.after(SETTLE_SESSIONS_BUDGET)
-        async with database_engine(self.settings) as engine, AsyncSession(engine) as session:
+        async with self._engine() as engine, AsyncSession(engine) as session:
             now = dt.datetime.now(dt.UTC)
             # The database's clock at the run's first transaction: every
             # row this run writes gets an `updated_at` at or after it.
@@ -442,7 +452,7 @@ class RuntimeJobs:
             }
 
     async def _refresh_next_available(self, *, dry_run: bool) -> dict[str, int]:
-        async with database_engine(self.settings) as engine:
+        async with self._engine() as engine:
             factory = create_session_factory(engine)
             async with factory() as session:
                 # Commits per mentor itself (see its docstring), so a run that
@@ -473,7 +483,7 @@ class RuntimeJobs:
         """
         settings = self.settings
         now = dt.datetime.now(dt.UTC)
-        async with database_engine(settings) as engine:
+        async with self._engine() as engine:
             factory = create_session_factory(engine)
             async with factory() as session:
                 keys = await sweep_expired_keys(session, now=now, dry_run=dry_run)
@@ -528,7 +538,7 @@ class RuntimeJobs:
             if admin is None or storage is None:
                 logger.warning("account purge skipped: Supabase is not configured")
                 return purge_counts()
-            async with database_engine(self.settings) as engine:
+            async with self._engine() as engine:
                 return await purge_due_accounts(
                     create_session_factory(engine),
                     admin=admin,
@@ -559,7 +569,7 @@ class RuntimeJobs:
         if admin is None:
             logger.warning("PostHog dashboard sync skipped: the analytics API is not configured")
             return Plan().counts()
-        async with database_engine(self.settings) as engine:
+        async with self._engine() as engine:
             plan = await sync_dashboards(create_session_factory(engine), admin, apply=not dry_run)
         if plan is None:
             logger.info("another PostHog dashboard sync is running; this run did nothing")
@@ -575,7 +585,7 @@ class RuntimeJobs:
             return {"members_synced": 0, "members_failed": 0}
         deadline = Deadline.after(MEMBER_SYNC_BUDGET)
         async with (
-            database_engine(self.settings) as engine,
+            self._engine() as engine,
             create_session_factory(engine)() as session,
         ):
             counts = await drain_member_sync(
@@ -599,7 +609,7 @@ class RuntimeJobs:
         if targets is None:
             logger.info("emailit member reconcile skipped: the sync is off")
             return {"members": 0, "drifted": 0, "unknown": 0}
-        async with database_engine(self.settings) as engine, AsyncSession(engine) as session:
+        async with self._engine() as engine, AsyncSession(engine) as session:
             counts = await reconcile_members(
                 session, audiences=self._audiences(), targets=targets, settings=self.settings
             )
@@ -610,7 +620,7 @@ class RuntimeJobs:
             return counts
 
     async def _credit_reminders(self, *, dry_run: bool) -> dict[str, int]:
-        async with database_engine(self.settings) as engine:
+        async with self._engine() as engine:
             factory = create_session_factory(engine)
             async with factory() as session:
                 now = dt.datetime.now(dt.UTC)
@@ -624,7 +634,7 @@ class RuntimeJobs:
                 return {"reminders": queued}
 
     async def _monthly_credits(self, *, dry_run: bool) -> dict[str, int]:
-        async with database_engine(self.settings) as engine:
+        async with self._engine() as engine:
             factory = create_session_factory(engine)
             async with factory() as session:
                 if dry_run:
@@ -647,7 +657,7 @@ class RuntimeJobs:
                 return {"grants": granted}
 
     async def _expire_credits(self, *, dry_run: bool) -> dict[str, int]:
-        async with database_engine(self.settings) as engine:
+        async with self._engine() as engine:
             factory = create_session_factory(engine)
             async with factory() as session:
                 now = dt.datetime.now(dt.UTC)
@@ -687,7 +697,7 @@ class RuntimeJobs:
             self.report("\ndry run — nothing written")
             return {"catalogue_records": len(catalogue.records), "usable_rows": len(rows)}
 
-        async with database_engine(self.settings) as engine:
+        async with self._engine() as engine:
             async with engine.begin() as connection:
                 countries = await country_ids(connection)
                 async with timestamps_from_source_across(connection, INSTITUTION_TABLES):
