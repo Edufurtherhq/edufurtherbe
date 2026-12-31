@@ -146,7 +146,7 @@ class PaidInterestWrite(_SiteForm):
     kind: Literal[SiteRequestKind.PAID_INTEREST]
     name: _Name
     email: WrittenEmail
-    reason: str = Field(max_length=500)
+    reason: str | None = Field(default=None, max_length=500)
 
     @property
     def contact_email(self) -> str:

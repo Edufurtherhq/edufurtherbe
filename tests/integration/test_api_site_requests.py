@@ -116,6 +116,22 @@ async def test_a_nomination_keeps_the_link_in_its_one_form(
     assert row["payload"]["nominee_agreed"] is True
 
 
+@pytest.mark.parametrize("reason", [{}, {"reason": None}, {"reason": "  "}])
+async def test_paid_interest_needs_no_reason(
+    site: httpx.AsyncClient, db_engine: AsyncEngine, reason: dict[str, Any]
+) -> None:
+    """Left out, so the team's email has no empty line for it."""
+    body = {key: value for key, value in PAID.items() if key != "reason"} | reason
+
+    assert (await site.post(URL, json=body)).status_code == 202
+
+    [row] = await stored(db_engine)
+    assert row["payload"] == {"name": "Dayo", "email": "dayo@example.com"}
+    [message] = await sent(db_engine)
+    filled = build_variables(["requestDetails"], message["context"])
+    assert filled["requestDetails"] == "Name: Dayo\nEmail: dayo@example.com"
+
+
 @pytest.mark.parametrize(
     ("body", "inbox", "title", "words"),
     [
