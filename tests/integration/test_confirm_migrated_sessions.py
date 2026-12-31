@@ -211,7 +211,7 @@ async def test_a_failed_room_is_reported_and_hands_out_no_legacy_link(
     assert f"{session_id}: no video room" in capsys.readouterr().out
 
 
-async def test_a_failed_invite_is_reported_and_its_room_is_never_made_twice(
+async def test_a_failed_invite_is_reported_and_a_rerun_gives_it(
     api_client: httpx.AsyncClient, engine: AsyncEngine, capsys: pytest.CaptureFixture[str]
 ) -> None:
     session_id = await booked(api_client, engine, "cm-noinvite")
@@ -224,8 +224,59 @@ async def test_a_failed_invite_is_reported_and_its_room_is_never_made_twice(
     assert f"{session_id}: no calendar invite" in capsys.readouterr().out
     assert (await venue_of(engine, session_id))["external_room_id"] == rooms.calls[0]["name"]
 
-    # A second room under the same name is refused, so it is not listed again.
+    # The room is asked for again under its own name, which reads it back.
+    assert session_id in await listed(engine)
+    wired = replace(wired, calendar=FakeCalendar())
+    assert await run(apply=True, engine=engine, follow_ups=wired) == 0
+    assert (await venue_of(engine, session_id))["external_room_id"] == rooms.calls[0]["name"]
     assert session_id not in await listed(engine)
+
+
+async def test_a_rerun_with_daily_down_keeps_the_room_already_made(
+    api_client: httpx.AsyncClient, engine: AsyncEngine
+) -> None:
+    """Losing it would leave Join handing out an address nobody can open."""
+    session_id = await booked(api_client, engine, "cm-keeproom")
+    await as_loaded(engine, session_id)
+    wired, *_ = follow_ups()
+    first = replace(wired, rooms=NamedRooms(), calendar=FakeCalendar(refuses_create=True))
+    assert await run(apply=True, engine=engine, follow_ups=first) == 1
+    before = await venue_of(engine, session_id)
+
+    again = replace(wired, rooms=DownRooms(), calendar=FakeCalendar())
+    assert await run(apply=True, engine=engine, follow_ups=again) == 0
+
+    after = await venue_of(engine, session_id)
+    assert before["external_room_id"] is not None
+    assert (after["external_room_id"], after["meeting_url"]) == (
+        before["external_room_id"],
+        before["meeting_url"],
+    )
+
+
+async def test_a_room_already_made_is_not_the_link_of_an_offering_now_on_meet(
+    api_client: httpx.AsyncClient, engine: AsyncEngine
+) -> None:
+    """A Daily address with no token opens for nobody; the Meet comes later."""
+    session_id = await booked(api_client, engine, "cm-tomeet")
+    await as_loaded(engine, session_id)
+    wired, *_ = follow_ups()
+    first = replace(wired, rooms=NamedRooms(), calendar=FakeCalendar(refuses_create=True))
+    assert await run(apply=True, engine=engine, follow_ups=first) == 1
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "UPDATE mentor_conferencing_options SET provider = 'google_meet'"
+                " WHERE user_id = (SELECT mentor_id FROM sessions WHERE id = :i)"
+            ),
+            {"i": session_id},
+        )
+
+    assert await run(apply=True, engine=engine, follow_ups=replace(wired, rooms=NamedRooms())) == 0
+
+    venue = await venue_of(engine, session_id)
+    assert venue["external_room_id"] is None
+    assert venue["meeting_url"] is None
 
 
 async def test_clearing_never_touches_a_venue_the_new_app_gave(

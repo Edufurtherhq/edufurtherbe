@@ -27,6 +27,7 @@ import jwt
 
 from app.core.config import Settings
 from app.core.errors import AppError
+from app.domain.idempotency import request_fingerprint
 from app.infra.http.client import shared
 from app.infra.http.upstream import trim_origin, why
 
@@ -124,12 +125,24 @@ class QStashScheduler:
         A time already past is published anyway rather than refused: QStash
         delivers it immediately, which is the right answer for a reminder whose
         moment arrived while the booking was being written.
+
+        **Safe to repeat for ten minutes**: QStash drops a message whose
+        deduplication id it saw in that time, and the id is the callback itself
+        (address, body and time), so a retry after a lost answer is not a second
+        one. A caller that means to ask again needs another second.
         """
+        not_before = str(int(at.timestamp()))
         try:
             response = self._client.post(
                 f"{self._publish}/{url}",
                 json=body,
-                headers=self._auth | {"Upstash-Not-Before": str(int(at.timestamp()))},
+                headers=self._auth
+                | {
+                    "Upstash-Not-Before": not_before,
+                    "Upstash-Deduplication-Id": request_fingerprint(
+                        url, {"body": body, "not_before": not_before}
+                    ),
+                },
             )
             response.raise_for_status()
         except httpx.HTTPError as exc:

@@ -125,6 +125,7 @@ def created(**overrides: Any) -> Any:
     return lambda _: httpx.Response(200, json=body)
 
 
+SESSION_ID = "01a01817-2a2c-7092-b3d2-29cc23c3656f"
 MENTEE = "mentee@example.test"
 MENTOR = "mentor@example.test"
 SESSION_PAGE = "https://app.example.test/sessions/sess-1"
@@ -135,11 +136,12 @@ def insert(
     *,
     join_url: str | None = SESSION_PAGE,
     guests: tuple[str, ...] = (MENTEE, MENTOR),
+    starts_at: dt.datetime = STARTS,
 ) -> Any:
     return api.create_event(
-        organiser_id="sess-1",
+        organiser_id=SESSION_ID,
         attendee_emails=guests,
-        starts_at=STARTS,
+        starts_at=starts_at,
         duration_minutes=60,
         summary="EduFurther session",
         join_url=join_url,
@@ -191,6 +193,84 @@ def test_with_no_session_page_the_event_is_still_written_without_a_link() -> Non
 
     assert "description" not in json.loads(seen[0].content)
     assert event is not None
+
+
+LAGOS = dt.timezone(dt.timedelta(hours=1))
+
+
+def existing(session_id: str = SESSION_ID, **overrides: Any) -> httpx.Response:
+    """The event an earlier try made, as Google reads it back."""
+    return httpx.Response(
+        200,
+        json={
+            "id": meetings.event_id(SESSION_ID),
+            "status": "confirmed",
+            "extendedProperties": {"private": {"edufurther_session_id": session_id}},
+            # Google answers in the calendar's own offset, not the one sent.
+            "start": {"dateTime": STARTS.astimezone(LAGOS).isoformat()},
+            "end": {"dateTime": (STARTS + dt.timedelta(hours=1)).astimezone(LAGOS).isoformat()},
+            **overrides,
+        },
+    )
+
+
+def test_the_event_id_is_the_session_s_own() -> None:
+    """Google takes a caller's id in lowercase a-v and 0-9 only."""
+    api, seen = calendar(created())
+
+    insert(api)
+
+    sent = json.loads(seen[0].content)["id"]
+    assert sent == SESSION_ID.replace("-", "")
+    assert set(sent) <= set("0123456789abcdefghijklmnopqrstuv")
+
+
+def test_an_event_already_made_is_the_answer_and_invites_nobody_again() -> None:
+    api, seen = calendar(replies(httpx.Response(409), existing()))
+
+    event = insert(api)
+
+    assert event.external_id == meetings.event_id(SESSION_ID)
+    assert [r.method for r in seen] == ["POST", "GET"]
+    assert seen[1].url.path.endswith(f"/events/{meetings.event_id(SESSION_ID)}")
+
+
+@pytest.mark.parametrize(
+    "found",
+    [
+        existing(status="cancelled"),
+        existing("another-session"),
+        existing(start={"dateTime": "2026-01-01T09:00:00Z"}),
+        existing(end={"date": "2026-01-01"}),
+        httpx.Response(404),
+    ],
+    ids=["removed", "not-this-session", "another-hour", "all-day", "unreadable"],
+)
+def test_a_taken_id_that_is_not_this_session_s_live_event_is_a_failure(
+    found: httpx.Response,
+) -> None:
+    """A removed event keeps its id for good, and stands on nobody's calendar."""
+    api, _ = calendar(replies(httpx.Response(409), found))
+
+    with pytest.raises(VenueUnavailableError, match="POST"):
+        insert(api)
+
+
+def test_fractions_of_a_second_google_drops_are_not_another_hour() -> None:
+    api, _ = calendar(replies(httpx.Response(409), existing()))
+
+    event = insert(api, starts_at=STARTS + dt.timedelta(microseconds=5))
+
+    assert event.external_id == meetings.event_id(SESSION_ID)
+
+
+def test_any_other_refusal_is_not_read_back() -> None:
+    api, seen = calendar(replies(httpx.Response(403)))
+
+    with pytest.raises(VenueUnavailableError):
+        insert(api)
+
+    assert [r.method for r in seen] == ["POST"]
 
 
 # --------------------------------------------------------------------------
@@ -335,7 +415,7 @@ def test_both_parties_are_invited_and_the_session_is_recorded_on_the_event() -> 
 
     body = json.loads(seen[0].content)
     assert body["attendees"] == [{"email": MENTEE}, {"email": MENTOR}]
-    assert body["extendedProperties"]["private"]["edufurther_session_id"] == "sess-1"
+    assert body["extendedProperties"]["private"]["edufurther_session_id"] == SESSION_ID
 
 
 def test_guests_cannot_see_each_other_or_add_anyone() -> None:

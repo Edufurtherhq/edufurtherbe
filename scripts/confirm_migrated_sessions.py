@@ -14,13 +14,14 @@ reminders. Nothing here decides anything: the selection is
 A dry run (the default) lists the sessions by start time and id, nothing else.
 ``--apply`` refuses unless rooms, the calendar, QStash and both public
 addresses are configured, because any missing one would confirm a session with
-no room, no invite or no reminders and drop it from every later run. Each
+no room, no invite or no reminders. Each
 session commits on its own, after its legacy venue (a mentor's personal room,
 reused across sessions) is cleared. The run then names any session left
-without an invite or a room and exits 1; fix those by hand rather than rerun,
-because a room made under the session's name cannot be made twice. Google and
-QStash are called before the commit, so a commit that fails leaves an invite
-behind: delete that event before any rerun. Run it once, from one terminal.
+without an invite or a room and exits 1. One without an invite is listed again
+by a rerun, which is safe: a room or an event already made is read back rather
+than made twice (decision 400), after a failed commit too. One with an invite
+and no room is fixed by hand. Never delete an invite to have it made again: a
+removed event keeps its id, so every later run would fail for that session.
 """
 
 from __future__ import annotations
