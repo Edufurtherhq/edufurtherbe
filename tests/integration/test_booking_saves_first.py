@@ -9,7 +9,6 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import logging
-from dataclasses import dataclass, field
 from functools import partial
 from typing import Any
 from uuid import UUID
@@ -26,13 +25,11 @@ from tests.integration.helpers.api_meeting_provisioning import (
     move_start,
     venue_of,
 )
-from tests.integration.helpers.api_notifications import queued
 from tests.integration.helpers.api_session_door import attendance_of, status_of
 from tests.integration.helpers.entry_trouble import door_url
-from tests.integration.helpers.qstash import BASE
 from tests.integration.helpers.runtime_jobs import jobs_on
-from tests.integration.meeting_fakes import FAKE_MEET, FakeCalendar, FakeDoor, fake_follow_ups
-from tests.integration.scheduler_fakes import FakeScheduler
+from tests.integration.helpers.session_setups import Vendors, retry, setup_row
+from tests.integration.meeting_fakes import FAKE_MEET, FakeCalendar, FakeDoor
 
 from app.core.config import Settings
 from app.domain.notifications import SESSION_REMINDERS
@@ -40,53 +37,11 @@ from app.infra.clients.meetings import CalendarEvent, MeetingRoom, VenueUnavaila
 from app.infra.db import session_setups
 from app.infra.db.outbox_delivery import deliver
 from app.infra.db.session_setups import TRIES_BEFORE_ERROR, drain_setups
-from app.infra.db.session_writer import FollowUps, set_up_session
+from app.infra.db.session_writer import set_up_session
 from app.infra.jobs import runner
-from app.infra.pacing import NO_DEADLINE, Deadline
+from app.infra.pacing import Deadline
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
-
-
-@dataclass
-class Vendors:
-    rooms: FakeDoor = field(default_factory=FakeDoor)
-    calendar: FakeCalendar = field(default_factory=FakeCalendar)
-    scheduler: FakeScheduler = field(default_factory=FakeScheduler)
-
-    def wire(self, client: httpx.AsyncClient) -> Vendors:
-        state = client._transport.app.state  # type: ignore[attr-defined]
-        state.settings = state.settings.model_copy(update={"public_base_url": BASE})
-        state.meeting_rooms = self.rooms
-        state.calendar = self.calendar
-        state.scheduler = self.scheduler
-        return self
-
-    @property
-    def follow_ups(self) -> FollowUps:
-        return fake_follow_ups(self.rooms, self.calendar, self.scheduler)
-
-
-@pytest.fixture
-def vendors(api_client: httpx.AsyncClient) -> Vendors:
-    return Vendors().wire(api_client)
-
-
-async def setup_row(engine: AsyncEngine, session_id: str) -> tuple[str, int, str | None]:
-    (row,) = await queued(engine, session_id, setups=True)
-    return row["status"], row["attempts"], row["error_detail"]
-
-
-async def retry(
-    engine: AsyncEngine, session_id: str, vendors: Vendors, deadline: Deadline = NO_DEADLINE
-) -> dict[str, int]:
-    """The hourly sweep's step, for this session."""
-    async with async_sessionmaker(engine)() as session:
-        return await drain_setups(
-            session,
-            set_up=partial(set_up_session, follow_ups=vendors.follow_ups),
-            entity_id=UUID(session_id),
-            deadline=deadline,
-        )
 
 
 @pytest.mark.usefixtures("vendors")
