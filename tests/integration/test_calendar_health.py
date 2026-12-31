@@ -18,6 +18,8 @@ once no matter how often it runs, is the part that goes wrong.
 from __future__ import annotations
 
 import datetime as dt
+from collections.abc import Callable
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
@@ -25,17 +27,24 @@ import pytest
 from cryptography.fernet import Fernet
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+from tests.deadlines import with_one_row_left
 from tests.integration.factories import make_public_mentor
+from tests.integration.helpers.runtime_jobs import jobs_on
 from tests.off_the_loop import guarded
 
 from app.domain.availability import UtcInterval
 from app.infra.clients.meetings import CalendarAccessRevokedError, VenueUnavailableError
 from app.infra.clients.secrets import seal
 from app.infra.db.calendar_store import (
+    CHECKS_PER_RUN,
+    STALE_AFTER,
     check_connections,
     connections_due,
     record_failure,
 )
+from app.infra.jobs import runner
+from app.infra.jobs.runner import SETTLE_SESSIONS_BUDGET, RuntimeJobs
+from app.infra.pacing import ROW_ALLOWANCE_SECONDS, Deadline
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
@@ -44,21 +53,29 @@ NOW = dt.datetime(2026, 9, 1, 12, 0, tzinfo=dt.UTC)
 
 
 class FakeGoogle:
-    """Answers the probe, and records how many it was asked."""
+    """Answers the probe, and records how many it was asked. ``when`` picks the
+    calls that raise, by their number (from 1) and token; by default all."""
 
-    def __init__(self, raises: Exception | None = None) -> None:
+    def __init__(
+        self,
+        raises: Exception | None = None,
+        *,
+        when: Callable[[int, str], bool] = lambda _number, _token: True,
+    ) -> None:
         self.raises = raises
+        self.when = when
         self.calls: list[dict[str, Any]] = []
 
     def __call__(self, **kwargs: Any) -> tuple[UtcInterval, ...]:
         self.calls.append(kwargs)
-        if self.raises is not None:
+        if self.raises is not None and self.when(len(self.calls), kwargs["refresh_token"]):
             raise self.raises
         return ()
 
 
 async def sweep(engine: AsyncEngine, google: FakeGoogle, **kwargs: Any) -> dict[str, int]:
-    """One sweep in its own transaction, committed — as the job runs it."""
+    """One sweep in a session of its own. **Nothing commits here**: the sweep
+    saves each mentor itself."""
     async with AsyncSession(engine) as session:
         counts = await check_connections(
             session,
@@ -70,7 +87,6 @@ async def sweep(engine: AsyncEngine, google: FakeGoogle, **kwargs: Any) -> dict[
             key=KEY,
             **kwargs,
         )
-        await session.commit()
     return counts
 
 
@@ -243,27 +259,76 @@ async def test_a_stale_grant_is_probed_again(
     assert counts["healthy"] == 1
 
 
-async def test_a_never_checked_grant_is_probed_before_a_merely_stale_one(
+async def test_grants_that_keep_failing_cannot_block_the_rest(
     db_engine: AsyncEngine,
 ) -> None:
-    """Nulls first, because a grant nobody has ever confirmed is the likeliest
-    to be broken — a mentor who connected and then revoked looks exactly so.
-
-    Both are due here; the assertion is the *order*, which an earlier version of
-    this test claimed to check and did not.
-    """
-    await a_connected_mentor(
+    """**Drawn at random, not longest-waiting first.** A failed probe stamps
+    nothing, so in any fixed order the same unreachable grants would fill every
+    run's limit and the others would never be checked."""
+    for tag in ("health-stuck-a", "health-stuck-b"):
+        await a_connected_mentor(db_engine, tag, token="stuck")  # noqa: S106
+    working = await a_connected_mentor(
         db_engine,
-        "health-order-stale",
+        "health-behind",
         last_synced_at=NOW - dt.timedelta(days=2),
-        token="stale",  # noqa: S106
+        token="works",  # noqa: S106
     )
-    await a_connected_mentor(db_engine, "health-order-never", token="never")  # noqa: S106
+
+    google = FakeGoogle(
+        raises=VenueUnavailableError("still down"),
+        when=lambda _, token: token == "stuck",  # noqa: S105
+    )
+    for _ in range(60):  # a one in three draw misses 60 times about never
+        await sweep(db_engine, google, limit=1)
+
+    assert (await connection(db_engine, working))["last_synced_at"] == NOW
+
+
+async def test_a_run_checks_no_more_than_its_limit(db_engine: AsyncEngine) -> None:
+    for tag in ("health-limit-a", "health-limit-b", "health-limit-c"):
+        await a_connected_mentor(db_engine, tag)
     google = FakeGoogle()
 
-    await sweep(db_engine, google)
+    counts = await sweep(db_engine, google, limit=2)
 
-    assert [call["refresh_token"] for call in google.calls] == ["never", "stale"]
+    assert (counts["checked"], len(google.calls)) == (2, 2)
+
+
+async def test_no_check_starts_without_time_to_finish(db_engine: AsyncEngine) -> None:
+    """The first starts with exactly one allowance left; by the second the
+    clock has moved past it."""
+    for tag in ("health-time-a", "health-time-b"):
+        await a_connected_mentor(db_engine, tag)
+    google = FakeGoogle()
+
+    counts = await sweep(db_engine, google, deadline=with_one_row_left())
+
+    assert (counts["checked"], len(google.calls)) == (1, 1)
+
+
+async def test_each_check_is_saved_before_the_next_starts(db_engine: AsyncEngine) -> None:
+    """A run cut off part way keeps what it found."""
+    mentors = [await a_connected_mentor(db_engine, f"health-saved-{n}") for n in "ab"]
+
+    dies = FakeGoogle(raises=RuntimeError("cut off"), when=lambda number, _: number == 2)
+
+    with pytest.raises(RuntimeError):
+        await sweep(db_engine, dies)
+
+    stamped = [(await connection(db_engine, mentor))["last_synced_at"] for mentor in mentors]
+    assert sorted(stamped, key=lambda when: when is None) == [NOW, None]
+
+
+async def test_a_dry_run_saves_nothing(db_engine: AsyncEngine) -> None:
+    mentor = await a_connected_mentor(db_engine, "health-dry")
+
+    counts = await sweep(
+        db_engine, FakeGoogle(raises=CalendarAccessRevokedError("revoked")), dry_run=True
+    )
+
+    assert counts["disconnected"] == 1
+    assert (await connection(db_engine, mentor))["status"] == "active"
+    assert await queued(db_engine, mentor) == []
 
 
 async def test_a_connection_confirmed_moments_ago_is_not_due(
@@ -309,19 +374,15 @@ async def test_one_unreachable_mentor_does_not_stop_the_sweep(
     db_engine: AsyncEngine,
 ) -> None:
     """A sweep that raised on the first bad grant would leave the rest unchecked
-    forever, because the same one would be first again next run."""
-
-    class Alternating(FakeGoogle):
-        def __call__(self, **kwargs: Any) -> tuple[UtcInterval, ...]:
-            self.calls.append(kwargs)
-            if len(self.calls) == 1:
-                raise VenueUnavailableError("first one is down")
-            return ()
+    for as long as it was down."""
 
     await a_connected_mentor(db_engine, "health-many-a")
     await a_connected_mentor(db_engine, "health-many-b")
 
-    counts = await sweep(db_engine, Alternating())
+    counts = await sweep(
+        db_engine,
+        FakeGoogle(raises=VenueUnavailableError("down"), when=lambda number, _: number == 1),
+    )
 
     assert counts["checked"] == 2
     assert counts["unreachable"] == 1
@@ -400,7 +461,7 @@ async def test_the_due_query_itself_returns_only_live_grants(
             )
 
     async with AsyncSession(db_engine) as session:
-        due = await connections_due(session, now=NOW, stale_after=dt.timedelta(hours=12))
+        due = await connections_due(session, now=NOW, stale_after=STALE_AFTER, limit=CHECKS_PER_RUN)
 
     assert due == (live,)
 
@@ -430,3 +491,112 @@ async def test_a_mentor_with_no_connection_is_never_reached(
 
     assert counts["checked"] == 0
     assert google.calls == []
+
+
+# --------------------------------------------------------------------------
+# Inside the hourly job
+# --------------------------------------------------------------------------
+
+
+@pytest.fixture
+def job_clock(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """The settlement's own clock, in seconds, moved only by a test."""
+    now = [0.0]
+    monkeypatch.setattr(
+        runner,
+        "Deadline",
+        SimpleNamespace(after=lambda budget: Deadline.after(budget, clock=lambda: now[0])),
+    )
+    monkeypatch.setattr(
+        RuntimeJobs,
+        "_calendar_health",
+        lambda _self: {"client_id": "cid", "client_secret": "secret", "key": KEY},
+    )
+    return now
+
+
+async def test_waiting_emails_go_out_when_every_calendar_check_times_out(
+    db_engine: AsyncEngine,
+    migrated_database: str,
+    monkeypatch: pytest.MonkeyPatch,
+    job_clock: list[float],
+) -> None:
+    """**Emails first, calendars last, and the job ends in time.** Every probe
+    takes both its timeouts here, with more calendars due than fit."""
+    waiting = await a_connected_mentor(db_engine, "health-job-told")
+    async with AsyncSession(db_engine) as session:
+        await record_failure(session, waiting, "revoked")
+        await session.commit()
+    for n in range(6):
+        await a_connected_mentor(db_engine, f"health-job-{n}")
+    order: list[str] = []
+
+    class Notifier:
+        def send(self, **_: Any) -> None:
+            order.append("email")
+
+    def times_out(**_: Any) -> tuple[UtcInterval, ...]:
+        order.append("calendar")
+        job_clock[0] += ROW_ALLOWANCE_SECONDS
+        raise VenueUnavailableError("timed out")
+
+    monkeypatch.setattr(runner, "notifier_for", lambda _s: Notifier())
+    monkeypatch.setattr(runner, "free_busy", times_out)
+
+    jobs = jobs_on(migrated_database)
+    result = await jobs.run("settle-sessions")
+
+    fits = int(SETTLE_SESSIONS_BUDGET.total_seconds() // ROW_ALLOWANCE_SECONDS)
+    assert order == ["email"] + ["calendar"] * fits
+    assert result.counts["messages"] == 1
+    assert job_clock[0] <= SETTLE_SESSIONS_BUDGET.total_seconds()
+
+
+@pytest.mark.usefixtures("db_engine")
+async def test_every_send_step_is_given_the_job_s_own_deadline(
+    migrated_database: str, monkeypatch: pytest.MonkeyPatch, job_clock: list[float]
+) -> None:
+    """One limit for the whole run, not one per step."""
+    given: dict[str, Deadline] = {}
+
+    def spy(step: str) -> Any:
+        async def called(*_: Any, deadline: Deadline, **__: Any) -> dict[str, int]:
+            given[step] = deadline
+            return {}
+
+        return called
+
+    steps = ("drain", "drain_push", "drain_emailit_tags", "drain_analytics")
+    for step in steps:
+        monkeypatch.setattr(runner, step, spy(step))
+    for adapter in ("live_web_push", "sending", "live_analytics_sink"):
+        monkeypatch.setattr(runner, adapter, lambda _: object())
+
+    jobs = jobs_on(migrated_database)
+    await jobs.run("settle-sessions")
+
+    assert set(given) == set(steps)
+    job_clock[0] = SETTLE_SESSIONS_BUDGET.total_seconds() - 1
+    assert {step for step, deadline in given.items() if deadline.allows()} == set(steps)
+    job_clock[0] += 1
+    assert not any(deadline.allows() for deadline in given.values())
+
+
+@pytest.mark.usefixtures("job_clock")
+async def test_a_dry_run_of_the_job_changes_no_connection(
+    db_engine: AsyncEngine,
+    migrated_database: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    mentor = await a_connected_mentor(db_engine, "health-job-dry")
+
+    def revoked(**_: Any) -> tuple[UtcInterval, ...]:
+        raise CalendarAccessRevokedError("revoked")
+
+    monkeypatch.setattr(runner, "free_busy", revoked)
+
+    jobs = jobs_on(migrated_database)
+    result = await jobs.run("settle-sessions", dry_run=True)
+
+    assert result.counts["disconnected_calendars"] == 1
+    assert (await connection(db_engine, mentor))["status"] == "active"

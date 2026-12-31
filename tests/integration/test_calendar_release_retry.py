@@ -11,25 +11,23 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
-import math
 from collections import Counter
 from typing import Any
 
 import httpx
 import pytest
-from pydantic import SecretStr
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+from tests.deadlines import with_left, with_one_row_left
 from tests.integration.helpers.api_meeting_provisioning import a_mentor_on, book, venue_of
 from tests.integration.helpers.api_response_deadline import a_request, make_overdue
+from tests.integration.helpers.runtime_jobs import jobs_on
 from tests.integration.meeting_fakes import FakeCalendar, FakeRooms
 from tests.off_the_loop import guarded
 
-from app.core.config import Settings
 from app.infra.db.session_writer import retry_releases
-from app.infra.db.session_writer.follow_ups import RELEASE_ROW_ALLOWANCE_SECONDS
 from app.infra.jobs import runner
-from app.infra.jobs.runner import RuntimeJobs
+from app.infra.pacing import NO_DEADLINE, ROW_ALLOWANCE_SECONDS
 from conftest import A_REASON
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
@@ -105,7 +103,7 @@ async def retry_in(session: AsyncSession, calendar: FakeCalendar, **kwargs: Any)
         session,
         now=now,
         calendar=guarded("calendar", calendar),
-        **({"deadline": math.inf, "untouched_since": now} | kwargs),
+        **({"deadline": NO_DEADLINE, "untouched_since": now} | kwargs),
     )
 
 
@@ -298,14 +296,12 @@ async def test_no_row_is_started_once_the_budget_cannot_cover_it(
     exactly one allowance left; by the second the clock has passed it."""
     for tag in ("rt-t1", "rt-t2"):
         await cancelled_while_google_refused(api_client, db_engine, tag)
-    readings = iter([0.0, 1.0])
     calendar = FakeCalendar()
 
     released = await retry(
         db_engine,
         calendar,
-        deadline=RELEASE_ROW_ALLOWANCE_SECONDS,
-        clock=lambda: next(readings),
+        deadline=with_one_row_left(),
     )
 
     assert released == 1
@@ -318,9 +314,7 @@ async def test_a_run_with_no_budget_left_starts_nothing(
     session_id = await cancelled_while_google_refused(api_client, db_engine, "rt-late-run")
     calendar = FakeCalendar()
 
-    released = await retry(
-        db_engine, calendar, deadline=RELEASE_ROW_ALLOWANCE_SECONDS - 1, clock=lambda: 0.0
-    )
+    released = await retry(db_engine, calendar, deadline=with_left(ROW_ALLOWANCE_SECONDS - 1))
 
     assert released == 0
     assert calendar.asked_to_cancel == []
@@ -335,7 +329,7 @@ async def test_one_second_left_is_not_enough_for_a_google_call(
     session_id = await cancelled_while_google_refused(api_client, db_engine, "rt-one-sec")
     calendar = FakeCalendar()
 
-    released = await retry(db_engine, calendar, deadline=1.0, clock=lambda: 0.0)
+    released = await retry(db_engine, calendar, deadline=with_left(1.0))
 
     assert released == 0
     assert calendar.asked_to_cancel == []
@@ -400,10 +394,6 @@ async def test_an_ending_google_merely_refused_stays_at_info(
 # --------------------------------------------------------------------------
 # The hourly job
 # --------------------------------------------------------------------------
-
-
-def jobs_on(database: str) -> RuntimeJobs:
-    return RuntimeJobs(Settings(_env_file=None, database_url=SecretStr(database)))
 
 
 def calendar_in_runner(monkeypatch: pytest.MonkeyPatch, calendar: FakeCalendar) -> None:

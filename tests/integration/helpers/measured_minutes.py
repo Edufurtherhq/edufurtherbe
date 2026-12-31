@@ -12,6 +12,7 @@ from tests.off_the_loop import guarded
 from app.infra.clients.daily_presence import Sighting, Stay
 from app.infra.clients.meetings import DailyRooms
 from app.infra.db.session_writer import measure_minutes
+from app.infra.pacing import NO_DEADLINE, Deadline
 
 
 class StayRecords:
@@ -51,15 +52,14 @@ def stays(venue: dict[str, Any], mentor: tuple[int, int], mentee: tuple[int, int
 
 
 async def measure(
-    engine: AsyncEngine, records: StayRecords | DailyRooms, *, budget: dt.timedelta | None = None
+    engine: AsyncEngine, records: StayRecords | DailyRooms, *, deadline: Deadline = NO_DEADLINE
 ) -> int:
     async with async_sessionmaker(engine, expire_on_commit=False)() as session:
-        kwargs = {} if budget is None else {"budget": budget}
         measured = await measure_minutes(
             session,
             now=dt.datetime.now(dt.UTC),
             rooms=guarded("meeting_rooms", records),
-            **kwargs,
+            deadline=deadline,
         )
         await session.commit()
     return measured

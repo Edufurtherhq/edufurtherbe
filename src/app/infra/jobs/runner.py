@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import logging
-import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -83,6 +82,7 @@ from app.infra.db.triggers import timestamps_from_source_across
 from app.infra.db.visitor_day_keys import prune_past_keys
 from app.infra.etl.institutions import country_ids, link_education, mirror
 from app.infra.jobs.manifest import RUNTIME_JOB_NAMES
+from app.infra.pacing import Deadline
 from app.infra.posthog_dashboards.run import Plan, sync_dashboards
 from app.infra.posthog_dashboards.sync import NOT_WORK as DASHBOARD_NOT_WORK
 from app.infra.storage.supabase import image_storage_for, intake_storage_for
@@ -91,8 +91,8 @@ logger = logging.getLogger(__name__)
 INSTITUTION_TABLES = ("institutions", "education_entries")
 CATALOGUE_TIMEOUT = httpx.Timeout(60.0, connect=15.0)
 
-#: How long QStash waits on one `settle-sessions` delivery: the run paces its
-#: calendar retries against it (#423). A copy of the manifest's `timeout`,
+#: How long QStash waits on one `settle-sessions` delivery: the run paces
+#: every send, release and check against it (#423). A copy of the manifest's `timeout`,
 #: because the service may run without `config/`;
 #: `test_runtime_schedules` fails when the two diverge.
 SETTLE_SESSIONS_BUDGET = dt.timedelta(seconds=120)
@@ -276,7 +276,7 @@ class RuntimeJobs:
         }
 
     async def _settle_sessions(self, *, dry_run: bool) -> dict[str, int]:
-        deadline = time.monotonic() + SETTLE_SESSIONS_BUDGET.total_seconds()
+        deadline = Deadline.after(SETTLE_SESSIONS_BUDGET)
         async with database_engine(self.settings) as engine, AsyncSession(engine) as session:
             now = dt.datetime.now(dt.UTC)
             # The database's clock at the run's first transaction: every
@@ -291,9 +291,9 @@ class RuntimeJobs:
             # Presence first (#382): a party no webhook reported is read
             # from Daily's records, and a session those cannot be read for
             # waits rather than settling on silence.
-            reads_started = time.monotonic()
+            records = Deadline.after(RECORDS_READ_BUDGET)
             rooms = self._rooms()
-            check = await confirm_presence(session, now=now, rooms=rooms)
+            check = await confirm_presence(session, now=now, rooms=rooms, deadline=records)
             settled = await settle_attendance(
                 session,
                 now=now,
@@ -308,10 +308,9 @@ class RuntimeJobs:
             nudged = await remind_unreviewed(session, now=now)
             # Before the drain, so the reminder goes out in this same run.
             returning = await remind_returning_mentors(session, now=now)
-            # **Attendance is committed before the slower checks** (Codex on
-            # #393). The records reads and the calendar health checks are
-            # both serial network calls under one 120s limit; if the
-            # calendar phase runs the job out, the outcomes and refunds
+            # **Attendance is committed before the slower steps** (Codex on
+            # #393). Everything below is serial network calls under one 120s
+            # limit; if one runs the job out, the outcomes and refunds
             # decided above must not roll back with it. Each phase above is
             # idempotent, so a retry after this point repeats nothing.
             if not dry_run:
@@ -323,11 +322,10 @@ class RuntimeJobs:
             # the drain and the releases below from running. A savepoint
             # undoes only this phase: a dry run has committed nothing yet,
             # and a session rollback would discard what it settled and queued.
-            left = RECORDS_READ_BUDGET - dt.timedelta(seconds=time.monotonic() - reads_started)
             try:
                 async with session.begin_nested():
                     measured = await measure_minutes(
-                        session, now=now, rooms=rooms, budget=max(left, dt.timedelta())
+                        session, now=now, rooms=rooms, deadline=records
                     )
                 if not dry_run:
                     await session.commit()
@@ -339,19 +337,6 @@ class RuntimeJobs:
                 if not dry_run:
                     await session.rollback()
                 measured = 0
-            oauth = self._calendar_health()
-            health = (
-                {"checked": 0, "healthy": 0, "disconnected": 0, "unreachable": 0}
-                if oauth is None
-                else await check_connections(
-                    session,
-                    now=now,
-                    reader=free_busy,
-                    client_id=oauth["client_id"],
-                    client_secret=oauth["client_secret"],
-                    key=oauth["key"],
-                )
-            )
             # **Commit what was queued before anything is sent.** If the run
             # died after the provider accepted a message but before one final
             # commit, the claims and outbox rows would roll back and the
@@ -364,12 +349,15 @@ class RuntimeJobs:
                 session,
                 notifier=NullNotifier() if dry_run else self._notifier(),
                 now=now,
+                deadline=deadline,
             )
             # Pushes a request did not send (decision 312); a dry run
             # pushes nothing, and with push off they wait.
             web_push = None if dry_run else live_web_push(self.settings)
             pushed = (
-                {} if web_push is None else await drain_push(session, web_push=web_push, now=now)
+                {}
+                if web_push is None
+                else await drain_push(session, web_push=web_push, now=now, deadline=deadline)
             )
             # Email and push marks are committed before the tags and the
             # analytics, so a failure in either cannot roll them back and
@@ -382,23 +370,29 @@ class RuntimeJobs:
             tagged = (
                 {}
                 if audiences is None
-                else await drain_emailit_tags(session, audiences=audiences, now=now)
+                else await drain_emailit_tags(
+                    session, audiences=audiences, now=now, deadline=deadline
+                )
             )
             if not dry_run:
                 await session.commit()
             # Analytics events (PRD 30); a dry run sends none, and with
             # analytics off they wait.
             sink = None if dry_run else live_analytics_sink(self.settings)
-            tracked = {} if sink is None else await drain_analytics(session, sink=sink, now=now)
+            tracked = (
+                {}
+                if sink is None
+                else await drain_analytics(session, sink=sink, now=now, deadline=deadline)
+            )
             if not dry_run:
                 await session.commit()
             if dry_run:
                 await session.rollback()
             else:
                 await session.commit()
-            # Last, after everything above is committed: Google round
-            # trips, bounded, paced and committed per row (#423). A dry run
-            # only counts.
+            # After everything above is committed: Google round trips,
+            # bounded, paced and committed per row (#423). A dry run only
+            # counts.
             released = await retry_releases(
                 session,
                 now=now,
@@ -407,6 +401,27 @@ class RuntimeJobs:
                 untouched_since=run_started,
                 dry_run=dry_run,
             )
+            # **Mentors' calendars last**: nobody waits on a check, so a slow
+            # Google costs only checks, never a message or a release above. The
+            # email telling a mentor their calendar stopped goes out with the
+            # next run.
+            oauth = self._calendar_health()
+            health = (
+                {"disconnected": 0}
+                if oauth is None
+                else await check_connections(
+                    session,
+                    now=now,
+                    reader=free_busy,
+                    client_id=oauth["client_id"],
+                    client_secret=oauth["client_secret"],
+                    key=oauth["key"],
+                    deadline=deadline,
+                    dry_run=dry_run,
+                )
+            )
+            if dry_run:
+                await session.rollback()
             return {
                 "expired_requests": expired,
                 "settled_sessions": settled,
@@ -558,7 +573,7 @@ class RuntimeJobs:
         targets = None if dry_run else self._member_audiences()
         if targets is None:
             return {"members_synced": 0, "members_failed": 0}
-        deadline = time.monotonic() + MEMBER_SYNC_BUDGET.total_seconds()
+        deadline = Deadline.after(MEMBER_SYNC_BUDGET)
         async with (
             database_engine(self.settings) as engine,
             create_session_factory(engine)() as session,

@@ -22,20 +22,18 @@ from uuid import UUID
 
 import httpx
 import pytest
-from pydantic import SecretStr
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from tests.integration.factories import add_session_type, make_public_mentor, until_blocked
 from tests.integration.helpers.api_me_session_type_delete import URL, book
 from tests.integration.helpers.api_me_session_type_writes import as_mentor
+from tests.integration.helpers.runtime_jobs import jobs_on
 
-from app.core.config import Settings
 from app.infra.db.session_type_store import (
     finalise_scheduled_deletions,
     update_session_type,
 )
-from app.infra.jobs.runner import RuntimeJobs
 from conftest import api_token, bearer
 
 pytestmark = [pytest.mark.db, pytest.mark.anyio]
@@ -523,7 +521,7 @@ async def test_the_hourly_settle_run_finalises_after_settling_attendance(
             {"t": over},
         )
 
-    jobs = RuntimeJobs(Settings(_env_file=None, database_url=SecretStr(migrated_database)))
+    jobs = jobs_on(migrated_database)
     result = await jobs.run("settle-sessions")
 
     assert await column(db_engine, over, "deleted_at") is not None

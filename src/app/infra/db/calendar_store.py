@@ -20,7 +20,7 @@ from collections.abc import Callable
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import or_, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -36,6 +36,7 @@ from app.infra.clients.meetings import (
 from app.infra.clients.secrets import SealError, unseal
 from app.infra.db.models.availability import CalendarConnection
 from app.infra.db.outbox import ERROR_CHARS, enqueue
+from app.infra.pacing import NO_DEADLINE, Deadline
 
 logger = logging.getLogger(__name__)
 
@@ -282,17 +283,17 @@ async def record_success(session: AsyncSession, user_id: UUID, *, when: dt.datet
 
 
 async def connections_due(
-    session: AsyncSession, *, now: dt.datetime, stale_after: dt.timedelta
+    session: AsyncSession, *, now: dt.datetime, stale_after: dt.timedelta, limit: int
 ) -> tuple[UUID, ...]:
-    """Mentors whose calendar has not been confirmed working recently.
+    """At most ``limit`` mentors whose calendar has not been confirmed working
+    recently.
 
-    **Never-checked first, by ordering nulls first**, because a grant that has
-    never been probed is the one most likely to be broken — a mentor who
-    connected and then revoked in Google's settings looks exactly like this.
+    The staleness filter is what keeps this from being a Google call per mentor
+    an hour forever.
 
-    The staleness filter is what keeps this from being 44 Google calls an hour
-    forever. It is a filter rather than a limit: a bound on *count* would leave
-    the same connections at the back of the queue every run.
+    **Random, not longest-waiting first**, as `_unreleased` is and for its
+    reason: a probe that could not reach Google stamps nothing, so in a fixed
+    order the same grants would fill every run's limit.
     """
     return tuple(
         (
@@ -306,7 +307,8 @@ async def connections_due(
                         CalendarConnection.last_synced_at < now - stale_after,
                     ),
                 )
-                .order_by(CalendarConnection.last_synced_at.asc().nullsfirst())
+                .order_by(func.random())
+                .limit(limit)
             )
         )
         .scalars()
@@ -324,6 +326,57 @@ async def connections_due(
 #: happens to look at — which is exactly the case ADR 0004 says went unnoticed.
 STALE_AFTER = dt.timedelta(hours=12)
 
+#: How many calendars one settlement run checks at most: 600 a day, against the
+#: two checks a day `STALE_AFTER` asks of each. The deadline stops it sooner
+#: when Google is slow.
+CHECKS_PER_RUN = 25
+
+
+async def _check(
+    session: AsyncSession,
+    user_id: UUID,
+    *,
+    now: dt.datetime,
+    reader: Callable[..., tuple[UtcInterval, ...]],
+    client_id: str,
+    client_secret: str,
+    key: str,
+) -> str | None:
+    """Probe one grant and record the answer: which count it belongs to, or
+    ``None`` when the grant is no longer there. Does not commit."""
+    sealed = await freebusy_token(session, user_id)
+    if not sealed:  # disconnected since the run listed it
+        return None
+    try:
+        token = unseal(sealed, key=key)
+    except SealError:
+        # The key rotated, so this token can never be opened again. As dead
+        # as a revoked grant, and the mentor's fix is the same: reconnect.
+        await record_failure(session, user_id, CALENDAR_CREDENTIAL_UNREADABLE)
+        return "disconnected"
+
+    try:
+        # **A one-hour window, because the answer is not what is wanted.**
+        # This asks whether the grant still works, and the narrowest
+        # question Google will answer is the cheapest one to ask.
+        # Off the event loop (#370): jobs arrive as requests to this app.
+        await asyncio.to_thread(
+            reader,
+            client_id=client_id,
+            client_secret=client_secret,
+            refresh_token=token,
+            start=now,
+            end=now + dt.timedelta(hours=1),
+        )
+    except CalendarAccessRevokedError as exc:
+        await record_failure(session, user_id, str(exc))
+        return "disconnected"
+    except VenueUnavailableError as exc:
+        logger.info("calendar for %s could not be checked: %s", user_id, exc)
+        return "unreachable"
+    await record_success(session, user_id, when=now)
+    return "healthy"
+
 
 async def check_connections(
     session: AsyncSession,
@@ -333,9 +386,17 @@ async def check_connections(
     client_id: str,
     client_secret: str,
     key: str,
+    deadline: Deadline = NO_DEADLINE,
     stale_after: dt.timedelta = STALE_AFTER,
+    limit: int = CHECKS_PER_RUN,
+    dry_run: bool = False,
 ) -> dict[str, int]:
-    """Probe every calendar grant nobody has confirmed lately. Does not commit.
+    """Probe the calendar grants nobody has confirmed lately, at most ``limit``
+    and none ``deadline`` leaves no time for.
+
+    **Each is committed on its own**, so a run cut off part way keeps what it
+    found. A dry run asks Google the same question and commits nothing; the
+    caller rolls back.
 
     **The gap ADR 0004 names in its own Confirmation section**: *"nothing
     currently alerts when connected accounts are revoked. That is precisely how
@@ -347,8 +408,8 @@ async def check_connections(
     mentor nobody browses is a mentor whose calendar quietly stops being
     consulted, which is the failure this closes.
 
-    **A transient failure is left completely alone**: not marked, not stamped,
-    not counted as checked. So the next run tries it again, which is what
+    **A transient failure is left completely alone**: not marked and not
+    stamped, only counted as `unreachable`. So the next run tries it again, which is what
     distinguishes *Google was busy* from *this grant is dead* without having to
     decide on one sample.
 
@@ -356,42 +417,23 @@ async def check_connections(
     stop the sweep reaching the rest.
     """
     counts = {"checked": 0, "healthy": 0, "disconnected": 0, "unreachable": 0}
-    for user_id in await connections_due(session, now=now, stale_after=stale_after):
-        sealed = await freebusy_token(session, user_id)
-        if not sealed:  # pragma: no cover - the row was just selected as active
-            continue
-        counts["checked"] += 1
-        try:
-            token = unseal(sealed, key=key)
-        except SealError:
-            # The key rotated, so this token can never be opened again. As dead
-            # as a revoked grant, and the mentor's fix is the same: reconnect.
-            await record_failure(session, user_id, CALENDAR_CREDENTIAL_UNREADABLE)
-            counts["disconnected"] += 1
-            continue
-
-        try:
-            # **A one-hour window, because the answer is not what is wanted.**
-            # This asks whether the grant still works, and the narrowest
-            # question Google will answer is the cheapest one to ask.
-            # Off the event loop (#370): jobs arrive as requests to this app.
-            await asyncio.to_thread(
-                reader,
-                client_id=client_id,
-                client_secret=client_secret,
-                refresh_token=token,
-                start=now,
-                end=now + dt.timedelta(hours=1),
-            )
-        except CalendarAccessRevokedError as exc:
-            await record_failure(session, user_id, str(exc))
-            counts["disconnected"] += 1
-        except VenueUnavailableError as exc:
-            logger.info("calendar for %s could not be checked: %s", user_id, exc)
-            counts["unreachable"] += 1
-        else:
-            await record_success(session, user_id, when=now)
-            counts["healthy"] += 1
+    for user_id in await connections_due(session, now=now, stale_after=stale_after, limit=limit):
+        if deadline.stops("calendar checks"):
+            break
+        outcome = await _check(
+            session,
+            user_id,
+            now=now,
+            reader=reader,
+            client_id=client_id,
+            client_secret=client_secret,
+            key=key,
+        )
+        if not dry_run:
+            await session.commit()
+        if outcome is not None:
+            counts["checked"] += 1
+            counts[outcome] += 1
     return counts
 
 

@@ -16,8 +16,6 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import logging
-import time
-from collections.abc import Callable
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -28,7 +26,6 @@ from app.core.config import Settings
 from app.domain.availability import LONGEST_SESSION
 from app.domain.enums import ConferencingProvider, MeetingProvider, SessionStatus
 from app.infra.clients.meetings import (
-    TIMEOUT,
     CalendarPort,
     NullCalendar,
     RoomsPort,
@@ -45,6 +42,7 @@ from app.infra.db.session_writer.meetings import (
     release_meeting,
 )
 from app.infra.db.session_writer.reminders import schedule_session_reminders
+from app.infra.pacing import Deadline
 
 logger = logging.getLogger(__name__)
 
@@ -204,10 +202,6 @@ async def on_ended(
 #: How many ended sessions one settlement run retries at most (#423).
 RELEASE_RETRIES_PER_RUN = 5
 
-#: The budget a row needs before it is started: Google's read timeout twice,
-#: for the call and the retry a stale token earns it.
-RELEASE_ROW_ALLOWANCE_SECONDS = 2 * float(TIMEOUT.read or 0.0)
-
 
 async def _unreleased(
     session: AsyncSession, *, now: dt.datetime, untouched_since: dt.datetime, limit: int
@@ -253,9 +247,8 @@ async def retry_releases(
     *,
     now: dt.datetime,
     calendar: CalendarPort,
-    deadline: float,
+    deadline: Deadline,
     untouched_since: dt.datetime,
-    clock: Callable[[], float] = time.monotonic,
     dry_run: bool = False,
     limit: int = RELEASE_RETRIES_PER_RUN,
 ) -> int:
@@ -268,8 +261,8 @@ async def retry_releases(
     Returns how many events were removed, or on a dry run how many would be
     tried, calling nothing.
 
-    **Paced by `deadline`**, a reading of `clock`: no row is started without
-    `RELEASE_ROW_ALLOWANCE_SECONDS` left, so the retry cannot run its job out.
+    **Paced by `deadline`** (`infra.pacing`): no row is started without time to
+    finish it, so the retry cannot run its job out.
 
     **A dead platform grant stops the run**, with one warning: every other row
     would fail the same way, and each would keep its id regardless.
@@ -285,8 +278,7 @@ async def retry_releases(
         return len(pending)
     released = 0
     for session_id in pending:
-        if clock() + RELEASE_ROW_ALLOWANCE_SECONDS > deadline:
-            logger.info("calendar release retries stopped at the job's time budget")
+        if deadline.stops("calendar release retries"):
             break
         outcome = await on_ended(session, session_id, calendar=calendar)
         await session.commit()
