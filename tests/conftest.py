@@ -1024,7 +1024,7 @@ class FakeStorage:
         self,
         *,
         bucket_exists: bool = True,
-        upload_fails: bool = False,
+        upload_fails: bool | str = False,
         delete_fails: str | None = None,
         bucket: str = STORAGE_BUCKET,
     ) -> None:
@@ -1033,6 +1033,8 @@ class FakeStorage:
         self.uploads: list[str] = []
         self.deletes: list[str] = []
         self.bucket_exists = bucket_exists
+        #: ``True`` answers an upload with a 500; ``"lost"`` stores it, then
+        #: never answers.
         self.upload_fails = upload_fails
         #: ``"status"`` answers a delete with a 500; ``"transport"`` never
         #: answers — the two ways a cleanup after a commit can fail.
@@ -1056,10 +1058,12 @@ class FakeStorage:
                 return httpx.Response(404, json={})
             del self.objects[path]
             return httpx.Response(200, json={})
-        if self.upload_fails:
+        if self.upload_fails is True:
             return httpx.Response(500, json={"message": "storage is down"})
         self.uploads.append(path)
         self.objects[path] = (request.content, request.headers.get("Content-Type", ""))
+        if self.upload_fails == "lost":
+            raise httpx.ReadTimeout("storage did not answer", request=request)
         return httpx.Response(200, json={"Key": path})
 
 

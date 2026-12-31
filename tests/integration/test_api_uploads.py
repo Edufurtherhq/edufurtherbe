@@ -356,7 +356,7 @@ async def test_one_user_cannot_upload_onto_another(
 async def test_replacing_an_image_deletes_the_one_it_replaced(
     api_client: httpx.AsyncClient, db_engine: AsyncEngine, fake_storage: FakeStorage
 ) -> None:
-    """Paths are per-user and content-addressed, so nothing else can be pointing
+    """Every upload has an object of its own, so nothing else can be pointing
     at the object being removed."""
     auth_id = uuid4()
     user_id = await make_user(db_engine, auth_id, "replace@example.com")
@@ -380,7 +380,7 @@ async def test_replacing_an_image_deletes_the_one_it_replaced(
 async def test_uploading_the_same_image_twice_deletes_nothing(
     api_client: httpx.AsyncClient, db_engine: AsyncEngine, fake_storage: FakeStorage
 ) -> None:
-    """Content-addressed, so the second upload lands on the same path. Deleting
+    """The picture already shown is written again in place. Deleting
     "the previous one" there would delete the image the profile now points at —
     the failure mode that makes an unconditional cleanup unsafe."""
     auth_id = uuid4()
@@ -442,7 +442,8 @@ async def test_a_storage_failure_leaves_the_previous_image_in_place(
     )
 
     assert response.status_code >= 500, response.text
-    assert fake_storage.deletes == [], "the old image was deleted for a failed replacement"
+    kept = fake_storage.uploads[0]
+    assert kept not in fake_storage.deletes, "the old image was deleted for a failed replacement"
     assert (await stored_urls(db_engine, user_id))[0] == good.json()["avatar_url"]
 
 
@@ -721,7 +722,7 @@ async def test_a_detector_failure_still_stores_the_avatar_and_leaves_it_unproces
 async def test_the_same_photo_again_keeps_a_chosen_focus(
     api_client: httpx.AsyncClient, db_engine: AsyncEngine
 ) -> None:
-    """Object paths are content hashes, so the same file is the same URL — the
+    """The picture already shown keeps its URL, so the
     picture did not change, and neither should the mentor's crop of it."""
     auth_id = uuid4()
     user_id = await make_user(db_engine, auth_id, "same-photo@example.com")

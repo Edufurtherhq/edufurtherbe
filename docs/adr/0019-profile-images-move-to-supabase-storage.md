@@ -180,9 +180,10 @@ the upload endpoint and from `scripts/migrate_assets.py` alike.
   resized rather than refused, which is what every comparable product does;
   refusing a photo for having too many pixels is a limit no user should meet.
 - **A replaced image is deleted**, after the profile points at the new one and
-  never fatally. Object paths are keyed on the user *and* the content, so no two
-  profiles can share an object and deleting one cannot affect another. Uploading
-  the same image twice lands on the same path and deletes nothing.
+  never fatally. Uploading the image already shown writes the same object again
+  and deletes nothing. **Amended 2026-12-31 (decision 402):** an uploaded image's
+  path also ends in a random part of its own, so no two profiles or uploads share
+  an object and a deletion needs no lock. The migration's paths are unchanged.
 
 **Why the API and not a presigned URL.** A presigned PUT puts the client in
 direct contact with the bucket, which means nothing can strip metadata, nothing

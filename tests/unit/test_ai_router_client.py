@@ -219,7 +219,7 @@ class _Records(logging.Handler):
 def records() -> Iterator[list[logging.LogRecord]]:
     """What the adapter's own logger emits. On the module logger, not `caplog`:
     the app's JSON logging setup can stop records reaching the root logger
-    depending on which tests ran first (see `test_finish_in_thread`)."""
+    depending on which tests ran first."""
     handler = _Records()
     module_logger = logging.getLogger("app.infra.clients.ai_router")
     previous, disabled = module_logger.level, module_logger.disabled

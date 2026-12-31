@@ -10,6 +10,7 @@ leaves everything as it was. Mux is the real adapter over a mock transport.
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import hashlib
 import logging
@@ -40,6 +41,7 @@ from app.domain.thank_you_videos import (
     APPROVED_TAG,
     REVIEW_REASON_MAX_LENGTH,
 )
+from app.infra.clients.video_host import MuxVideoHost
 from app.infra.db.engine import create_session_factory
 from app.infra.db.outbox import THANK_YOU_INVITE
 from app.infra.db.thank_you_video_store import (
@@ -539,6 +541,38 @@ async def test_a_withdrawal_deletes_the_clip_at_the_host_then_closes_the_invite(
     assert page.status_code == 404
 
 
+async def test_a_clip_that_arrives_while_the_host_answers_is_deleted_too(
+    wired: Wired, db_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The invite is not held locked across the host's call, so the withdrawal
+    looks again before it forgets the clip."""
+    headers = await an_admin(db_engine)
+    invite = await an_invite(db_engine, status="uploaded")
+    loop = asyncio.get_running_loop()
+    real = MuxVideoHost.delete_asset
+
+    async def a_new_clip() -> None:
+        async with db_engine.begin() as conn:
+            await conn.execute(
+                text(
+                    "UPDATE thank_you_video_invites SET video_asset_id = 'new-asset' "
+                    "WHERE id = :i AND video_asset_id = 'old-asset'"
+                ),
+                {"i": invite.id},
+            )
+
+    def slow(self: MuxVideoHost, asset_id: str) -> None:
+        asyncio.run_coroutine_threadsafe(a_new_clip(), loop).result(10)
+        real(self, asset_id)
+
+    monkeypatch.setattr(MuxVideoHost, "delete_asset", slow)
+    response = await wired.client.post(at(invite, "withdraw"), headers=headers)
+
+    assert response.status_code == 200, response.text
+    assert wired.mux.deleted == ["old-asset", "new-asset"]
+    assert (await row(db_engine, invite.id))["video_asset_id"] is None
+
+
 async def test_an_invite_with_no_clip_is_withdrawn_without_calling_the_host(
     wired: Wired, db_engine: AsyncEngine
 ) -> None:
@@ -625,8 +659,8 @@ async def test_the_withdrawal_and_the_purge_hold_the_invite_against_the_webhook(
     status: str,
     held: Any,
 ) -> None:
-    """Held from before the host is called until the write commits, so the
-    webhook cannot record a clip in between: it waits for the lock."""
+    """The purge holds it from before the host is called until its write
+    commits, a withdrawal while it decides and writes: the webhook waits."""
     invite = await an_invite(db_engine, status=status)
     async with db_engine.begin() as conn:
         await conn.execute(

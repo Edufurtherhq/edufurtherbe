@@ -16,6 +16,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import Depends, Path, Query, Request
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps.core import (
     NO_SUCH_ENDPOINT,
@@ -155,6 +156,14 @@ def analytics_reader(request: Request) -> AnalyticsReader:
 AnalyticsReaderDep = Annotated[AnalyticsReader, Depends(analytics_reader)]
 
 
+async def _internal_ids(session: AsyncSession) -> list[UUID]:
+    """The accounts PostHog leaves out: the last thing read before asking it,
+    so no transaction is held open while it answers (decision 402)."""
+    internal = await internal_ids(session)
+    await session.rollback()
+    return internal
+
+
 #: What an optional read keeps in place of figures when PostHog failed.
 _FAILED = object()
 #: How long an optional read leaves a failed PostHog alone: as long as the
@@ -215,7 +224,7 @@ async def _login_alert(
     day = yesterday(today)
 
     async def compute() -> LoginCodes:
-        internal = await internal_ids(session)
+        internal = await _internal_ids(session)
         return await asyncio.to_thread(reader.login_codes, day.window, internal)
 
     try:
@@ -259,20 +268,13 @@ async def analytics_overview(
     booking_window: BookingWindowDep,
     reader: AnalyticsReaderDep,
 ) -> AnalyticsOverviewRead:
-    # The Explore read runs beside the database's, in its own thread and
-    # never on this session: its ids are read first.
-    explore_read = asyncio.create_task(_explore(request, ask, reader, await internal_ids(session)))
-    try:
-        tab = await _cached(
-            request,
-            "overview",
-            ask,
-            lambda: overview_tab(session, ask.period, ask.compare, booking_window),
-        )
-    except BaseException:
-        explore_read.cancel()
-        raise
-    explore = await explore_read
+    tab = await _cached(
+        request,
+        "overview",
+        ask,
+        lambda: overview_tab(session, ask.period, ask.compare, booking_window),
+    )
+    explore = await _explore(request, ask, reader, await _internal_ids(session))
     if explore is not None:
         features = [explore if f.key == "explore" else f for f in tab.features]
         tab = replace(tab, features=features)
@@ -377,7 +379,7 @@ async def _posthog_funnel(
     chosen: str,
 ) -> FunnelTab:
     async def compute() -> tuple[FunnelReading, FunnelTimes, list[int] | None]:
-        internal = await internal_ids(session)
+        internal = await _internal_ids(session)
         window = ask.period.window
         current = await asyncio.to_thread(reader.funnel, funnel, chosen, window, internal)
         # The times are the current period's only (decision 351).
@@ -413,25 +415,18 @@ async def _activation(
     chosen: str,
 ) -> FunnelTab:
     """The mentor activation funnel from the database. Its profile-link figure
-    is an optional PostHog read run beside the setup queries, null when
-    PostHog cannot answer; steps and figures are one snapshot, kept together."""
+    is an optional PostHog read made after them, null when PostHog cannot
+    answer; steps and figures are one snapshot, kept together."""
     breakdown = funnel.by[chosen]
     periods = [ask.period, *([ask.period.previous()] if ask.compare else [])]
 
     async def compute() -> list[Activation]:
         cohorts = [await approvals(session, p.window, breakdown) for p in periods]
-        # Read before the PostHog read starts, never alongside it on this session.
-        internal = await internal_ids(session)
-        read = asyncio.create_task(_profile_links(reader, cohorts, internal))
-        try:
-            mentors = [
-                await with_setup(session, p.window, breakdown, cohort)
-                for p, cohort in zip(periods, cohorts, strict=True)
-            ]
-        except BaseException:
-            read.cancel()
-            raise
-        shared = await read
+        mentors = [
+            await with_setup(session, p.window, breakdown, cohort)
+            for p, cohort in zip(periods, cohorts, strict=True)
+        ]
+        shared = await _profile_links(reader, cohorts, await _internal_ids(session))
         return [
             Activation(mentors=m, shared=None if shared is None else shared[i])
             for i, m in enumerate(mentors)
@@ -481,7 +476,7 @@ async def analytics_behaviour(
     session: SessionDep,
 ) -> AnalyticsBehaviourRead:
     async def compute() -> BehaviourFigures:
-        internal = await internal_ids(session)
+        internal = await _internal_ids(session)
         return await asyncio.to_thread(reader.behaviour, ask.period.window, internal)
 
     figures = await _cached(request, "behaviour", ask, compute)

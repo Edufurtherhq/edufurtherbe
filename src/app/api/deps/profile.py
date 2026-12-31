@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 from collections.abc import Sequence
 from typing import Annotated, Any
@@ -64,7 +65,7 @@ from app.infra.db.application_guards import (
     refuse_clearing_help_areas,
     refuse_declined_booking_rules,
 )
-from app.infra.db.asset_store import clear_image, release_image, store_image, stored_avatar_focus
+from app.infra.db.asset_store import clear_image, store_image, stored_avatar_focus
 from app.infra.db.catalogue_store import LOOKUPS, list_lookup, search_institutions
 from app.infra.db.credit_store import get_credit_summary
 from app.infra.db.education_writer import create_education, delete_education, update_education
@@ -647,11 +648,10 @@ async def _store_image(
     # script uses the same class outside any event loop.
     storage = wired(request.app.state, "storage", get_storage)
     url, previous = await store_image(session, storage, kind, user_id, payload)
-    await session.commit()
 
-    # **After the commit, and never fatal** — `release_image`'s contract.
+    # After its commit, and never fatal: `drop_url`'s contract.
     if previous and previous != url:
-        await release_image(session, storage, user_id, kind, previous)
+        await asyncio.to_thread(storage.drop_url, previous)
 
     return url
 
@@ -696,7 +696,7 @@ async def _removed_image(
         storage = wired(request.app.state, "storage", get_storage)
     except ConfigurationError:
         return
-    await release_image(session, storage, user_id, kind, previous)
+    await asyncio.to_thread(storage.drop_url, previous)
 
 
 async def removed_banner(request: Request, user_id: OwnerDep, session: SessionDep) -> None:

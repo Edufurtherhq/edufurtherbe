@@ -913,7 +913,14 @@ async def _pending(
     ids: Sequence[UUID] | None,
     limit: int = BATCH,
 ) -> Sequence[Any]:
-    """The pending rows of one drain: those bound for its ``destinations``."""
+    """The pending rows of one drain: those bound for its ``destinations``,
+    locked until the caller's transaction ends.
+
+    **That transaction may wait on a vendor for as long as it takes.** The lock
+    is what stops a second send, so a request's idle limit is lifted for it: a
+    message sent as the limit fell would be unrecorded, and sent again.
+    """
+    await session.execute(select(func.set_config("idle_in_transaction_session_timeout", "0", True)))
     return (
         (
             await session.execute(

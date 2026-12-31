@@ -22,6 +22,7 @@ from typing import Annotated
 
 from fastapi import File, Request, UploadFile
 from fastapi.responses import StreamingResponse
+from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.background import BackgroundTask
 
 from app.api.deps.core import PRIVATE_NO_STORE, _configured, opened_storage
@@ -126,10 +127,12 @@ async def checked_file(file: UploadFile, settings: Settings) -> CheckedFile:
 
 
 async def streamed_file(
-    request: Request, *, storage_key: str, filename: str, content_type: str
+    request: Request, session: AsyncSession, *, storage_key: str, filename: str, content_type: str
 ) -> StreamingResponse:
-    """A private object as an attachment, streamed: the one download."""
+    """A private object as an attachment, streamed: the one download. Ends the
+    caller's transaction first, which only read who may have it."""
     storage = private_storage(request)
+    await session.rollback()
     try:
         upstream = await asyncio.to_thread(storage.open_stream, storage_key)
     except StorageError as exc:

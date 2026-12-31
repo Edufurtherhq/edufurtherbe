@@ -243,14 +243,29 @@ def digest(payload: bytes) -> str:
     return hashlib.sha256(payload).hexdigest()[:32]
 
 
-def object_path(user_id: UUID, kind: AssetKind, payload: bytes, content_type: str) -> str:
+def _object_stem(user_id: UUID, kind: AssetKind, payload: bytes) -> str:
+    return f"users/{user_id}/{kind}-{digest(payload)}"
+
+
+def object_path(
+    user_id: UUID, kind: AssetKind, payload: bytes, content_type: str, *, upload: str = ""
+) -> str:
     """Where this image lives in the bucket.
 
     Keyed on **our** user id, never Bubble's — the identifier rule this project
     keeps: translate at the boundary, and do not let a vendor's identifier become
     a path other systems depend on.
+
+    ``upload`` tells one upload of a picture from another, so removing the
+    object one left behind can never remove the object of a later one (#320).
     """
-    return f"users/{user_id}/{kind}-{digest(payload)}.{extension_for(content_type)}"
+    stem = _object_stem(user_id, kind, payload) + (f"-{upload}" if upload else "")
+    return f"{stem}.{extension_for(content_type)}"
+
+
+def holds_picture(path: str, user_id: UUID, kind: AssetKind, payload: bytes) -> bool:
+    """Whether the object at ``path`` is this very picture, whichever upload it was."""
+    return path.startswith(_object_stem(user_id, kind, payload))
 
 
 @dataclass(frozen=True, slots=True)

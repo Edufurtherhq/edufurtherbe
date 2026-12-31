@@ -123,7 +123,7 @@ async def started_upload(
 
     Only while the invite is ``invited``. The URL is made before the row is
     written, and the write is conditional on the invite still being open and
-    ``invited``, so nothing is held locked across the host's call.
+    ``invited``, so nothing is held open across the host's call.
     """
     host = video_host(request)
     origin = _configured(request).app_base_url
@@ -133,6 +133,7 @@ async def started_upload(
     if not accepts_upload(invite.status):
         raise VideoAlreadyReceivedError("this invite's video was already received")
     _within_rate(request, invite)
+    await session.rollback()
     upload = await asyncio.to_thread(
         host.create_upload,
         cors_origin=upload_origin(origin),

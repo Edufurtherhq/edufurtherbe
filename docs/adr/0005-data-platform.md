@@ -186,7 +186,14 @@ minute could ask for 30 or more. The budget is now stated:
   deploy that overlaps the old process with the new, doubles it for that long:
   idle connections (6 a process) fit twice, bursts do not.
 
+- **Postgres ends a request's transaction left idle for 60 seconds**
+  (`REQUEST_IDLE_TRANSACTION_SECONDS`), freeing its locks and its connection.
+  No request waits on a vendor inside one (decision 402), so only a bug reaches
+  it. Two exceptions hold a row locked on purpose: a drain, to stop a second
+  send, which lifts the limit for itself; and a marketing choice, to keep
+  Emailit's order, whose one call ends within 15 seconds. Jobs, migrations and scripts have no such limit.
+
 Raise the pooler's limit in Supabase first, then the settings. Rejected: a
-bigger pool with no other change, because the requests spend their connection
-time waiting on vendors, which the later architecture fixes remove; and
+bigger pool with no other change, because the requests spent their connection
+time waiting on vendors, which they no longer do; and
 transaction mode, for the reason above.
