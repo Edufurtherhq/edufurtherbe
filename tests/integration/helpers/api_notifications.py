@@ -113,6 +113,11 @@ async def queued(engine: AsyncEngine, session_id: str) -> list[dict[str, Any]]:
     return [dict(row) for row in rows]
 
 
+async def message_types(engine: AsyncEngine, session_id: str) -> list[str]:
+    """Which messages a session queued, oldest first."""
+    return [str(row["event_type"]) for row in await queued(engine, session_id)]
+
+
 async def sweep(
     engine: AsyncEngine,
     notifier: Any,

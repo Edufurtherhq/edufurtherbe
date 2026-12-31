@@ -24,6 +24,7 @@ from tests.integration.helpers.api_meeting_provisioning import (  # noqa: F401 -
     venue_of,
 )
 from tests.integration.helpers.api_meeting_provisioning import book as book_on
+from tests.integration.helpers.api_notifications import message_types
 from tests.integration.helpers.api_session_move import a_booking, later_slots, move
 from tests.integration.meeting_fakes import FakeCalendar, FakeRooms
 
@@ -80,19 +81,6 @@ async def last_event(engine: AsyncEngine, session_id: str) -> dict[str, Any]:
             )
         ).one()
         return dict(row._mapping)
-
-
-async def messages_about(engine: AsyncEngine, *session_ids: str) -> list[str]:
-    """Which messages were queued about these sessions, one name per kind."""
-    async with engine.connect() as conn:
-        rows = await conn.execute(
-            text(
-                "SELECT DISTINCT event_type FROM outbox_events "
-                "WHERE entity_id = ANY(CAST(:ids AS uuid[])) ORDER BY event_type"
-            ),
-            {"ids": list(session_ids)},
-        )
-        return [str(r[0]) for r in rows]
 
 
 # --------------------------------------------------------------------------
@@ -235,8 +223,8 @@ async def test_one_booked_message_and_nothing_about_the_old_session(
     moved = await move(api_client, booking, booking["starts"][2])
 
     assert moved.status_code == 201, moved.text
-    assert await messages_about(db_engine, moved.json()["id"]) == ["session_booked"]
-    assert await messages_about(db_engine, booking["id"]) == ["session_booked"]
+    assert set(await message_types(db_engine, moved.json()["id"])) == {"session_booked"}
+    assert set(await message_types(db_engine, booking["id"])) == {"session_booked"}
 
 
 async def test_a_move_needing_approval_asks_the_mentor_once(
@@ -247,8 +235,8 @@ async def test_a_move_needing_approval_asks_the_mentor_once(
     moved = await move(api_client, booking, booking["starts"][2])
 
     assert moved.status_code == 201, moved.text
-    assert await messages_about(db_engine, moved.json()["id"]) == ["session_requested"]
-    assert await messages_about(db_engine, booking["id"]) == ["session_requested"]
+    assert set(await message_types(db_engine, moved.json()["id"])) == {"session_requested"}
+    assert set(await message_types(db_engine, booking["id"])) == {"session_requested"}
 
 
 async def test_a_moved_request_declined_refunds_to_the_part_it_came_from(
