@@ -13,17 +13,17 @@ from typing import Any
 
 import httpx
 import pytest
-from pydantic import SecretStr
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+from tests.deadlines import with_left
 from tests.integration.helpers.api_attendance import settle
 from tests.integration.helpers.api_meeting_provisioning import a_mentor_on, started
 from tests.integration.helpers.api_session_door import attendance_of, status_of
 from tests.integration.helpers.measured_minutes import StayRecords, measure, measured_of, stays
 from tests.integration.helpers.presence_attendance import room_and_users, seen
+from tests.integration.helpers.runtime_jobs import jobs_on
 from tests.unit.helpers.daily_rooms import rooms as daily_rooms
 
-from app.core.config import Settings
 from app.domain.session_minutes import co_present_minutes
 from app.infra.clients.daily_presence import Sighting, Stay
 from app.infra.clients.meetings import DailyRooms, VenueUnavailableError
@@ -300,7 +300,7 @@ async def test_once_the_read_budget_is_spent_the_rest_wait(
     venue = await held(db_engine, api_client, "mm-budget")
     records = StayRecords({venue["room"]: stays(venue, mentor=(0, 70), mentee=(0, 70))})
 
-    await measure(db_engine, records, budget=dt.timedelta())
+    await measure(db_engine, records, deadline=with_left(0))
 
     assert records.asked == []
     assert await measured_of(db_engine, venue["id"]) is None
@@ -318,7 +318,7 @@ async def test_the_settlement_job_measures_a_finished_session(
     records = StayRecords({venue["room"]: stays(venue, mentor=(0, 72), mentee=(0, 72))})
     monkeypatch.setattr(RuntimeJobs, "_rooms", lambda _self: records)
 
-    jobs = RuntimeJobs(Settings(_env_file=None, database_url=SecretStr(migrated_database)))
+    jobs = jobs_on(migrated_database)
     await jobs.run("settle-sessions")
 
     assert await measured_of(db_engine, venue["id"]) == 72
@@ -370,7 +370,7 @@ async def test_a_failure_measuring_minutes_does_not_stop_the_settlement_run(
     monkeypatch.setattr(runner, "drain", drain_records)
     monkeypatch.setattr(RuntimeJobs, "_rooms", lambda _self: StayRecords())
 
-    jobs = RuntimeJobs(Settings(_env_file=None, database_url=SecretStr(migrated_database)))
+    jobs = jobs_on(migrated_database)
     await jobs.run("settle-sessions")
 
     assert drained == [True]
@@ -402,7 +402,7 @@ async def test_a_dry_run_keeps_what_it_settled_when_measuring_fails(
     monkeypatch.setattr(runner, "drain", drain_counts)
     monkeypatch.setattr(RuntimeJobs, "_rooms", lambda _self: StayRecords())
 
-    jobs = RuntimeJobs(Settings(_env_file=None, database_url=SecretStr(migrated_database)))
+    jobs = jobs_on(migrated_database)
     await jobs.run("settle-sessions", dry_run=True)
 
     assert seen_by_drain == [("completed", 1)]

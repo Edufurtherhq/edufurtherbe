@@ -15,11 +15,12 @@ import logging
 from typing import Any
 
 import pytest
-from pydantic import SecretStr
 from sqlalchemy import event, func, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
+from tests.deadlines import with_one_row_left
 from tests.emailit_fakes import FakeAudiences
 from tests.integration.helpers.outbox_emailit_tags import tag_rows
+from tests.integration.helpers.runtime_jobs import jobs_on
 from tests.integration.thank_you_fakes import Invite, an_invite
 
 from app.core.config import Settings
@@ -38,7 +39,6 @@ from app.infra.db.outbox import (
     undelivered,
 )
 from app.infra.jobs import runner
-from app.infra.jobs.runner import RuntimeJobs
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
@@ -65,9 +65,9 @@ async def queue_tag(engine: AsyncEngine, invite: Invite, tag: str, *, remove: bo
         await session.commit()
 
 
-async def drained(engine: AsyncEngine, audiences: AudiencesPort) -> dict[str, int]:
+async def drained(engine: AsyncEngine, audiences: AudiencesPort, **kwargs: Any) -> dict[str, int]:
     async with async_sessionmaker(engine)() as session:
-        counts = await drain_emailit_tags(session, audiences=audiences, now=AT)
+        counts = await drain_emailit_tags(session, audiences=audiences, now=AT, **kwargs)
         await session.commit()
     return counts
 
@@ -232,6 +232,21 @@ async def test_a_later_row_for_another_tag_or_contact_supersedes_nothing(
     assert audiences.tags == [(mine.mentee_email, (APPROVED_TAG,))]
 
 
+async def test_no_tag_is_started_without_time_to_finish_it(db_engine: AsyncEngine) -> None:
+    for _ in range(2):
+        await queued(db_engine)
+    audiences = FakeAudiences()
+
+    counts = await drained(db_engine, audiences, deadline=with_one_row_left())
+
+    assert counts == {"sent": 1, "skipped": 0, "failed": 0}
+    assert len(audiences.tags) == 1
+    assert sorted((row["status"], row["attempts"]) for row in await tag_rows(db_engine)) == [
+        ("pending", 0),
+        ("sent", 1),
+    ]
+
+
 async def test_a_refused_tag_stays_pending_for_the_next_sweep(db_engine: AsyncEngine) -> None:
     invite = await queued(db_engine)
     down = FakeAudiences(fail_all=True)
@@ -379,9 +394,7 @@ async def test_the_hourly_sweep_adds_queued_tags(
     audiences = FakeAudiences()
     monkeypatch.setattr(runner, "audiences_for", lambda _settings: audiences)
 
-    result = await RuntimeJobs(
-        Settings(_env_file=None, database_url=SecretStr(migrated_database))  # type: ignore[call-arg]
-    ).run("settle-sessions", dry_run=dry_run)
+    result = await jobs_on(migrated_database).run("settle-sessions", dry_run=dry_run)
 
     assert result.counts["tags_sent"] == (0 if dry_run else 1)
     assert audiences.tags == ([] if dry_run else [(invite.mentee_email, (RECEIVED_TAG,))])
@@ -412,9 +425,7 @@ async def test_a_tag_sweep_that_raises_keeps_the_messages_already_sent(
     monkeypatch.setattr(runner, "drain_emailit_tags", broken)
 
     with pytest.raises(RuntimeError, match="tag sweep broke"):
-        await RuntimeJobs(
-            Settings(_env_file=None, database_url=SecretStr(migrated_database))  # type: ignore[call-arg]
-        ).run("settle-sessions", dry_run=False)
+        await jobs_on(migrated_database).run("settle-sessions", dry_run=False)
 
     async with db_engine.connect() as conn:
         emailed = await conn.execute(
@@ -428,9 +439,7 @@ async def test_with_emailit_off_the_hourly_sweep_leaves_tags_waiting(
 ) -> None:
     await queued(db_engine)
 
-    result = await RuntimeJobs(
-        Settings(_env_file=None, database_url=SecretStr(migrated_database))  # type: ignore[call-arg]
-    ).run("settle-sessions", dry_run=False)
+    result = await jobs_on(migrated_database).run("settle-sessions", dry_run=False)
 
     assert result.counts["tags_sent"] == 0
     (row,) = await tag_rows(db_engine)

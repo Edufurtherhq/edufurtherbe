@@ -28,6 +28,7 @@ from tests.integration.helpers.pause_return_date import (
     pause_url,
     profile,
 )
+from tests.integration.helpers.runtime_jobs import jobs_on
 
 from app.core.config import Settings
 from app.domain.enums import PauseReason
@@ -39,7 +40,6 @@ from app.infra.db.models.mentoring import MentorProfile
 from app.infra.db.models.user import User
 from app.infra.db.outbox import drain
 from app.infra.jobs import runner
-from app.infra.jobs.runner import RuntimeJobs
 from conftest import api_token, bearer
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
@@ -467,7 +467,7 @@ async def test_a_claimed_reminder_survives_a_send_that_fails_its_commit(
         raise RuntimeError("the provider accepted it, then the run died")
 
     monkeypatch.setattr(runner, "drain", sent_then_lost)
-    jobs = RuntimeJobs(Settings(_env_file=None, database_url=SecretStr(migrated_database)))
+    jobs = jobs_on(migrated_database)
     with pytest.raises(RuntimeError):
         await jobs.run("settle-sessions")
 

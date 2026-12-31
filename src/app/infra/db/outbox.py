@@ -20,7 +20,6 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import logging
-import time
 from collections.abc import Mapping, Sequence
 from contextvars import ContextVar, Token
 from typing import Any
@@ -72,6 +71,7 @@ from app.infra.clients.emailit_audiences import (
     AudiencesPort,
     OptOutRestoreFailedError,
 )
+from app.infra.clients.web_push import TIMEOUT as PUSH_TIMEOUT
 from app.infra.clients.web_push import PushOutcome, PushTarget, WebPushPort, fan_out
 from app.infra.db.analytics_persons import with_person_properties
 from app.infra.db.analytics_scope import sendable
@@ -101,6 +101,7 @@ from app.infra.db.session_answer_rows import answer_previews
 from app.infra.db.session_store import is_a_party
 from app.infra.db.site_requests import site_request
 from app.infra.db.wrap_email_state import entry_email_state
+from app.infra.pacing import NO_DEADLINE, Deadline
 
 __all__ = [
     "ERROR_CHARS",
@@ -163,8 +164,9 @@ EMAILIT_TAG_EVENT = "emailit_tag"
 #: The `error_detail` of a tag row a later row for its contact and tag decides.
 SUPERSEDED = "superseded"
 
-#: `_tag`'s answer for a row whose contact and tag another drain holds: left
-#: pending and untouched, never a status written.
+#: `_tag`'s answer for a row whose contact and tag another drain holds, and
+#: `_push`'s for one with too little time left: left pending and untouched,
+#: never a status written.
 HELD = "held"
 
 #: Members synced per hourly `sync-emailit-members` run: each is about six
@@ -446,8 +448,12 @@ async def drain(
     entity_id: UUID | None = None,
     kind: str | None = None,
     ids: Sequence[UUID] | None = None,
+    deadline: Deadline = NO_DEADLINE,
 ) -> dict[str, int]:
     """Send what is pending. Returns counts by outcome. Does not commit.
+
+    A row ``deadline`` leaves no time for stays pending, no attempt spent; the
+    other drains here do the same.
 
     ``entity_id`` and ``kind`` narrow it to one message's rows (Codex on #397):
     the reminder callback sends the reminder it just queued, when it is due,
@@ -472,6 +478,8 @@ async def drain(
 
     counts = {"sent": 0, "failed": 0, "skipped": 0}
     for row in pending:
+        if deadline.stops("the email drain"):
+            break
         check = STILL_DUE.get(Notification(str(row["event_type"])))
         state = await _state(session, row, now)
         if state == "stale":
@@ -547,6 +555,7 @@ async def drain_push(
     entity_id: UUID | None = None,
     kind: str | None = None,
     ids: Sequence[UUID] | None = None,
+    deadline: Deadline = NO_DEADLINE,
 ) -> dict[str, int]:
     """Send the pending push rows (decision 312). Counts by outcome. Does not
     commit. Narrowed like `drain`; only `PUSH_CHANNELS` rows.
@@ -559,14 +568,18 @@ async def drain_push(
     """
     counts = {"sent": 0, "failed": 0, "skipped": 0}
     for row in await _pending(session, PUSH_CHANNELS, entity_id=entity_id, kind=kind, ids=ids):
+        if deadline.stops("the push drain"):
+            break
         state = await _state(session, row, now)
         if state == "wait":
             continue
         status, why = (
             ("skipped", "superseded")
             if state == "stale"
-            else await _push(session, row, web_push, now)
+            else await _push(session, row, web_push, now, deadline)
         )
+        if status == HELD:
+            continue
         await _finish(
             session,
             row["id"],
@@ -586,6 +599,7 @@ async def drain_analytics(
     sink: AnalyticsSink,
     now: dt.datetime,
     max_batches: int = 10,
+    deadline: Deadline = NO_DEADLINE,
 ) -> dict[str, int]:
     """Send the pending analytics events, oldest first, `BATCH` to a request.
     Counts by outcome. Does not commit.
@@ -598,6 +612,8 @@ async def drain_analytics(
     """
     counts = {"sent": 0, "failed": 0}
     for _ in range(max_batches):
+        if deadline.stops("the analytics drain"):
+            break
         rows = await _pending(session, ANALYTICS_CHANNELS, entity_id=None, kind=None, ids=None)
         if not rows:
             break
@@ -634,7 +650,7 @@ async def drain_member_sync(
     targets: MemberAudiences,
     now: dt.datetime,
     limit: int = MEMBER_SWEEP,
-    deadline: float | None = None,
+    deadline: Deadline = NO_DEADLINE,
 ) -> dict[str, int]:
     """Bring each queued member's Emailit contact up to date (decision 377),
     oldest first. Counts by outcome. Does not commit.
@@ -644,8 +660,9 @@ async def drain_member_sync(
     undid and that could not be put back is **final, not retried**: a retry
     would read the member as subscribed and never know; a person restores it.
 
-    At most ``limit`` members, and none started after ``deadline`` (a
-    `time.monotonic` instant): what is left waits for the next sweep.
+    At most ``limit`` members, and none started after ``deadline``, whose
+    budget already leaves room for the one in flight: what is left waits for
+    the next sweep.
     """
     counts = dict.fromkeys(SYNC_COUNTS, 0)
     while limit > 0:
@@ -654,7 +671,7 @@ async def drain_member_sync(
         )
         limit -= len(rows)
         for row in rows:
-            if deadline is not None and time.monotonic() >= deadline:
+            if not deadline.allows():
                 return counts
             user_id = row["entity_id"]
             try:
@@ -687,6 +704,7 @@ async def drain_emailit_tags(
     audiences: AudiencesPort,
     now: dt.datetime,
     ids: Sequence[UUID] | None = None,
+    deadline: Deadline = NO_DEADLINE,
 ) -> dict[str, int]:
     """Add or remove the queued contact tags (decision 372), oldest first.
     Counts by outcome. Does not commit. Narrowed to ``ids`` like `drain`; only
@@ -714,6 +732,8 @@ async def drain_emailit_tags(
     """
     counts = {"sent": 0, "skipped": 0, "failed": 0}
     for row in await _pending(session, TAG_CHANNELS, entity_id=None, kind=None, ids=ids):
+        if deadline.stops("the tag drain"):
+            break
         try:
             status, why = await _tag(session, row, audiences)
         except Exception as exc:
@@ -824,9 +844,10 @@ _SKIP_DETAILS = {
 
 
 async def _push(
-    session: AsyncSession, row: Any, web_push: WebPushPort, now: dt.datetime
+    session: AsyncSession, row: Any, web_push: WebPushPort, now: dt.datetime, deadline: Deadline
 ) -> tuple[str, str | None]:
-    """Push one row's event to its recipient's browsers: the outcome and why."""
+    """Push one row's event to its recipient's browsers: the outcome and why,
+    or `HELD` when there is no time to try them all, since they go in turn."""
     recipient = UUID(str(row["payload"]["recipient_id"]))
     found = (
         await session.execute(
@@ -857,6 +878,8 @@ async def _push(
     browsers = await subscriptions_for(session, recipient)
     if not browsers:
         return "skipped", "no browser"
+    if not deadline.allows(len(browsers) * float(PUSH_TIMEOUT.read or 0.0)):
+        return HELD, None
     named = (await _names_for(session, (other,))).get(other)
     push = session_push(
         spec,

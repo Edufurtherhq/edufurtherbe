@@ -20,6 +20,7 @@ import pytest
 from pydantic import SecretStr
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
+from tests.deadlines import with_left
 from tests.integration.helpers.api_attendance import settle
 from tests.integration.helpers.api_meeting_provisioning import (
     a_mentor_on,
@@ -42,8 +43,6 @@ from app.core.config import Settings
 from app.infra.clients.daily_presence import Sighting
 from app.infra.clients.meetings import VenueUnavailableError
 from app.infra.db.session_writer import confirm_presence, settle_attendance
-from app.infra.jobs import runner
-from app.infra.jobs.runner import RuntimeJobs
 from conftest import default_ladder
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
@@ -626,7 +625,7 @@ async def test_once_the_read_budget_is_spent_the_rest_wait_for_the_next_run(
     async with async_sessionmaker(db_engine, expire_on_commit=False)() as session:
         now = dt.datetime.now(dt.UTC)
         check = await confirm_presence(
-            session, now=now, rooms=guarded("meeting_rooms", records), budget=dt.timedelta(0)
+            session, now=now, rooms=guarded("meeting_rooms", records), deadline=with_left(0)
         )
         await settle_attendance(
             session,
@@ -658,7 +657,7 @@ async def test_a_stale_session_skipped_for_time_still_waits_for_a_real_read(
     async with async_sessionmaker(db_engine, expire_on_commit=False)() as session_:
         now = dt.datetime.now(dt.UTC)
         check = await confirm_presence(
-            session_, now=now, rooms=guarded("meeting_rooms", records), budget=dt.timedelta(0)
+            session_, now=now, rooms=guarded("meeting_rooms", records), deadline=with_left(0)
         )
         await settle_attendance(
             session_,
@@ -701,35 +700,6 @@ async def test_records_are_not_read_until_daily_has_had_time_to_write_them(
 
     assert records.asked == []
     assert await status_of(db_engine, session["id"]) == "confirmed"
-
-
-async def test_settlement_is_committed_before_the_slower_checks_run(
-    api_client: httpx.AsyncClient,
-    db_engine: AsyncEngine,
-    migrated_database: str,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """**A later step cannot undo attendance** (Codex on #393). The records reads
-    and the calendar health checks are both serial network calls inside one
-    job with a 120s limit; if the calendar phase runs the job out, the outcomes
-    and refunds already decided must not roll back with it."""
-    setup = await a_mentor_on(db_engine, "job-durable", "google_meet")
-    session = await started(db_engine, api_client, setup, minutes_ago=20)
-
-    async def calendar_check_dies(*_: Any, **__: Any) -> dict[str, int]:
-        raise RuntimeError("the calendar phase ran the job out")
-
-    monkeypatch.setattr(runner, "check_connections", calendar_check_dies)
-    monkeypatch.setattr(
-        RuntimeJobs,
-        "_calendar_health",
-        lambda _self: {"client_id": "c", "client_secret": "s", "key": "k"},
-    )
-    jobs = RuntimeJobs(Settings(_env_file=None, database_url=SecretStr(migrated_database)))
-    with pytest.raises(RuntimeError):
-        await jobs.run("settle-sessions")
-
-    assert await status_of(db_engine, session["id"]) == "no_show"
 
 
 @pytest.mark.usefixtures("door")

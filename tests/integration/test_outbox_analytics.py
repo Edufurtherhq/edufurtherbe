@@ -12,15 +12,15 @@ from typing import Any
 from uuid import UUID
 
 import pytest
-from pydantic import SecretStr
 from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
+from tests.deadlines import with_left
 from tests.integration.factories import make_public_mentor
 from tests.integration.helpers.api_admin_credits import a_user
 from tests.integration.helpers.api_notifications import Recorder
 from tests.integration.helpers.api_push_messages import FakePush
+from tests.integration.helpers.runtime_jobs import jobs_on
 
-from app.core.config import Settings
 from app.core.errors import UpstreamError
 from app.domain.analytics_events import AnalyticsEvent, analytics_event
 from app.domain.notifications import Channel, Notification
@@ -34,7 +34,6 @@ from app.infra.db.outbox import (
     enqueue_analytics,
 )
 from app.infra.jobs import runner
-from app.infra.jobs.runner import RuntimeJobs
 from conftest import add_user, grant_admin
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
@@ -101,9 +100,11 @@ async def rows(engine: AsyncEngine) -> list[dict[str, Any]]:
         return [dict(row) for row in found.mappings()]
 
 
-async def run(engine: AsyncEngine, sink: FakeSink, now: dt.datetime = AT) -> dict[str, int]:
+async def run(
+    engine: AsyncEngine, sink: FakeSink, now: dt.datetime = AT, **kwargs: Any
+) -> dict[str, int]:
     async with async_sessionmaker(engine)() as session:
-        counts = await drain_analytics(session, sink=sink, now=now)
+        counts = await drain_analytics(session, sink=sink, now=now, **kwargs)
         await session.commit()
     return counts
 
@@ -336,9 +337,7 @@ async def test_the_hourly_sweep_sends_events_when_analytics_is_on(
     sink = FakeSink()
     monkeypatch.setattr(runner, "live_analytics_sink", lambda _settings: sink)
 
-    result = await RuntimeJobs(
-        Settings(_env_file=None, database_url=SecretStr(migrated_database))  # type: ignore[call-arg]
-    ).run("settle-sessions", dry_run=dry_run)
+    result = await jobs_on(migrated_database).run("settle-sessions", dry_run=dry_run)
 
     assert len(sink.batches) == (0 if dry_run else 1)
     assert result.counts["analytics_sent"] == (0 if dry_run else 1)
@@ -351,9 +350,7 @@ async def test_with_analytics_off_the_hourly_sweep_leaves_events_waiting(
 ) -> None:
     await queue(db_engine)
 
-    result = await RuntimeJobs(
-        Settings(_env_file=None, database_url=SecretStr(migrated_database))  # type: ignore[call-arg]
-    ).run("settle-sessions", dry_run=False)
+    result = await jobs_on(migrated_database).run("settle-sessions", dry_run=False)
 
     assert result.counts["analytics_sent"] == 0
     (row,) = await rows(db_engine)
@@ -439,3 +436,14 @@ async def test_an_internal_person_is_sent_bare(db_engine: AsyncEngine) -> None:
 
     ((sent,),) = sink.batches
     assert "$set" not in sent["properties"]
+
+
+async def test_no_batch_is_started_without_time_to_finish_it(db_engine: AsyncEngine) -> None:
+    await queue(db_engine)
+    sink = FakeSink()
+
+    counts = await run(db_engine, sink, deadline=with_left(1.0))
+
+    assert (counts, sink.batches) == ({"sent": 0, "failed": 0}, [])
+    (row,) = await rows(db_engine)
+    assert (row["status"], row["attempts"]) == ("pending", 0)

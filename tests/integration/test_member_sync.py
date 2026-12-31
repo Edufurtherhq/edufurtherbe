@@ -8,7 +8,6 @@ share the database, so the drain's other rows are filtered out by address.
 from __future__ import annotations
 
 import datetime as dt
-import time
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -17,6 +16,7 @@ import pytest
 from pydantic import SecretStr
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
+from tests.deadlines import with_left
 from tests.emailit_fakes import FakeAudiences
 from tests.integration.factories import add_session
 from tests.integration.helpers.account_purge import factory
@@ -41,6 +41,7 @@ from app.infra.db.outbox import (
     forget_unsent_about,
 )
 from app.infra.db.provisioning_store import ProvisioningStore
+from app.infra.pacing import NO_DEADLINE, Deadline
 from conftest import (
     add_user,
     api_token,
@@ -122,7 +123,7 @@ async def drain(
     audiences: FakeAudiences,
     *,
     limit: int = 100_000,
-    deadline: float | None = None,
+    deadline: Deadline = NO_DEADLINE,
 ) -> dict[str, int]:
     """Everything pending, whoever queued it: other tests' rows included."""
     async with factory(engine)() as session:
@@ -421,7 +422,7 @@ async def test_a_sweep_past_its_deadline_starts_nobody(db_engine: AsyncEngine) -
     await queue(db_engine, user_id)
     audiences = FakeAudiences()
 
-    await drain(db_engine, audiences, deadline=time.monotonic() - 1)
+    await drain(db_engine, audiences, deadline=with_left(-1))
 
     assert calls_for(audiences, email)["contacts"] == []
     assert [r["status"] for r in await rows_of(db_engine, user_id)] == ["pending"]

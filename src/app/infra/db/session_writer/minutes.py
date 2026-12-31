@@ -18,7 +18,6 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import logging
-import time
 from collections.abc import Iterable
 from uuid import UUID
 
@@ -33,7 +32,7 @@ from app.infra.clients.daily_presence import Stay
 from app.infra.clients.meetings import RoomsPort, VenueUnavailableError
 from app.infra.db.models.sessions import Session
 from app.infra.db.predicates import presence_decides_sql, session_ends
-from app.infra.db.session_writer.attendance import RECORDS_READ_BUDGET
+from app.infra.pacing import NO_DEADLINE, Deadline
 
 __all__ = ["measure_minutes"]
 
@@ -85,13 +84,13 @@ async def measure_minutes(
     *,
     now: dt.datetime,
     rooms: RoomsPort,
-    budget: dt.timedelta = RECORDS_READ_BUDGET,
+    deadline: Deadline = NO_DEADLINE,
 ) -> int:
     """Store how long each due session's mentor and mentee were in the room
     together. Returns how many were measured. Does not commit.
 
     The provider's client is blocking, so each read runs in a thread, under the
-    same read budget the presence check uses.
+    one read deadline the presence check shares (`RECORDS_READ_BUDGET`).
 
     **Every per-session failure is a per-session skip.** Candidates come oldest
     first, so a session that fails the same way on every run would otherwise
@@ -99,9 +98,8 @@ async def measure_minutes(
     savepoint, so a refused one cannot abort the transaction for the rest.
     """
     measured = 0
-    deadline = time.monotonic() + budget.total_seconds()
     for session_id, room, mentor_id, mentee_id in await _to_measure(session, now):
-        if time.monotonic() >= deadline:
+        if not deadline.allows():
             break
         try:
             stays = await asyncio.to_thread(rooms.stays, room)

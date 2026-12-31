@@ -7,7 +7,6 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import logging
-import time
 from dataclasses import dataclass
 from typing import Any, cast
 from uuid import UUID
@@ -72,6 +71,7 @@ from app.infra.db.room_stays import (
     participant_in_room,
 )
 from app.infra.db.session_store import is_a_party
+from app.infra.pacing import NO_DEADLINE, Deadline
 
 logger = logging.getLogger(__name__)
 
@@ -838,7 +838,7 @@ async def confirm_presence(
     *,
     now: dt.datetime,
     rooms: RoomsPort,
-    budget: dt.timedelta = RECORDS_READ_BUDGET,
+    deadline: Deadline = NO_DEADLINE,
 ) -> PresenceCheck:
     """Check Daily's meeting records for every party no webhook reported, before
     the settlement decides them (#382). Returns the sessions to leave unsettled
@@ -859,13 +859,12 @@ async def confirm_presence(
     """
     unverified: set[UUID] = set()
     unread: set[UUID] = set()
-    deadline = time.monotonic() + budget.total_seconds()
     for session_id, room, closed_at in await presence_to_confirm(session, now=now):
         if not records_written(closed_at, now):
             # Too soon: Daily may not have written a last-moment join yet.
             unverified.add(session_id)
             continue
-        if time.monotonic() >= deadline:
+        if not deadline.allows():
             # **Out of time is not unreadable** (Codex on #393): never asked, so
             # it waits for a run that asks, however old. The patience below is
             # for records Daily would not give, not for reads we skipped.

@@ -18,20 +18,20 @@ import pytest
 from pydantic import SecretStr
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
+from tests.deadlines import with_left, with_one_row_left
 from tests.integration.helpers.api_notifications import Recorder, a_booking, queued
 from tests.integration.helpers.api_push_messages import FakePush
 from tests.integration.helpers.api_push_sessions import browser, pushed
 from tests.integration.helpers.api_reminder_callback import PATH, believing_client, signed_headers
+from tests.integration.helpers.runtime_jobs import jobs_on
 from tests.integration.message_helpers import Person, book, person, send
 from tests.unit.helpers.push_config import SUBJECT, vapid_pair
 
-from app.core.config import Settings
 from app.domain.notifications import Channel
 from app.domain.push import PUSH_TTL, SESSION_SOON_TTL
 from app.infra.clients.web_push import PushOutcome
 from app.infra.db.outbox import drain, drain_push
 from app.infra.jobs import runner
-from app.infra.jobs.runner import RuntimeJobs
 from conftest import A_REASON
 
 
@@ -326,6 +326,63 @@ async def test_the_email_sweep_leaves_the_push_rows_to_their_own(
     assert [row["status"] for row in pushes(await queued(db_engine, booking["id"]))] == ["pending"]
 
 
+@pytest.mark.parametrize("channel", [Channel.EMAIL, Channel.PUSH])
+async def test_no_message_is_started_without_time_to_finish_it(
+    api_client: httpx.AsyncClient, db_engine: AsyncEngine, channel: Channel
+) -> None:
+    """The hourly run stops in time: the second row waits, no attempt spent."""
+    pushed(api_client, on=False)
+    ids = []
+    for n in "ab":
+        booking, _ = await booked(db_engine, api_client, f"ps-time-{n}", confirmation=True)
+        ids.append(booking["id"])
+    recorder, fake = Recorder(), FakePush()
+    now, deadline = dt.datetime.now(dt.UTC), with_one_row_left()
+
+    async with async_sessionmaker(db_engine, expire_on_commit=False)() as session:
+        if channel is Channel.EMAIL:
+            await drain(session, notifier=recorder, now=now, deadline=deadline)
+        else:
+            await drain_push(session, web_push=fake, now=now, deadline=deadline)
+        await session.commit()
+
+    assert len(recorder.sent) + len(fake.sent) == 1
+    rows = [row for session_id in ids for row in await queued(db_engine, session_id)]
+    assert sorted(
+        (row["status"], row["attempts"]) for row in rows if row["destination"] == channel
+    ) == [("pending", 0), ("sent", 1)]
+
+
+async def test_a_push_waits_when_there_is_no_time_for_every_browser(
+    api_client: httpx.AsyncClient, db_engine: AsyncEngine
+) -> None:
+    """Browsers are tried in turn, so a person with many needs longer than one
+    row's allowance; a push they cannot all get is left for the next run."""
+    pushed(api_client, on=False)
+    booking, _ = await booked(db_engine, api_client, "ps-many", confirmation=True)
+    for _ in range(3):  # four browsers in all: up to 40 seconds
+        await browser(db_engine, booking["mentor"])
+    fake = FakePush()
+
+    async def push_with(seconds: float) -> dict[str, int]:
+        async with async_sessionmaker(db_engine, expire_on_commit=False)() as session:
+            counts = await drain_push(
+                session,
+                web_push=fake,
+                now=dt.datetime.now(dt.UTC),
+                deadline=with_left(seconds),
+            )
+            await session.commit()
+        return counts
+
+    assert (await push_with(39), fake.sent) == ({"sent": 0, "failed": 0, "skipped": 0}, [])
+    assert [
+        (row["status"], row["attempts"]) for row in pushes(await queued(db_engine, booking["id"]))
+    ] == [("pending", 0)]
+    assert (await push_with(40))["sent"] == 1
+    assert len(fake.sent) == 4
+
+
 async def test_a_suggestion_no_longer_open_is_not_pushed(
     api_client: httpx.AsyncClient, db_engine: AsyncEngine
 ) -> None:
@@ -372,9 +429,7 @@ async def test_the_hourly_sweep_sends_what_a_request_left_and_a_dry_run_does_not
     fake = FakePush()
     monkeypatch.setattr(runner, "live_web_push", lambda _settings: fake)
 
-    await RuntimeJobs(Settings(_env_file=None, database_url=SecretStr(migrated_database))).run(  # type: ignore[call-arg]
-        "settle-sessions", dry_run=dry_run
-    )
+    await jobs_on(migrated_database).run("settle-sessions", dry_run=dry_run)
 
     assert [endpoint for endpoint, *_ in fake.sent] == ([] if dry_run else [endpoints["mentor"]])
     assert [row["status"] for row in pushes(await queued(db_engine, booking["id"]))] == [
@@ -404,9 +459,7 @@ async def test_a_failing_analytics_drain_cannot_unsend_the_pushes_before_it(
     monkeypatch.setattr(runner, "drain_analytics", broken)
 
     with pytest.raises(RuntimeError, match="analytics drain broke"):
-        await RuntimeJobs(Settings(_env_file=None, database_url=SecretStr(migrated_database))).run(  # type: ignore[call-arg]
-            "settle-sessions"
-        )
+        await jobs_on(migrated_database).run("settle-sessions")
 
     assert [endpoint for endpoint, *_ in fake.sent] == [endpoints["mentor"]]
     assert [row["status"] for row in pushes(await queued(db_engine, booking["id"]))] == ["sent"]
