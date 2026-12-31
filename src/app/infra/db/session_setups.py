@@ -43,7 +43,21 @@ SETUP_SECONDS = 90.0
 
 
 async def enqueue_setup(session: AsyncSession, session_id: UUID) -> None:
-    """Queue a confirmed session's setup. Does not commit."""
+    """Queue a confirmed session's setup. Does not commit.
+
+    **In place of one still unfinished**, so a session is tried once an hour
+    however often it was queued. Replaced, not kept: a drain already working on
+    the old one could mark it done without seeing why it was queued again.
+    """
+    await session.execute(
+        update(OutboxEvent)
+        .where(
+            OutboxEvent.entity_id == session_id,
+            OutboxEvent.destination == Channel.SESSION_SETUP,
+            OutboxEvent.status == "pending",
+        )
+        .values(status="skipped", error_detail="queued again")
+    )
     await insert_rows(
         session,
         [

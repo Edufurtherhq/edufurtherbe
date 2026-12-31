@@ -14,6 +14,7 @@ from scripts.confirm_migrated_sessions import run
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 from tests.integration.helpers.api_meeting_provisioning import a_mentor_on, book, venue_of
+from tests.integration.helpers.api_notifications import queued
 from tests.integration.helpers.qstash import BASE
 from tests.integration.meeting_fakes import FakeCalendar, FakeRooms, fake_follow_ups
 from tests.integration.scheduler_fakes import FakeScheduler
@@ -217,6 +218,26 @@ async def test_a_failed_invite_is_reported_and_a_rerun_gives_it(
     assert await run(apply=True, engine=engine, follow_ups=wired, settings=SETTINGS) == 0
     assert (await venue_of(engine, session_id))["external_room_id"] == rooms.calls[0]["name"]
     assert session_id not in await listed(engine)
+
+
+async def test_a_rerun_that_fails_again_is_one_unfinished_setup(
+    api_client: httpx.AsyncClient, engine: AsyncEngine, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Two would ask every vendor twice an hour and be counted twice."""
+    session_id = await booked(api_client, engine, "cm-twice")
+    await as_loaded(engine, session_id)
+    wired, *_ = follow_ups()
+    calendar = FakeCalendar(refuses_create=True)
+    wired = replace(wired, calendar=calendar)
+    assert await run(apply=True, engine=engine, follow_ups=wired, settings=SETTINGS) == 1
+    capsys.readouterr()
+
+    assert await run(apply=True, engine=engine, follow_ups=wired, settings=SETTINGS) == 1
+
+    assert "incomplete: 1" in capsys.readouterr().out
+    assert len(calendar.calls) == 2
+    owed = [r["status"] for r in await queued(engine, session_id, setups=True)]
+    assert owed.count("pending") == 1
 
 
 async def test_a_rerun_with_daily_down_keeps_the_room_already_made(
