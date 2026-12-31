@@ -3,11 +3,15 @@
 Exempt from the layer check: this is the one place allowed to see everything.
 """
 
+import datetime as dt
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from uuid import UUID
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.requests import Request
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.api import errors
@@ -18,6 +22,7 @@ from app.api.deps.core import (
     get_session_factory,
 )
 from app.api.deps.public_pages import KeptPages
+from app.api.deps.sessions import session_follow_ups
 from app.api.deps.site import (
     SITE_READS_PER_MINUTE,
     SITE_REQUEST_KEYS,
@@ -111,7 +116,9 @@ from app.infra.clients.posthog_errors import SHUTDOWN_DEADLINE, error_reporter_f
 from app.infra.clients.video_host import video_host_for
 from app.infra.clients.web_push import sender_for
 from app.infra.db.engine import NoConnectionFree
-from app.infra.db.outbox import collect_queued, deliver, stop_collecting
+from app.infra.db.outbox import collect_queued, stop_collecting
+from app.infra.db.outbox_delivery import deliver
+from app.infra.db.session_writer import set_up_session
 from app.infra.observability import configure_logging, configure_sentry
 
 #: Routes called by machines, never through the front end's proxy, so the
@@ -495,7 +502,8 @@ OPENAPI_TAGS: list[dict[str, str]] = [
 
 
 class SendWhatWasQueued:
-    """Send the email a request queued as soon as its response has gone.
+    """Send the email a request queued, and set up the session it confirmed
+    (decision 401), as soon as its response has gone.
 
     **The outbox was drained only by the hourly sweep**, so a booking
     confirmation, an accept or a decline could arrive up to an hour late (owner,
@@ -536,8 +544,12 @@ class SendWhatWasQueued:
         web_push = sender_for(state, settings)
         # And contact tags (decision 372): none without an Emailit key.
         tagger = sending(getattr(state, "audiences", None))
-        if notifier is None and web_push is None and tagger is None:
-            return
+
+        async def set_up(session: AsyncSession, session_id: UUID, queued_at: dt.datetime) -> bool:
+            """A session this request confirmed, wired only when there is one."""
+            follow_ups = session_follow_ups(Request(scope))
+            return await set_up_session(session, session_id, queued_at, follow_ups=follow_ups)
+
         # The app has returned, so the response is already with the client.
         await deliver(
             wired(state, "session_factory", get_session_factory),
@@ -546,6 +558,7 @@ class SendWhatWasQueued:
             settings=settings,
             ids=list(rows),
             audiences=tagger,
+            set_up=set_up,
         )
 
 

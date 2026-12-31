@@ -529,9 +529,8 @@ class MentorAvailabilityChange(Base):
 
     **A log rather than a `changed_at` on the cache row, because of locks.**
     Bumping one shared row made every booking hold its lock for the whole
-    booking transaction, including the meeting-provisioning call, so two
-    mentees booking the same mentor queued behind each other. Appends do not
-    block one another.
+    booking transaction, so two mentees booking the same mentor queued behind
+    each other. Appends do not block one another.
 
     Append-only: no `updated_at`, and a row is never changed, only deleted.
     """

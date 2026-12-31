@@ -116,17 +116,19 @@ def test_a_scheduler_that_is_down_does_not_take_the_confirmation_with_it() -> No
     )
 
 
-def test_an_unconfigured_scheduler_publishes_nothing_quietly() -> None:
+def test_with_no_address_to_call_back_nothing_is_published() -> None:
+    scheduler = FakeScheduler()
     assert (
         schedule_session_reminders(
             uuid4(),
             dt.datetime(2026, 9, 10, 12, 0, tzinfo=dt.UTC),
-            scheduler=None,
+            scheduler=scheduler,
             callback_url="",
             now=dt.datetime(2026, 9, 1, tzinfo=dt.UTC),
         )
         == 0
     )
+    assert scheduler.published == []
 
 
 # --------------------------------------------------------------------------

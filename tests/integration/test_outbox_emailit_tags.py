@@ -31,13 +31,13 @@ from app.infra.db.models.platform import OutboxEvent
 from app.infra.db.outbox import (
     MAX_ATTEMPTS,
     THANK_YOU_INVITE,
-    deliver,
     drain_emailit_tags,
     enqueue,
     enqueue_tag,
     tag_lock_key,
     undelivered,
 )
+from app.infra.db.outbox_delivery import deliver
 from app.infra.jobs import runner
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
@@ -369,6 +369,9 @@ async def test_a_request_adds_only_the_tags_it_queued(db_engine: AsyncEngine) ->
         ).scalar_one()
     audiences = FakeAudiences()
 
+    async def no_setup(*_: Any) -> bool:
+        raise AssertionError("a tag is not a setup")
+
     await deliver(
         async_sessionmaker(db_engine),
         notifier=None,
@@ -376,6 +379,7 @@ async def test_a_request_adds_only_the_tags_it_queued(db_engine: AsyncEngine) ->
         settings=Settings(_env_file=None),
         ids=[mine_id],
         audiences=audiences,
+        set_up=no_setup,
     )
 
     assert audiences.tags == [(mine.mentee_email, (RECEIVED_TAG,))]

@@ -31,7 +31,7 @@ from tests.integration.helpers.entry_trouble import door_url
 from tests.integration.meeting_fakes import FakeCalendar, FakeDoor
 
 from app.core.config import Settings
-from app.infra.clients.meetings import MeetingRoom, VenueUnavailableError
+from app.infra.clients.meetings import VenueUnavailableError
 from conftest import A_REASON
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
@@ -617,16 +617,6 @@ async def test_a_join_daily_will_not_mint_still_records_the_arrival(
     assert mentee["attendance_status"] == "pending"
 
 
-class NoRooms:
-    """A room provider that cannot make rooms, so provisioning leaves none."""
-
-    def create(self, **_kwargs: Any) -> MeetingRoom:
-        raise VenueUnavailableError("daily is down")
-
-    def token_for(self, **_kwargs: Any) -> str:  # pragma: no cover - no room to mint for
-        raise AssertionError("a door with no room must not ask for a token")
-
-
 async def test_a_session_whose_room_was_never_made_has_a_null_door(
     api_client: httpx.AsyncClient, db_engine: AsyncEngine
 ) -> None:
@@ -640,7 +630,7 @@ async def test_a_session_whose_room_was_never_made_has_a_null_door(
     which is Daily, so a room *was* made. The premise was wrong, not the code.
     """
     app = api_client._transport.app  # type: ignore[attr-defined]
-    app.state.meeting_rooms = NoRooms()
+    app.state.meeting_rooms = rooms = FakeDoor(refuses_create=True)
     app.state.calendar = FakeCalendar()
     setup = await a_mentor_on(db_engine, "door-no-room", "daily")
     session = await started(db_engine, api_client, setup, minutes_ago=20)
@@ -651,6 +641,7 @@ async def test_a_session_whose_room_was_never_made_has_a_null_door(
 
     assert entered.status_code == 200, entered.text
     assert entered.json() == {"meeting_url": None}
+    assert rooms.tokens == []
 
 
 # --------------------------------------------------------------------------

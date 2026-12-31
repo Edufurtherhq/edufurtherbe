@@ -19,29 +19,43 @@ import logging
 from dataclasses import dataclass
 from uuid import UUID
 
-from sqlalchemy import ColumnElement, func, select, update
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
+from app.domain.attendance import session_ends_at
 from app.domain.availability import LONGEST_SESSION
-from app.domain.enums import ConferencingProvider, MeetingProvider, SessionStatus
+from app.domain.enums import SessionStatus
+from app.domain.notifications import session_reminders_for
 from app.infra.clients.meetings import (
     CalendarPort,
     NullCalendar,
     RoomsPort,
-    room_name,
+    calendar_for,
+    rooms_for,
 )
-from app.infra.clients.scheduler import SchedulerPort
+from app.infra.clients.scheduler import (
+    SchedulerPort,
+    callback_destination,
+    scheduler_for,
+)
 from app.infra.db.member_sync import enqueue_member_sync
 from app.infra.db.models.sessions import FREES_THE_HOUR, Session
 from app.infra.db.pending_requests import upcoming_session
 from app.infra.db.predicates import session_ends
+from app.infra.db.session_setups import enqueue_setup
 from app.infra.db.session_writer.meetings import (
     ReleaseOutcome,
-    provision_meeting,
+    make_event,
+    make_room,
     release_meeting,
+    set_venue,
+    withdraw_event,
 )
-from app.infra.db.session_writer.reminders import schedule_session_reminders
+from app.infra.db.session_writer.reminders import (
+    REMINDER_CALLBACK_PATH,
+    schedule_session_reminders,
+)
 from app.infra.pacing import Deadline
 
 logger = logging.getLogger(__name__)
@@ -49,72 +63,126 @@ logger = logging.getLogger(__name__)
 
 @dataclass(frozen=True, slots=True)
 class FollowUps:
-    """The adapters and addresses the follow-up steps need, wired once."""
+    """The adapters and addresses the steps after a confirmation need, wired once."""
 
     rooms: RoomsPort
     calendar: CalendarPort
-    scheduler: SchedulerPort | None
+    scheduler: SchedulerPort
     #: Where QStash calls back; ``None`` when this service cannot say, and then
     #: no reminder is scheduled.
     callback_url: str | None
     #: The front end's origin, for the link in the calendar invite.
     app_base_url: str
-    #: Whether a confirmed booking queues the mentee's Emailit sync: a first
-    #: one is a lifecycle milestone (decision 380).
-    member_sync: Settings
 
 
-async def on_confirmed(
-    session: AsyncSession, session_id: UUID, follow_ups: FollowUps, *, now: dt.datetime
-) -> int:
-    """Give a confirmed session its venue and invite, then its reminders.
-    Returns how many reminders were published (0 for a session not confirmed).
+def follow_ups_for(
+    settings: Settings,
+    *,
+    rooms: RoomsPort | None = None,
+    calendar: CalendarPort | None = None,
+    scheduler: SchedulerPort | None = None,
+) -> FollowUps:
+    """What `set_up_session` uses, from configuration unless one is given: the
+    one wiring for a request, the hourly job and the operator script."""
+    return FollowUps(
+        rooms=rooms or rooms_for(settings),
+        calendar=calendar or calendar_for(settings),
+        scheduler=scheduler or scheduler_for(settings),
+        callback_url=callback_destination(settings.public_base_url, REMINDER_CALLBACK_PATH),
+        app_base_url=settings.app_base_url or "",
+    )
+
+
+async def on_confirmed(session: AsyncSession, session_id: UUID, *, settings: Settings) -> None:
+    """Record what a session that is now real is owed, with the confirmation
+    itself: its venue, and a queued setup. **Calls nobody**; does not commit.
+
+    `set_up_session` makes the room, the invite and the reminders once this is
+    saved (decision 401), so a slow vendor holds no booking open and one that
+    fails is asked again.
 
     **A no-op unless the session is confirmed**, so a booking that waits for
     the mentor can call it too: that request gets both at `/accept`. Telling
     both parties their session is tomorrow, for a request nobody has accepted,
-    is the bug the check exists to prevent. Does not commit.
+    is the bug the check exists to prevent.
     """
-    confirmed = (
+    mentee_id = await session.scalar(
+        select(Session.mentee_id).where(
+            Session.id == session_id, Session.status == SessionStatus.CONFIRMED
+        )
+    )
+    if mentee_id is None:
+        return
+    # A first booking is a lifecycle milestone (decision 380).
+    await enqueue_member_sync(session, (mentee_id,), settings=settings)
+    await set_venue(session, session_id)
+    await enqueue_setup(session, session_id)
+
+
+#: How old a queued setup may be and still count reminders from when it was
+#: queued. Within it, a nudge the booking counted as ahead is not dropped as
+#: past; a later retry counts from now, so nobody is told "in 5 minutes" late.
+SETUP_IS_FRESH = dt.timedelta(minutes=5)
+
+
+async def set_up_session(
+    session: AsyncSession, session_id: UUID, queued_at: dt.datetime, *, follow_ups: FollowUps
+) -> bool:
+    """Make a confirmed session's room and invite, and schedule its reminders:
+    the calls `on_confirmed` left for after the save. ``False`` when it has
+    ended or is over. Raises `SetupIncompleteError` naming what was not made.
+
+    **Commits, and holds no transaction during a call.** Safe to repeat
+    (decision 400): what is already there is skipped or read back.
+    """
+    now = dt.datetime.now(dt.UTC)
+    row = (
         await session.execute(
-            select(Session.starts_at, Session.mentee_id).where(
-                Session.id == session_id, Session.status == SessionStatus.CONFIRMED
+            select(Session.status, Session.starts_at, Session.duration_minutes).where(
+                Session.id == session_id
             )
         )
-    ).first()
-    if confirmed is None:
-        return 0
-    starts_at = confirmed.starts_at
-    await enqueue_member_sync(session, (confirmed.mentee_id,), settings=follow_ups.member_sync)
-    # The venue first: if it fails in a way nothing catches, the booking rolls
-    # back before any reminder reaches QStash for a session that never was.
-    await provision_meeting(
+    ).one_or_none()
+    if row is None or session_ends_at(row.starts_at, int(row.duration_minutes)) <= now:
+        return False
+    if row.status != SessionStatus.CONFIRMED:
+        if row.status in FREES_THE_HOUR and not await withdraw_event(
+            session, session_id, calendar=follow_ups.calendar
+        ):
+            raise SetupIncompleteError("its calendar invite may remain")
+        return False
+    starts_at = row.starts_at
+    undone = []
+    if not await make_room(session, session_id, rooms=follow_ups.rooms):
+        undone.append("no video room")
+    if not await make_event(
         session,
         session_id,
-        rooms=follow_ups.rooms,
         calendar=follow_ups.calendar,
         app_base_url=follow_ups.app_base_url,
-    )
+        now=now,
+    ):
+        undone.append("no calendar invite")
+    since = queued_at if now - queued_at <= SETUP_IS_FRESH else now
     # Off the event loop (#370): four QStash round trips.
-    return await asyncio.to_thread(
+    published = await asyncio.to_thread(
         schedule_session_reminders,
         session_id,
         starts_at,
         scheduler=follow_ups.scheduler,
         callback_url=follow_ups.callback_url or "",
-        now=now,
+        now=since,
     )
+    owed = len(session_reminders_for(starts_at, now=since))
+    if follow_ups.callback_url and published < owed:
+        undone.append(f"{published} of {owed} reminders scheduled")
+    if undone:
+        raise SetupIncompleteError(", ".join(undone))
+    return True
 
 
-def _migrated_unconfirmed(now: dt.datetime) -> tuple[ColumnElement[bool], ...]:
-    """A loaded session the new app has not confirmed: confirmed, from the
-    legacy load, with an offering, still ahead, and no calendar event."""
-    return (
-        *upcoming_session(now),
-        Session.legacy_bubble_id.is_not(None),
-        Session.session_type_id.is_not(None),
-        Session.external_calendar_event_id.is_(None),
-    )
+class SetupIncompleteError(Exception):
+    """A confirmed session still lacks something a vendor makes; asked again."""
 
 
 async def migrated_to_confirm(
@@ -125,63 +193,19 @@ async def migrated_to_confirm(
 
     A load writes the row but runs none of `on_confirmed`, so such a session has
     no room of its own, no invite and no reminders. **Listed while it has no
-    calendar event**, whatever else was made: a rerun is safe, since a room
-    already made is read back (decision 400) and decision 162's reminder index
-    sends each reminder once.
+    calendar event**, whatever else was made: a rerun is safe (decision 400).
     """
     rows = await session.execute(
         select(Session.id, Session.starts_at)
-        .where(*_migrated_unconfirmed(now))
+        .where(
+            *upcoming_session(now),
+            Session.legacy_bubble_id.is_not(None),
+            Session.session_type_id.is_not(None),
+            Session.external_calendar_event_id.is_(None),
+        )
         .order_by(Session.starts_at, Session.id)
     )
     return [(row.id, row.starts_at) for row in rows]
-
-
-async def clear_legacy_venue(session: AsyncSession, session_id: UUID, *, now: dt.datetime) -> None:
-    """Drop the venue the load carried, before `on_confirmed` gives one.
-
-    The legacy value is a mentor's personal room reused across sessions, and
-    `provision_meeting` keeps a stored link for a venue that makes no room
-    (Meet) or when the room call fails, so left in place it would be handed out
-    for good. Scoped to a session still unconfirmed here. Does not commit."""
-    row = await session.execute(
-        select(Session.external_room_id).where(
-            Session.id == session_id, *_migrated_unconfirmed(now)
-        )
-    )
-    found = row.one_or_none()
-    # A room the new app made is not the load's to drop.
-    if found is None or found.external_room_id == room_name(
-        str(session_id), ConferencingProvider.DAILY
-    ):
-        return
-    await session.execute(
-        update(Session)
-        .where(Session.id == session_id)
-        .values(meeting_provider=None, meeting_url=None, external_room_id=None)
-    )
-
-
-async def confirmation_gaps(
-    session: AsyncSession, session_ids: list[UUID]
-) -> list[tuple[UUID, str]]:
-    """What a confirmation left undone, per session: no calendar invite, or an
-    EduFurther video session with no room. Empty when every one is complete."""
-    rows = await session.execute(
-        select(
-            Session.id,
-            Session.meeting_provider,
-            Session.external_room_id,
-            Session.external_calendar_event_id,
-        ).where(Session.id.in_(session_ids))
-    )
-    gaps = []
-    for row in rows:
-        if row.external_calendar_event_id is None:
-            gaps.append((row.id, "no calendar invite"))
-        if row.meeting_provider == MeetingProvider.DAILY and row.external_room_id is None:
-            gaps.append((row.id, "no video room"))
-    return sorted(gaps, key=lambda gap: (str(gap[0]), gap[1]))
 
 
 async def on_ended(

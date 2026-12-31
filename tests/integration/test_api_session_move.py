@@ -88,7 +88,8 @@ async def messages_about(engine: AsyncEngine, *session_ids: str) -> list[str]:
         rows = await conn.execute(
             text(
                 "SELECT DISTINCT event_type FROM outbox_events "
-                "WHERE entity_id = ANY(CAST(:ids AS uuid[])) ORDER BY event_type"
+                "WHERE entity_id = ANY(CAST(:ids AS uuid[])) "
+                "AND destination <> 'session_setup' ORDER BY event_type"
             ),
             {"ids": list(session_ids)},
         )

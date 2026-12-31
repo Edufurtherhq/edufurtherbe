@@ -8,6 +8,7 @@ import logging
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager, nullcontext
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -43,6 +44,7 @@ from app.infra.clients.meetings import (
 from app.infra.clients.notifications import EmailNotifier, NullNotifier, notifier_for
 from app.infra.clients.posthog import live_analytics_sink
 from app.infra.clients.posthog_admin import PostHogAdmin, posthog_admin_for
+from app.infra.clients.scheduler import NullScheduler, scheduler_for
 from app.infra.clients.video_host import video_host_for
 from app.infra.clients.web_push import live_web_push
 from app.infra.db.account_purge import purge_counts, purge_due_accounts
@@ -68,13 +70,16 @@ from app.infra.db.outbox import (
     drain_member_sync,
     drain_push,
 )
+from app.infra.db.session_setups import drain_setups
 from app.infra.db.session_type_store import finalise_scheduled_deletions
 from app.infra.db.session_writer import (
     confirm_presence,
     expire_requests,
+    follow_ups_for,
     measure_minutes,
     remind_unreviewed,
     retry_releases,
+    set_up_session,
     settle_attendance,
 )
 from app.infra.db.session_writer.attendance import RECORDS_READ_BUDGET
@@ -374,6 +379,23 @@ class RuntimeJobs:
             # resend them.
             if not dry_run:
                 await session.commit()
+            # Sessions a request saved but could not finish setting up
+            # (decision 401): the room, invite and reminders, committed each.
+            # Before the tags and the analytics, since two people are waiting.
+            set_up = partial(
+                set_up_session,
+                follow_ups=follow_ups_for(
+                    self.settings,
+                    rooms=rooms,
+                    calendar=calendar,
+                    scheduler=self._live_in_production(
+                        scheduler_for(self.settings), NullScheduler, "QSTASH_TOKEN"
+                    ),
+                ),
+            )
+            setups = (
+                {} if dry_run else await drain_setups(session, set_up=set_up, deadline=deadline)
+            )
             # Contact tags a request did not add (decision 372); a dry run
             # adds none, and with Emailit off they wait.
             audiences = None if dry_run else sending(audiences_for(self.settings))
@@ -444,6 +466,8 @@ class RuntimeJobs:
                 # Pushes taken, and refused by every browser (decision 312).
                 "pushes_sent": pushed.get("sent", 0),
                 "pushes_failed": pushed.get("failed", 0),
+                "sessions_set_up": setups.get("sent", 0),
+                "setups_failed": setups.get("failed", 0),
                 "tags_sent": tagged.get("sent", 0),
                 "tags_failed": tagged.get("failed", 0),
                 "analytics_sent": tracked.get("sent", 0),

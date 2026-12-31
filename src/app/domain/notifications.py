@@ -418,6 +418,9 @@ class Channel(StrEnum):
     #: A tag to add to a person's Emailit contact (decision 372), not a
     #: message: an `outbox_events.destination` only, sent by `drain_emailit_tags`.
     EMAILIT_TAG = "emailit_tag"
+    #: A confirmed session's room, invite and reminders to make (decision 401),
+    #: not a message: an `outbox_events.destination` only, sent by `drain_setups`.
+    SESSION_SETUP = "session_setup"
 
 
 def unique(ids: Iterable[UUID]) -> tuple[UUID, ...]:

@@ -10,10 +10,11 @@ from uuid import UUID
 from fastapi import Depends, Request
 
 from app.api.deps.core import CurrentUserDep, SessionDep, within_keyed_window
-from app.api.deps.sessions import CallGraceDep, JoinLeadDep, mint_call_token
+from app.api.deps.sessions import CallGraceDep, JoinLeadDep, mint_call_token, with_way_in
 from app.api.schemas.session_call import CallReportWrite, CallTokenRead
 from app.core.errors import NotDailyError, UpstreamError
 from app.domain.attendance import presence_decides
+from app.domain.enums import MeetingProvider
 from app.infra.clients.meetings import VenueUnavailableError
 from app.infra.db.session_writer import clear_camera_report, entry_row, report_call
 
@@ -43,8 +44,9 @@ async def call_token(
     new attempt only clears the caller's own camera report (`clear_camera_report`).
 
     The door's checks (`entry_row`: a party, the door window, no late
-    first-timer), then a Daily session with a room, else `NotDailyError`. The
-    write is committed before Daily is asked, so no transaction waits on it.
+    first-timer), then a Daily session, else `NotDailyError`. A missing room is
+    made first, or `UpstreamError`. The write is committed before Daily is
+    asked, so no transaction waits on it.
     """
     _within_rate(request, "token", user["id"])
     row = await entry_row(
@@ -55,10 +57,12 @@ async def call_token(
         opens_before=lead,
         closes_after=grace,
     )
+    if row["meeting_provider"] == MeetingProvider.DAILY:
+        row = await with_way_in(request, session, session_id, row)
+        if not row["meeting_url"]:
+            raise UpstreamError("this session's video room could not be made")
     if not presence_decides(row["meeting_provider"], has_room=bool(row["external_room_id"])):
         raise NotDailyError("this session is not a video call; use its own way in")
-    if not row["meeting_url"]:
-        raise UpstreamError("this session's video room has no address")
     await clear_camera_report(session, session_id, user["id"])
     await session.commit()
     try:

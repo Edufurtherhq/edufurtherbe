@@ -602,7 +602,7 @@ async def book_session(
 
     # **The request's deadline nudges, scheduled here and fired by a callback
     # later.** These are not the session reminders: a session confirmed outright
-    # gets those from `follow_ups.on_confirmed`, which the caller runs after this.
+    # gets those from the setup `follow_ups.on_confirmed` queues (decision 401).
     #
     # Only for a request that waits: an auto-confirmed session has no deadline
     # to nudge the mentor about. And only for the ones far enough ahead
