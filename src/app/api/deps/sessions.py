@@ -77,10 +77,11 @@ from app.infra.db.session_store import (
 from app.infra.db.session_writer import (
     REMINDER_CALLBACK_PATH,
     FollowUps,
-    add_meet_link,
     book_session,
     door_row,
     end_for_move,
+    follow_ups_for,
+    make_way_in,
     move_to_meet,
     on_confirmed,
     on_ended,
@@ -245,8 +246,7 @@ def _rooms(request: Request) -> RoomsPort:
     # **Built per request rather than at startup**, so a key added to the
     # environment takes effect on the next deploy without a wiring change, and
     # so a test that sets no key gets the null adapter without unsetting
-    # anything. The client it constructs is cheap; Daily is called at most twice
-    # per session.
+    # anything. The client it constructs is cheap.
     return wired(request.app.state, "meeting_rooms", lambda: rooms_for(_configured(request)))
 
 
@@ -283,16 +283,13 @@ def _refund_policy(request: Request) -> RefundPolicy:
 RefundPolicyDep = Annotated[RefundPolicy, Depends(_refund_policy)]
 
 
-def _follow_ups(request: Request) -> FollowUps:
-    """What `on_confirmed` needs, wired from this app: the one place both
-    confirmation points get it, so a new argument reaches both."""
-    return FollowUps(
+def session_follow_ups(request: Request) -> FollowUps:
+    """What setting up a confirmed session needs, wired from this app."""
+    return follow_ups_for(
+        _configured(request),
         rooms=_rooms(request),
         calendar=_calendar(request),
         scheduler=_scheduler(request),
-        callback_url=_reminder_callback_url(request),
-        app_base_url=_configured(request).app_base_url or "",
-        member_sync=_configured(request),
     )
 
 
@@ -345,8 +342,6 @@ async def booked_session(
     if isinstance(reservation, Replayed):
         return reservation.body, reservation.status_code, True
 
-    # One instant for the booking and its reminders, so a nudge the booking
-    # counted as ahead is not dropped as past after the venue calls.
     now = dt.datetime.now(dt.UTC)
     session_id = await book_session(
         session,
@@ -361,11 +356,12 @@ async def booked_session(
         response_window=response_window(_configured(request)),
     )
     # **In the booking's own transaction**, so a session cannot be committed
-    # without whatever venue it was going to get. It no-ops unless the session
-    # confirmed — a request that waits for the mentor gets its venue and
-    # reminders at `/accept` — and that guard is inside `on_confirmed`, so
-    # neither confirmation point has to remember it.
-    await on_confirmed(session, session_id, _follow_ups(request), now=now)
+    # without the setup it is owed; the setup itself runs once this has
+    # answered (decision 401). It no-ops unless the session confirmed — a
+    # request that waits for the mentor gets its venue and reminders at
+    # `/accept` — and that guard is inside `on_confirmed`, so neither
+    # confirmation point has to remember it.
+    await on_confirmed(session, session_id, settings=_configured(request))
     row = await get_session_row(session, session_id, user["id"])
     if row is None:  # pragma: no cover - the row was just written in this transaction
         raise NotFoundError(NO_SUCH_SESSION)
@@ -397,9 +393,7 @@ async def moved_session(
 
     The new session is read back as booking reads it, and replayed by key as a
     booking is. The session moved is part of the fingerprint, so one key cannot
-    replay a move of another session. The new venue is provisioned before the
-    old calendar event is released, so a failure while provisioning has
-    cancelled nobody's invite.
+    replay a move of another session.
     """
     reservation = await claim_idempotency_key(
         session,
@@ -445,7 +439,7 @@ async def moved_session(
         response_window=response_window(_configured(request)),
         moved_from={"id": session_id, "mentor_id": old["mentor_id"], "status": old["status"]},
     )
-    await on_confirmed(session, new_id, _follow_ups(request), now=now)
+    await on_confirmed(session, new_id, settings=_configured(request))
     await on_ended(session, session_id, calendar=_calendar(request))
     row = await get_session_row(session, new_id, user["id"])
     if row is None:  # pragma: no cover - the row was just written in this transaction
@@ -558,7 +552,7 @@ def transitions(action: str) -> Callable[..., Awaitable[None]]:
         if action == "accept":
             # The second place a session becomes real: booking covers the
             # offering that confirms itself, this the one that waited.
-            await on_confirmed(session, session_id, _follow_ups(request), now=now)
+            await on_confirmed(session, session_id, settings=_configured(request))
         else:
             # **Every other transition ends the session.** Decline, withdraw
             # and cancel are the three; `accept` is the only one that creates
@@ -629,6 +623,26 @@ def _as_the_caller(row: dict[str, Any], link: str | None, user: dict[str, Any]) 
     return meet_link_for(link, invited) if link is not None else None
 
 
+async def with_way_in(
+    request: Request, session: AsyncSession, session_id: UUID, row: dict[str, Any]
+) -> dict[str, Any]:
+    """The venue row, with its room or Meet made now if it has no link
+    (`make_way_in`, decision 401): nobody at the door is told there is no way in
+    because the setup after the booking has not finished. **Commits**, so the
+    other party is handed the same one."""
+    if row["meeting_url"]:
+        return row
+    needs = session_follow_ups(request)
+    return row | await make_way_in(
+        session,
+        session_id,
+        rooms=needs.rooms,
+        calendar=needs.calendar,
+        app_base_url=needs.app_base_url,
+        now=dt.datetime.now(dt.UTC),
+    )
+
+
 async def _door_for(
     request: Request,
     session: AsyncSession,
@@ -651,17 +665,14 @@ async def _door_for(
     door is the stored URL: a Meet link is on the calendar event, and a custom
     venue is the address the mentor typed.
 
-    **A Meet session may not have its link yet** (#384): it is added at the last
-    reminder, five minutes out, and the join window opens before that. So the
-    first way in adds it, committed so the other party is handed the same Meet.
+    **A session may have no link yet**, and then it is made here
+    (`with_way_in`): a Meet is only added at the last reminder, five minutes out,
+    and the join window opens before that (#384).
     """
+    row = await with_way_in(request, session, session_id, row)
     stored = row["meeting_url"]
     if not stored:
-        # The writer decides whether this venue gets a Meet; any other is
-        # simply left with no way in, as before.
-        link = await add_meet_link(session, session_id, calendar=_calendar(request))
-        await session.commit()
-        return _as_the_caller(row, link, user)
+        return None
     if not presence_decides(row["meeting_provider"], has_room=bool(row["external_room_id"])):
         return _as_the_caller(row, str(stored), user)
     try:
@@ -731,9 +742,15 @@ async def joined_session(
     reasons a Daily URL is minted rather than stored are written down once.
     """
     now = dt.datetime.now(dt.UTC)
-    row = await record_arrival(
-        session, session_id, user["id"], now=now, opens_before=_join_lead(request)
-    )
+    lead = _join_lead(request)
+    row = await record_arrival(session, session_id, user["id"], now=now, opens_before=lead)
+    if not row["meeting_url"]:
+        # **The room is made before the arrival is recorded**, once the caller is
+        # known to be let in: with a room Daily's sighting decides attendance,
+        # without one the press does, and the two must not both apply.
+        await session.rollback()
+        await with_way_in(request, session, session_id, row)
+        row = await record_arrival(session, session_id, user["id"], now=now, opens_before=lead)
     # Committed before the door is minted: the arrival is the thing asked for,
     # and a provider failure afterwards must not take it back.
     await session.commit()

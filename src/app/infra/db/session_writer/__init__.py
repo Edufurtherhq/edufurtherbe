@@ -24,19 +24,19 @@ from app.infra.db.session_writer.booking import (
 from app.infra.db.session_writer.call_reports import clear_camera_report, report_call
 from app.infra.db.session_writer.follow_ups import (
     FollowUps,
-    clear_legacy_venue,
-    confirmation_gaps,
+    follow_ups_for,
     migrated_to_confirm,
     on_confirmed,
     on_ended,
     retry_releases,
+    set_up_session,
 )
 from app.infra.db.session_writer.meet_fallback import (
     MovePlan,
     move_to_meet,
     plan_move_to_meet,
 )
-from app.infra.db.session_writer.meetings import add_meet_link, patch_meet
+from app.infra.db.session_writer.meetings import add_meet_link, make_way_in, patch_meet
 from app.infra.db.session_writer.minutes import measure_minutes
 from app.infra.db.session_writer.reminders import (
     REMINDER_CALLBACK_PATH,
@@ -64,13 +64,13 @@ __all__ = [
     "add_meet_link",
     "book_session",
     "clear_camera_report",
-    "clear_legacy_venue",
     "confirm_presence",
-    "confirmation_gaps",
     "door_row",
     "end_for_move",
     "entry_row",
     "expire_requests",
+    "follow_ups_for",
+    "make_way_in",
     "measure_minutes",
     "migrated_to_confirm",
     "move_to_meet",
@@ -89,6 +89,7 @@ __all__ = [
     "report_call",
     "retry_releases",
     "schedule_session_reminders",
+    "set_up_session",
     "settle_attendance",
     "suggest_time",
     "transition",

@@ -44,7 +44,7 @@ from sqlalchemy import (
     values,
 )
 from sqlalchemy.dialects.postgresql import JSONB, insert
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings, get_settings
 from app.core.errors import ConfigurationError, UpstreamError
@@ -109,7 +109,6 @@ __all__ = [
     "SITE_REQUEST",
     "THANK_YOU_INVITE",
     "collect_queued",
-    "deliver",
     "drain",
     "drain_analytics",
     "drain_emailit_tags",
@@ -122,6 +121,7 @@ __all__ = [
     "enqueue_tag",
     "enqueue_to_inbox",
     "forget_unsent_about",
+    "insert_rows",
     "stop_collecting",
     "tag_lock_key",
     "undelivered",
@@ -235,7 +235,7 @@ async def enqueue(
         and notification in SESSION_PUSHES
     ):
         rows += await _push_rows(session, notification, entity_id, rows, recipient_ids)
-    await _insert(session, rows)
+    await insert_rows(session, rows)
 
 
 async def enqueue_to_inbox(
@@ -244,7 +244,7 @@ async def enqueue_to_inbox(
     """Record that one of the team's inboxes is owed this email. Does not
     commit. No recipient is stored: the drain reads which inbox from what the
     row is about (`_team_email`), so a changed setting reaches a queued row."""
-    await _insert(
+    await insert_rows(
         session,
         [
             {
@@ -279,7 +279,7 @@ async def enqueue_tag(
     payload: dict[str, Any] = {"recipient_id": str(recipient_id), "tag": tag}
     if remove:
         payload["remove"] = True
-    await _insert(
+    await insert_rows(
         session,
         [
             {
@@ -294,7 +294,7 @@ async def enqueue_tag(
     )
 
 
-async def _insert(session: AsyncSession, rows: list[dict[str, Any]]) -> None:
+async def insert_rows(session: AsyncSession, rows: list[dict[str, Any]]) -> None:
     """Write ``rows``, and hand their ids to the request collecting them."""
     statement = insert(OutboxEvent).values(rows)
     # **A reminder queued twice is an identical email a mentor did not need**,
@@ -1305,37 +1305,3 @@ async def _address_for(
             select(User.email).where(User.id == user_id, LIVE if live_only else not_(erased(User)))
         )
     ).scalar_one_or_none()
-
-
-async def deliver(
-    factory: async_sessionmaker[AsyncSession],
-    *,
-    notifier: Any | None,
-    web_push: WebPushPort | None,
-    settings: Settings,
-    ids: Sequence[UUID],
-    audiences: AudiencesPort | None = None,
-) -> None:
-    """Send these rows now, in a session of their own, after the request that
-    queued them has committed and responded: the emails through `notifier`,
-    the pushes through `web_push`, the contact tags through `audiences`, each
-    only when there is one.
-
-    **Only these rows**: anything else pending is the sweep's. A row whose
-    request rolled back never existed, so there is nothing to send. A failure is
-    logged and left pending; the hourly sweep retries it, as it always has.
-    """
-    if not ids:
-        return
-    try:
-        async with factory() as session:
-            now = dt.datetime.now(dt.UTC)
-            if notifier is not None:
-                await drain(session, notifier=notifier, now=now, settings=settings, ids=ids)
-            if web_push is not None:
-                await drain_push(session, web_push=web_push, now=now, ids=ids)
-            if audiences is not None:
-                await drain_emailit_tags(session, audiences=audiences, now=now, ids=ids)
-            await session.commit()
-    except Exception:
-        logger.exception("could not send %d queued message(s) now; the sweep will retry", len(ids))

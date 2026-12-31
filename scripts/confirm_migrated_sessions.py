@@ -5,23 +5,20 @@
     railway run uv run python scripts/confirm_migrated_sessions.py --apply   # confirm
 
 The load writes a confirmed session but none of what a confirmation does, so
-each one is put through `on_confirmed`, the same step a booking or `/accept`
-runs: its own EduFurther video room (or the venue its offering names now), a
-calendar invite to both parties linking the session page, and the four
-reminders. Nothing here decides anything: the selection is
-`migrated_to_confirm` and the steps are `on_confirmed`.
+each one is put through `on_confirmed` and the setup it queues, as a booking or
+`/accept` is: its own EduFurther video room (or the venue its offering names
+now, replacing the mentor's personal room the load left), a calendar invite to
+both parties linking the session page, and the four reminders. Nothing here
+decides anything.
 
 A dry run (the default) lists the sessions by start time and id, nothing else.
 ``--apply`` refuses unless rooms, the calendar, QStash and both public
 addresses are configured, because any missing one would confirm a session with
-no room, no invite or no reminders. Each
-session commits on its own, after its legacy venue (a mentor's personal room,
-reused across sessions) is cleared. The run then names any session left
-without an invite or a room and exits 1. One without an invite is listed again
-by a rerun, which is safe: a room or an event already made is read back rather
-than made twice (decision 400), after a failed commit too. One with an invite
-and no room is fixed by hand. Never delete an invite to have it made again: a
-removed event keeps its id, so every later run would fail for that session.
+no room, no invite or no reminders. Each session is saved, then set up. The run
+names any whose setup did not finish and exits 1; the hourly settlement retries
+those (decision 401), and a rerun is safe too: what was already made is read
+back rather than made twice. Never delete an invite to have it made again: a
+removed event keeps its id, so every later try would fail for that session.
 """
 
 from __future__ import annotations
@@ -29,37 +26,23 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 from functools import partial
-from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.core.config import Settings, get_settings
-from app.domain.notifications import session_reminders_for
-from app.infra.clients.meetings import NullCalendar, NullRooms, calendar_for, rooms_for
-from app.infra.clients.scheduler import NullScheduler, callback_destination, scheduler_for
+from app.infra.clients.meetings import NullCalendar, NullRooms
+from app.infra.clients.scheduler import NullScheduler
 from app.infra.db.engine import create_session_factory
+from app.infra.db.session_setups import drain_setups, unfinished_setups
 from app.infra.db.session_writer import (
-    REMINDER_CALLBACK_PATH,
     FollowUps,
-    clear_legacy_venue,
-    confirmation_gaps,
+    follow_ups_for,
     migrated_to_confirm,
     on_confirmed,
+    set_up_session,
 )
 from app.infra.etl.cli import EXIT_OK, EXIT_REFUSED
 from app.infra.jobs.cli import EngineWork, apply_parser, run_apply_cli
-
-
-def follow_ups_for(settings: Settings) -> FollowUps:
-    """The adapters a confirmation uses, chosen as the API chooses them."""
-    return FollowUps(
-        rooms=rooms_for(settings),
-        calendar=calendar_for(settings),
-        scheduler=scheduler_for(settings),
-        callback_url=callback_destination(settings.public_base_url, REMINDER_CALLBACK_PATH),
-        app_base_url=settings.app_base_url or "",
-        member_sync=settings,
-    )
 
 
 def missing(follow_ups: FollowUps) -> list[str]:
@@ -69,7 +52,7 @@ def missing(follow_ups: FollowUps) -> list[str]:
         gaps.append("DAILY_API_KEY")
     if isinstance(follow_ups.calendar, NullCalendar):
         gaps.append("GOOGLE_OAUTH_CLIENT_ID/SECRET + GOOGLE_CALENDAR_REFRESH_TOKEN")
-    if follow_ups.scheduler is None or isinstance(follow_ups.scheduler, NullScheduler):
+    if isinstance(follow_ups.scheduler, NullScheduler):
         gaps.append("QSTASH_TOKEN")
     if not follow_ups.callback_url:
         gaps.append("PUBLIC_BASE_URL")
@@ -78,7 +61,9 @@ def missing(follow_ups: FollowUps) -> list[str]:
     return gaps
 
 
-async def run(*, apply: bool, engine: AsyncEngine, follow_ups: FollowUps) -> int:
+async def run(
+    *, apply: bool, engine: AsyncEngine, follow_ups: FollowUps, settings: Settings
+) -> int:
     sessions = create_session_factory(engine)
     now = dt.datetime.now(dt.UTC)
     async with sessions() as session:
@@ -89,29 +74,26 @@ async def run(*, apply: bool, engine: AsyncEngine, follow_ups: FollowUps) -> int
     if not apply:
         print("dry run: nothing changed")
         return EXIT_OK
-    short: list[tuple[UUID, str]] = []
-    for session_id, starts_at in due:
-        async with sessions() as session:
-            await clear_legacy_venue(session, session_id, now=now)
-            published = await on_confirmed(session, session_id, follow_ups, now=now)
-            await session.commit()
-        owed = len(session_reminders_for(starts_at, now=now))
-        if published < owed:
-            short.append((session_id, f"{published} of {owed} reminders scheduled"))
+    set_up = partial(set_up_session, follow_ups=follow_ups)
     async with sessions() as session:
-        gaps = await confirmation_gaps(session, [session_id for session_id, _ in due]) + short
-    print(f"confirmed: {len(due)}, incomplete: {len({session_id for session_id, _ in gaps})}")
+        for session_id, _ in due:
+            await on_confirmed(session, session_id, settings=settings)
+            await session.commit()
+            await drain_setups(session, set_up=set_up, entity_id=session_id)
+        gaps = await unfinished_setups(session, [session_id for session_id, _ in due])
+    print(f"confirmed: {len(due)}, incomplete: {len(gaps)}")
     for session_id, gap in gaps:
         print(f"  {session_id}: {gap}")
     return EXIT_REFUSED if gaps else EXIT_OK
 
 
 def start(args: argparse.Namespace) -> EngineWork | int:
-    follow_ups = follow_ups_for(get_settings())
+    settings = get_settings()
+    follow_ups = follow_ups_for(settings)
     if args.apply and (gaps := missing(follow_ups)):
         print(f"refusing: not configured: {', '.join(gaps)}")
         return EXIT_REFUSED
-    return partial(run, apply=args.apply, follow_ups=follow_ups)
+    return partial(run, apply=args.apply, follow_ups=follow_ups, settings=settings)
 
 
 def main() -> int:

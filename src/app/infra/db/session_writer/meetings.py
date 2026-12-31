@@ -1,12 +1,14 @@
-"""The room a confirmed session happens in: provisioning it, and releasing
-it when the session will not happen.
+"""Where a confirmed session is held: deciding it, making what it needs at
+Daily and Google, and releasing that when the session will not happen.
 """
 
 from __future__ import annotations
 
 import asyncio
+import datetime as dt
 import logging
 from enum import StrEnum
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import select, update
@@ -17,6 +19,7 @@ from app.domain.attendance import (
     DOOR_STATUSES,
     JOIN_LEAD_CEILING,
     door_window,
+    session_ends_at,
 )
 from app.domain.emails import calendar_invite_address
 from app.domain.enums import (
@@ -24,16 +27,19 @@ from app.domain.enums import (
     MeetingProvider,
     SessionStatus,
 )
-from app.domain.meetings import plan_for
+from app.domain.meetings import MeetingPlan, plan_for
 from app.domain.messages import session_page_url
 from app.infra.clients.meetings import (
     CalendarAccessRevokedError,
     CalendarPort,
+    NullRooms,
     RoomsPort,
     VenueUnavailableError,
+    event_id,
     room_name,
 )
 from app.infra.db.models.sessions import (
+    FREES_THE_HOUR,
     Session,
 )
 from app.infra.db.models.user import User
@@ -57,93 +63,81 @@ class ReleaseOutcome(StrEnum):
     REVOKED = "revoked"
 
 
-async def provision_meeting(
-    session: AsyncSession,
-    session_id: UUID,
-    *,
-    rooms: RoomsPort,
-    calendar: CalendarPort,
-    app_base_url: str,
-) -> None:
-    """Give a newly confirmed session somewhere to meet. Does not commit.
+async def set_venue(session: AsyncSession, session_id: UUID) -> None:
+    """Fix where a newly confirmed session is held. Does not commit.
 
-    ``app_base_url`` builds the session page the calendar invite links to (#389);
-    empty, and the invite goes out with no link rather than a venue's.
+    **The venue is decided once, with the confirmation** (decision 401): its
+    type and, for a mentor's own link, the address. What a vendor has to make is
+    made after the save, from the type stored here, so a retry an hour later
+    never follows an offering the mentor has since changed.
 
-    **Called at confirmation, which is two places rather than one:** booking, for
-    an offering that auto-confirms, and ``/accept`` for one that does not. The
-    model has always said the link is generated per session at confirmation —
-    *"a static personal room means back-to-back sessions share it and an early
-    joiner walks into the previous one"* — and until now nothing generated it.
-
-    **The provider decides two independent things**, and `plan_for` holds the
-    table because a reader who assumes *needs a room* and *wants a conference*
-    are opposites gets Meet right and Daily wrong. Meet's link is a property of
-    the calendar event; Daily's room is its own object created first; a custom
-    venue is a URL that already exists.
-
-    **A failure here does not fail the booking.** The session exists, the slot is
-    held, and a link can be minted later — where refusing the booking because a
-    third party was slow loses something that cannot be recovered. So the room
-    and calendar calls are attempted and their absence is left as a null column
-    rather than raised, which is also exactly what happens today with the null
-    adapters wired.
+    Whatever the row carried is replaced: the legacy load leaves a mentor's
+    personal room there, reused across sessions. **A room of ours is kept** while
+    the venue still needs one, and otherwise its address goes with it, since
+    nobody can open that without a token.
     """
     row = (
-        (
-            await session.execute(
-                select(
-                    Session.status,
-                    Session.session_type_id,
-                    Session.starts_at,
-                    Session.duration_minutes,
-                    Session.meeting_url,
-                    Session.external_room_id,
-                    Session.mentee_id,
-                    Session.mentor_id,
-                ).where(Session.id == session_id)
+        await session.execute(
+            select(Session.session_type_id, Session.meeting_url, Session.external_room_id).where(
+                Session.id == session_id
             )
         )
-        .mappings()
-        .one_or_none()
-    )
-    if row is None or row["session_type_id"] is None:
+    ).one_or_none()
+    if row is None or row.session_type_id is None:
         return
-    # **The guard lives here, not at the two call sites.** Booking calls this
-    # for every session and only some of them confirm, so a check at the caller
-    # is a check somebody has to remember twice — and the cost of forgetting is
-    # a room minted for a request that may be declined, which on a metered
-    # provider is a room somebody pays for. Caught by a test asserting a pending
-    # request gets nothing, which the first version of this failed.
-    if SessionStatus(row["status"]) is not SessionStatus.CONFIRMED:
-        return
-
-    found = await session.execute(
-        # `LIVE`: a party who has deleted their account is invisible, so their
-        # retained address never reaches Google (Codex on #390).
-        select(User.id, User.email).where(User.id.in_((row["mentee_id"], row["mentor_id"])), LIVE)
-    )
-    emails: dict[UUID, str] = dict(found.tuples().all())
-
-    resolved = await resolve_venue(session, row["session_type_id"])
+    resolved = await resolve_venue(session, row.session_type_id)
     if resolved is None:  # pragma: no cover - the offering was just booked
         return
     provider, custom_url = resolved
     plan = plan_for(provider)
+    keeps_room = plan.needs_room and row.external_room_id == room_name(
+        str(session_id), ConferencingProvider.DAILY
+    )
+    link = custom_url if plan.reuses_a_static_room else None
+    await session.execute(
+        update(Session)
+        .where(Session.id == session_id)
+        .values(
+            meeting_provider=MeetingProvider(str(provider)),
+            meeting_url=row.meeting_url if keeps_room else link,
+            external_room_id=row.external_room_id if keeps_room else None,
+        )
+    )
 
-    meeting_url: str | None = custom_url if plan.reuses_a_static_room else row["meeting_url"]
-    # **A room of ours from an earlier try is kept, or its address is dropped
-    # with it.** A second try whose room call fails must not lose the first's
-    # room; and a venue that needs none must not hand out that room's bare URL,
-    # which nobody can open without a token.
-    external_room_id: str | None = None
-    if row["external_room_id"] == room_name(str(session_id), ConferencingProvider.DAILY):
-        if plan.needs_room:
-            external_room_id = row["external_room_id"]
-        elif not plan.reuses_a_static_room:
-            meeting_url = None
-    external_event_id: str | None = None
 
+def _plan(provider: str | None) -> MeetingPlan | None:
+    """What a session's stored venue needs made. ``None`` for one with no venue
+    yet, or a legacy one outside the plan's enum (`zoom`), which gets nothing."""
+    if provider is None or provider not in ConferencingProvider:
+        return None
+    return plan_for(ConferencingProvider(provider))
+
+
+async def make_room(session: AsyncSession, session_id: UUID, *, rooms: RoomsPort) -> bool:
+    """Make a session's private video room, if it needs one and has none.
+    ``False`` when Daily did not make it. **Commits**, before Daily is called
+    and after: no transaction waits on it.
+
+    **Every provider call here is off the event loop** (#370): it is a blocking
+    HTTP round trip, and on the loop it would hold every other request.
+    """
+    row = (
+        await session.execute(
+            select(
+                Session.status,
+                Session.meeting_provider,
+                Session.external_room_id,
+                Session.starts_at,
+                Session.duration_minutes,
+            ).where(Session.id == session_id)
+        )
+    ).one_or_none()
+    await session.commit()
+    if row is None or row.external_room_id or SessionStatus(row.status) not in DOOR_STATUSES:
+        return True
+    plan = _plan(row.meeting_provider)
+    if plan is None or not plan.needs_room or isinstance(rooms, NullRooms):
+        return True
     # The room is open exactly as long as the door: from the join window opening
     # to the session's end. One definition, so a door is never issued onto a
     # room that has closed or not yet opened.
@@ -154,26 +148,83 @@ async def provision_meeting(
     # the configured lead, so the token decides and a changed setting applies
     # to every session at once.
     opens, closes = door_window(
-        row["starts_at"],
-        int(row["duration_minutes"]),
+        row.starts_at,
+        int(row.duration_minutes),
         opens_before=JOIN_LEAD_CEILING,
         closes_after=CALL_GRACE_CEILING,
     )
-    # **Every provider call off the event loop** (#370): these are blocking
-    # HTTP round trips inside a booking or an accept, and on the loop each one
-    # would hold every other request the worker is serving.
     try:
-        if plan.needs_room:
-            room = await asyncio.to_thread(
-                rooms.create,
-                name=room_name(str(session_id), provider),
-                opens_at=opens,
-                closes_at=closes,
-            )
-            meeting_url, external_room_id = room.url, room.external_id
+        room = await asyncio.to_thread(
+            rooms.create,
+            name=room_name(str(session_id), plan.provider),
+            opens_at=opens,
+            closes_at=closes,
+        )
     except (VenueUnavailableError, NotImplementedError) as exc:
         logger.info("no room for session %s: %s", session_id, exc)
+        return False
+    # Only while it is still held there: a move to Meet meanwhile stands.
+    await session.execute(
+        update(Session)
+        .where(
+            Session.id == session_id,
+            Session.meeting_provider == row.meeting_provider,
+        )
+        .values(meeting_url=room.url, external_room_id=room.external_id)
+    )
+    await session.commit()
+    return True
 
+
+async def make_event(
+    session: AsyncSession,
+    session_id: UUID,
+    *,
+    calendar: CalendarPort,
+    app_base_url: str,
+    now: dt.datetime,
+) -> bool:
+    """Put a confirmed session on both parties' calendars, unless it is there.
+    ``False`` when Google did not. **Commits**, before Google is called and after.
+
+    ``app_base_url`` builds the session page the invite links to (#389); empty,
+    and it goes out with no link rather than a venue's. Nothing is made for a
+    session already over, which would invite both to an hour gone by.
+
+    **A session ended while Google answered loses its event again**: whoever
+    ended it found no event to remove. The id is stored first, so a refused
+    removal is the hourly `retry_releases`' to finish.
+    """
+    row = (
+        await session.execute(
+            select(
+                Session.status,
+                Session.meeting_provider,
+                Session.external_calendar_event_id,
+                Session.starts_at,
+                Session.duration_minutes,
+                Session.mentee_id,
+                Session.mentor_id,
+            ).where(Session.id == session_id)
+        )
+    ).one_or_none()
+    emails: dict[UUID, str] = {}
+    if row is not None:
+        found = await session.execute(
+            # `LIVE`: a party who has deleted their account is invisible, so their
+            # retained address never reaches Google (Codex on #390).
+            select(User.id, User.email).where(User.id.in_((row.mentee_id, row.mentor_id)), LIVE)
+        )
+        emails = dict(found.tuples().all())
+    await session.commit()
+    if (
+        row is None
+        or row.external_calendar_event_id
+        or SessionStatus(row.status) is not SessionStatus.CONFIRMED
+        or _plan(row.meeting_provider) is None
+        or session_ends_at(row.starts_at, int(row.duration_minutes)) <= now
+    ):
+        return True
     try:
         event = await asyncio.to_thread(
             calendar.create_event,
@@ -187,10 +238,10 @@ async def provision_meeting(
             # invited as the account's address, or Meet keeps them waiting.
             attendee_emails=tuple(
                 calendar_invite_address(address) if address else ""
-                for address in (emails.get(row["mentee_id"]), emails.get(row["mentor_id"]))
+                for address in (emails.get(row.mentee_id), emails.get(row.mentor_id))
             ),
-            starts_at=row["starts_at"],
-            duration_minutes=int(row["duration_minutes"]),
+            starts_at=row.starts_at,
+            duration_minutes=int(row.duration_minutes),
             summary="EduFurther session",
             # **The session page, never the venue** (#389): the page the emails
             # link to, where Join is pressed and recorded. A Daily room's URL
@@ -199,30 +250,82 @@ async def provision_meeting(
         )
     except (VenueUnavailableError, NotImplementedError) as exc:
         logger.info("no calendar event for session %s: %s", session_id, exc)
-        event = None
-
-    if event is not None:
-        # A Meet session has no link yet: it is patched onto this event at the
-        # last reminder, or at the first press of Join (#384, `add_meet_link`).
-        external_event_id = event.external_id
-
-    await session.execute(
+        return False
+    if event is None:  # No calendar configured: nothing to retry.
+        return True
+    # A Meet session has no link yet: it is patched onto this event at the last
+    # reminder, or at the first press of Join (#384, `add_meet_link`).
+    status = await session.scalar(
         update(Session)
         .where(Session.id == session_id)
-        .values(
-            meeting_provider=MeetingProvider(str(provider)),
-            meeting_url=meeting_url,
-            external_room_id=external_room_id,
-            external_calendar_event_id=external_event_id,
-        )
+        .values(external_calendar_event_id=event.external_id)
+        .returning(Session.status)
     )
+    await session.commit()
+    if status in FREES_THE_HOUR:
+        await release_meeting(session, session_id, calendar=calendar)
+        await session.commit()
+    return True
+
+
+async def withdraw_event(
+    session: AsyncSession, session_id: UUID, *, calendar: CalendarPort
+) -> bool:
+    """Remove an ended session's event whose making was never recorded: Google
+    made it, the answer was lost, and whoever ended the session found no id to
+    release. Its id is the session's own (`event_id`), and one that never existed
+    counts as removed. ``False`` when Google refused. **Commits.**"""
+    stored = await session.scalar(
+        select(Session.external_calendar_event_id).where(Session.id == session_id)
+    )
+    await session.commit()
+    if stored:  # `release_meeting` and its hourly retry know this one.
+        return True
+    try:
+        await asyncio.to_thread(calendar.cancel_event, event_id(str(session_id)))
+    except (VenueUnavailableError, NotImplementedError) as exc:
+        logger.info("calendar event for session %s not withdrawn: %s", session_id, exc)
+        return False
+    return True
+
+
+async def make_way_in(
+    session: AsyncSession,
+    session_id: UUID,
+    *,
+    rooms: RoomsPort,
+    calendar: CalendarPort,
+    app_base_url: str,
+    now: dt.datetime,
+) -> dict[str, Any]:
+    """Make now what a session with no link still lacks, for a party at its door:
+    the Daily room, or the Meet and the event it hangs on. **Commits.** Returns
+    the session's ``meeting_url`` and ``external_room_id`` as they stand.
+
+    The setup after a booking normally made them already (decision 401); this is
+    for the party who arrives first, or after it failed.
+    """
+    await make_room(session, session_id, rooms=rooms)
+    provider = await session.scalar(
+        select(Session.meeting_provider).where(Session.id == session_id)
+    )
+    if (plan := _plan(provider)) is not None and plan.wants_conference:
+        await make_event(session, session_id, calendar=calendar, app_base_url=app_base_url, now=now)
+        await add_meet_link(session, session_id, calendar=calendar)
+    venue = await session.execute(
+        select(Session.meeting_url, Session.external_room_id).where(Session.id == session_id)
+    )
+    found = dict(venue.mappings().one())
+    await session.commit()
+    return found
 
 
 async def add_meet_link(
     session: AsyncSession, session_id: UUID, *, calendar: CalendarPort
 ) -> str | None:
     """Patch the Meet onto a session's calendar event, and store its link (#384).
-    Returns the session's link, or ``None`` if it has none. Does not commit.
+    Returns the session's link, or ``None`` if it has none. **Commits**, before
+    Google is called and after.
 
     **Late, on purpose.** The event is made with no conference, so until now
     the only way in was the session page, where pressing Join is recorded. Called
@@ -252,13 +355,9 @@ async def add_meet_link(
         .mappings()
         .one_or_none()
     )
-    # `plan_for` says which venue Google makes the conference for. A provider
-    # outside the plan's enum (a legacy `zoom` session) gets nothing.
-    if (
-        row is None
-        or row["meeting_provider"] not in ConferencingProvider
-        or not plan_for(ConferencingProvider(row["meeting_provider"])).wants_conference
-    ):
+    await session.commit()
+    # The plan says which venue Google makes the conference for.
+    if row is None or (plan := _plan(row["meeting_provider"])) is None or not plan.wants_conference:
         return None
     if row["meeting_url"]:
         return str(row["meeting_url"])
@@ -278,6 +377,7 @@ async def add_meet_link(
         .where(Session.id == session_id, Session.meeting_url.is_(None))
         .values(meeting_url=link)
     )
+    await session.commit()
     return await _stored_link(session, session_id)
 
 
@@ -304,8 +404,8 @@ async def release_meeting(
 ) -> ReleaseOutcome:
     """Remove the calendar event a session no longer needs. Does not commit.
 
-    **The partner fix to `provision_meeting`, and it was missing.**
-    `external_calendar_event_id` was written by provisioning and read by
+    **The partner of `make_event`, and it was missing.**
+    `external_calendar_event_id` was written when the event was made and read by
     nobody — harmless while no event was ever created, and a live defect the
     moment one is: a cancelled session would leave a meeting sitting in both
     parties' calendars forever, with an invitation nobody withdrew.

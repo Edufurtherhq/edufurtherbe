@@ -432,6 +432,9 @@ async def settle_attendance(
     #    press recorded by the code before #382, during a rolling deploy,
     #    left `attended` with no sighting; settling on it would call a session
     #    nobody entered `completed`.
+    #    **But not one who pressed Join while there was no room to be seen in**
+    #    (`attended` with no press counted, decision 401), though one was made
+    #    for whoever came after.
     unseen = (
         select(Session.id)
         .where(
@@ -447,7 +450,10 @@ async def settle_attendance(
         update(SessionParticipant)
         .where(
             SessionParticipant.session_id.in_(due),
-            or_(SessionParticipant.attendance_status == AttendanceStatus.PENDING, unseen),
+            or_(
+                SessionParticipant.attendance_status == AttendanceStatus.PENDING,
+                and_(unseen, SessionParticipant.entry_attempts > 0),
+            ),
         )
         .values(attendance_status=AttendanceStatus.NO_SHOW)
     )

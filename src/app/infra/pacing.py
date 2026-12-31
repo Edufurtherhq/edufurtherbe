@@ -43,9 +43,10 @@ class Deadline:
         left = self.at - self.clock()
         return left > 0 and left >= seconds
 
-    def stops(self, step: str) -> bool:
-        """Whether ``step`` must stop before its next row, logged when so."""
-        if self.allows(ROW_ALLOWANCE_SECONDS):
+    def stops(self, step: str, seconds: float = ROW_ALLOWANCE_SECONDS) -> bool:
+        """Whether ``step`` must stop before its next row, which may take
+        ``seconds``; logged when so."""
+        if self.allows(seconds):
             return False
         logger.info("%s stopped at the job's time budget", step)
         return True

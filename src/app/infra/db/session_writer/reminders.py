@@ -45,31 +45,25 @@ def schedule_session_reminders(
     session_id: UUID,
     starts_at: dt.datetime,
     *,
-    scheduler: SchedulerPort | None,
+    scheduler: SchedulerPort,
     callback_url: str,
     now: dt.datetime,
 ) -> int:
     """Publish the nudges for a session that is now real. Returns how many.
 
-    **Called from both confirmation points, because there are two.** An
-    auto-confirming offering is real at booking; one that waits is real at
-    `/accept`. Scheduling only at booking would leave every
-    confirmation-required session silently unreminded, and scheduling for a
-    *pending* request would tell both parties their session is tomorrow when
-    nobody has agreed to it yet.
+    Called by `set_up_session`, after the confirmation is saved, and by the
+    operator script that publishes them again. Never for a *pending* request,
+    which would tell both parties their session is tomorrow when nobody has
+    agreed to it yet.
 
-    **A scheduling failure does not fail the thing that caused it**, for the
-    reason booking already gives: the session exists and holds its slot, and the
-    parties are simply not nudged. Refusing a confirmation because a scheduler
-    was slow would lose something unrecoverable to protect something that is
-    not.
+    **A refusal is logged and the rest go on**: the caller compares the count
+    with what was owed, and a setup that fell short is tried again (decision
+    401).
 
     Not a coroutine: it touches no database, and its callers run it in a thread
-    (#370), one hop for all four QStash calls. It is here rather than in `domain`
-    because publishing is I/O, and here rather than in the route because both
-    call sites would otherwise have to remember the same four arguments.
+    (#370), one hop for all four QStash calls.
     """
-    if scheduler is None or not callback_url:
+    if not callback_url:
         return 0
     published = 0
     for reminder, at in session_reminders_for(starts_at, now=now):

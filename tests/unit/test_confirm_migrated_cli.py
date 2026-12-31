@@ -10,7 +10,6 @@ import pytest
 from scripts import confirm_migrated_sessions as cli
 from tests.script_fakes import no_database, patch_engine
 
-from app.core.config import Settings
 from app.infra.clients.meetings import NullCalendar, NullRooms
 from app.infra.clients.scheduler import NullScheduler
 from app.infra.db.session_writer import FollowUps
@@ -27,7 +26,6 @@ def wired(**changes: Any) -> FollowUps:
         "scheduler": Real(),
         "callback_url": "https://api.example.test/api/v1/callbacks/reminders",
         "app_base_url": "https://app.example.test",
-        "member_sync": Settings(_env_file=None),
     } | changes
     return FollowUps(**values)
 
@@ -42,7 +40,6 @@ def test_nothing_is_missing_when_all_is_configured() -> None:
         ({"rooms": NullRooms()}, "DAILY_API_KEY"),
         ({"calendar": NullCalendar()}, "GOOGLE_CALENDAR_REFRESH_TOKEN"),
         ({"scheduler": NullScheduler()}, "QSTASH_TOKEN"),
-        ({"scheduler": None}, "QSTASH_TOKEN"),
         ({"callback_url": None}, "PUBLIC_BASE_URL"),
         ({"app_base_url": ""}, "APP_BASE_URL"),
     ],

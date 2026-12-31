@@ -168,7 +168,7 @@ key rule.
   null on every row — so the claim that a provider "joins the vocabulary once
   something can produce a joinable session" is a plan rather than a mechanism.
 - **The consumer arrived two releases later.** When this landed, nothing read the
-  resolution to *do* anything; `provision_meeting` now does, and its adapters are
+  resolution to *do* anything; `set_venue` now does, and its adapters are
   stubs. So the resolution is tested and what it resolves *to* is not yet
   reachable.
 

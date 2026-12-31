@@ -586,17 +586,19 @@ async def test_an_unconfigured_provider_waits_like_an_unreachable_one(
 async def test_an_attended_row_with_no_sighting_does_not_count_for_a_daily_session(
     api_client: httpx.AsyncClient, db_engine: AsyncEngine
 ) -> None:
-    """**Presence decides, whatever the row says.** A press recorded by the old
-    code during a rolling deploy left `attended` with no `in_room_at`; settling
-    on that would call a session nobody entered `completed`. The records are
-    checked for it, and without a sighting it is a no-show."""
+    """**Presence decides, whatever the row says**, for a party who pressed Join
+    with a room to enter: settling on `attended` with no `in_room_at` would call
+    a session nobody entered `completed`. The records are checked for it, and
+    without a sighting it is a no-show. (A press made while there was no room
+    counts none and stands: decision 401, `test_booking_saves_first`.)"""
     setup = await a_mentor_on(db_engine, "rec-old-press", "daily")
     session = await started(db_engine, api_client, setup, minutes_ago=20)
     async with db_engine.begin() as conn:
         await conn.execute(
             text(
                 "UPDATE session_participants SET attendance_status = 'attended', "
-                "joined_at = now() WHERE session_id = :i"
+                "joined_at = now(), entry_attempts = 1, entry_pending_since = now() "
+                "WHERE session_id = :i"
             ),
             {"i": session["id"]},
         )

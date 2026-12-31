@@ -10,22 +10,29 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from tests.integration.helpers.qstash import BASE
+
 from app.infra.clients.meetings import (
     CalendarAccessRevokedError,
     CalendarEvent,
     MeetingRoom,
     VenueUnavailableError,
 )
+from app.infra.db.session_writer import REMINDER_CALLBACK_PATH, FollowUps
 
 
 @dataclass
 class FakeRooms:
     """Records what it was asked to make."""
 
+    #: Set to make `create` fail the way Daily can, after recording the call.
+    refuses_create: bool = False
     calls: list[dict[str, Any]] = field(default_factory=list)
 
     def create(self, *, name: str, opens_at: dt.datetime, closes_at: dt.datetime) -> MeetingRoom:
         self.calls.append({"name": name, "opens_at": opens_at, "closes_at": closes_at})
+        if self.refuses_create:
+            raise VenueUnavailableError("daily is down")
         return MeetingRoom(url="https://ef.daily.co/room", external_id="room-1")
 
 
@@ -105,3 +112,14 @@ class FakeDoor(FakeRooms):
     def token_for(self, **kwargs: Any) -> str:
         self.tokens.append(kwargs)
         return "minted-token"
+
+
+def fake_follow_ups(rooms: Any, calendar: Any, scheduler: Any) -> FollowUps:
+    """What a setup uses, on fakes: an address to call back to and to link."""
+    return FollowUps(
+        rooms=rooms,
+        calendar=calendar,
+        scheduler=scheduler,
+        callback_url=f"{BASE}{REMINDER_CALLBACK_PATH}",
+        app_base_url="https://app.example.test",
+    )
