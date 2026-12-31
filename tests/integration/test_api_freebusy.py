@@ -4,7 +4,7 @@
 subtracted**, and that is the design: a commitment is a commitment whether this
 platform booked it or Google merely knows about it. So the assertions here are
 about the *seam* — that the read happens at all, that it happens once, that it
-happens again inside the booking transaction, and that failing it costs nothing.
+happens again just before a booking is written, and that failing it costs nothing.
 
 **Failing open is asserted as hard as failing correctly.** ADR 0004 calls
 free/busy advisory and says it "must never be treated as the mechanism that
@@ -22,8 +22,9 @@ from uuid import UUID
 import httpx
 import pytest
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from tests.integration.factories import token_for
+from tests.integration.helpers.api_booking import a_mentee, body, key
 from tests.integration.helpers.api_freebusy import (
     DAY,
     KEY,
@@ -34,12 +35,16 @@ from tests.integration.helpers.api_freebusy import (
     connect_calendar,
     read_slots,
 )
+from tests.integration.helpers.api_response_deadline import a_request
+from tests.integration.helpers.api_session_move import a_booking, move
+from tests.integration.helpers.api_session_suggestions import another_slot, end_with_suggestion
 from tests.integration.helpers.api_slots import at, make_mentor
 from tests.off_the_loop import guarded
 
 from app.domain.availability import UtcInterval
 from app.infra.clients.meetings import CalendarAccessRevokedError, VenueUnavailableError
-from conftest import bearer
+from app.infra.db.slot_store import offered_slot, read_ahead
+from conftest import PLATFORM_WINDOW, bearer
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
 
@@ -58,9 +63,6 @@ def wire(client: httpx.AsyncClient, google: FakeGoogle | None) -> None:
             client_secret="gcs",  # noqa: S106
             key=KEY,
             reader=guarded("free/busy reader", google),
-            # The app's own factory, which the test bound to its disposable
-            # database — so the dead-grant write lands where the assertions look.
-            session_factory=app.state.session_factory,
         )
     )
 
@@ -267,7 +269,7 @@ async def test_the_mentor_can_see_why_it_stopped(
 async def test_booking_over_a_google_conflict_is_refused(
     api_client: httpx.AsyncClient, db_engine: AsyncEngine
 ) -> None:
-    """**Checked inside the booking transaction, not only at slot render.**
+    """**Read again for the booking, not only at slot render.**
 
     Free/busy is eventually consistent, so a grid built seconds ago can miss a
     conflict written since. This is the last look before the write, and it comes
@@ -296,6 +298,96 @@ async def test_booking_a_free_instant_still_works(
     response = await book_at(api_client, session_type, mentee_auth, at(DAY, "08:00"))
 
     assert response.status_code == 201, response.text
+
+
+async def test_the_early_read_covers_what_the_booking_check_asks(db_engine: AsyncEngine) -> None:
+    """Narrower, and a commitment outside it would be booked over unseen."""
+    mentor, session_type = await make_mentor(db_engine, "fb-span", notice=0)
+    asked: list[tuple[dt.datetime, dt.datetime]] = []
+
+    class Noting:
+        async def busy(
+            self, _s: AsyncSession, _u: UUID, start: dt.datetime, end: dt.datetime
+        ) -> tuple[UtcInterval, ...]:
+            asked.append((start, end))
+            return ()
+
+    async with AsyncSession(db_engine) as session:
+        await read_ahead(session, Noting(), mentor, at(DAY, "08:45"))
+        await offered_slot(
+            session,
+            mentor,
+            session_type,
+            at(DAY, "08:45"),
+            now=dt.datetime.now(dt.UTC),
+            window=PLATFORM_WINDOW,
+            external_busy=Noting(),
+        )
+
+    assert len(asked) == 2
+    assert asked[0] == asked[1]
+
+
+def an_hour_from(starts_at: str) -> FakeGoogle:
+    """A calendar with something in it at this time, and nothing else."""
+    start = dt.datetime.fromisoformat(starts_at)
+    return FakeGoogle(busy=(UtcInterval(start, start + dt.timedelta(hours=1)),))
+
+
+async def test_moving_over_a_google_conflict_is_refused_and_moves_nothing(
+    api_client: httpx.AsyncClient, db_engine: AsyncEngine
+) -> None:
+    booking = await a_booking(api_client, db_engine, "fb-move")
+    await connect_calendar(db_engine, booking["mentor"])
+    wire(api_client, an_hour_from(booking["starts"][2]))
+
+    refused = await move(api_client, booking, booking["starts"][2])
+
+    assert refused.status_code == 422, refused.text
+    kept = await api_client.get(f"/api/v1/sessions/{booking['id']}", headers=booking["headers"])
+    assert kept.json()["status"] == "confirmed"
+
+
+async def test_nobody_elses_request_reaches_a_mentors_calendar(
+    api_client: httpx.AsyncClient, db_engine: AsyncEngine
+) -> None:
+    """Asked before the booking or move is judged, so it is scoped itself: how
+    long the refusal took would say whose calendar is connected."""
+    booking = await a_booking(api_client, db_engine, "fb-stranger")
+    await connect_calendar(db_engine, booking["mentor"])
+    _, stranger = await a_mentee(db_engine, "fb-stranger-other")
+    google = FakeGoogle()
+    wire(api_client, google)
+
+    moved = await move(api_client, booking, booking["starts"][2], headers=stranger)
+    async with db_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE session_types SET is_active = false WHERE id = :i"),
+            {"i": booking["session_type"]},
+        )
+    booked = await api_client.post(
+        "/api/v1/sessions",
+        json=body(booking["session_type"], booking["starts"][1]),
+        headers=stranger | key(),
+    )
+
+    assert (moved.status_code, booked.status_code) == (404, 404)
+    assert google.calls == []
+
+
+async def test_offering_a_time_over_a_google_conflict_is_refused(
+    api_client: httpx.AsyncClient, db_engine: AsyncEngine
+) -> None:
+    request = await a_request(db_engine, api_client, "fb-offer")
+    at_ = await another_slot(api_client, request)
+    await connect_calendar(db_engine, request["mentor_id"])
+    wire(api_client, an_hour_from(at_))
+
+    refused = await end_with_suggestion(api_client, request, "decline", at_)
+
+    assert refused.status_code == 422, refused.text
+    kept = await api_client.get(f"/api/v1/sessions/{request['id']}", headers=request["mentee"])
+    assert kept.json()["status"] == "pending_mentor_approval"
 
 
 async def test_an_outage_does_not_stop_a_booking(

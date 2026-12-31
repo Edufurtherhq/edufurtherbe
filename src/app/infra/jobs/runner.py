@@ -485,10 +485,8 @@ class RuntimeJobs:
                     session,
                     max_age=dt.timedelta(minutes=self.settings.next_available_max_age_minutes),
                     window=booking_window(self.settings),
-                    # No factory on a dry run: the reader then records a dead
-                    # grant in this session, which the dry run rolls back.
                     reader=free_busy_reader(
-                        self.settings, None if dry_run else factory, fail_open=False
+                        self.settings, records_failures=not dry_run, fail_open=False
                     ),
                     dry_run=dry_run,
                 )

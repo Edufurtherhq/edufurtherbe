@@ -27,7 +27,6 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import logging
-from typing import Any
 from uuid import UUID
 
 from sqlalchemy import func, insert, select
@@ -46,7 +45,7 @@ from app.infra.db.holds import active_hold, lock_mentor_slots
 from app.infra.db.models.sessions import Session
 from app.infra.db.models.suggestions import SessionSuggestion
 from app.infra.db.outbox import enqueue
-from app.infra.db.slot_store import offered_slot
+from app.infra.db.slot_store import ReadAhead, offered_slot
 
 logger = logging.getLogger(__name__)
 
@@ -70,7 +69,7 @@ async def suggest_time(
     reason_text: str | None,
     now: dt.datetime,
     window: BookingWindow,
-    external_busy: Any = None,
+    busy_elsewhere: ReadAhead | None = None,
     scheduler: SchedulerPort | None = None,
     callback_url: str | None = None,
 ) -> UUID:
@@ -111,7 +110,7 @@ async def suggest_time(
         starts_at,
         now=now,
         window=window,
-        external_busy=external_busy,
+        external_busy=busy_elsewhere,
     )
     if slot is None:
         raise _refuse("that time is not available — re-read your slots")

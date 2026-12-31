@@ -271,7 +271,7 @@ async def refresh_next_available(
     against the run's start.
 
     **Commits per mentor.** A dry run computes the same set, writes nothing,
-    and rolls back; the reader it is given must not commit on its own.
+    and its reader records nothing.
     """
     run_clock = now or (await session.execute(select(func.clock_timestamp()))).scalar_one()
     due_query = (

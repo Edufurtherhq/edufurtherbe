@@ -20,6 +20,7 @@ from app.infra.db.session_writer.attendance import (
 from app.infra.db.session_writer.booking import (
     DOUBLE_BOOKED,
     book_session,
+    mentor_to_book_with,
 )
 from app.infra.db.session_writer.call_reports import clear_camera_report, report_call
 from app.infra.db.session_writer.follow_ups import (
@@ -53,6 +54,7 @@ from app.infra.db.session_writer.suggestions import (
 from app.infra.db.session_writer.transitions import (
     end_for_move,
     expire_requests,
+    mentor_to_move_with,
     transition,
 )
 
@@ -72,6 +74,8 @@ __all__ = [
     "follow_ups_for",
     "make_way_in",
     "measure_minutes",
+    "mentor_to_book_with",
+    "mentor_to_move_with",
     "migrated_to_confirm",
     "move_to_meet",
     "observe_departure",

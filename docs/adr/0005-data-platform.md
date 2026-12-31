@@ -180,7 +180,8 @@ minute could ask for 30 or more. The budget is now stated:
   `Retry-After`, which QStash would take over its own, longer schedule.
 - **One request, one connection.** Holding one while waiting for a second is how
   a small pool stops altogether. A preview hands its connection back first
-  (`_own_transaction`); recording a dead calendar grant gives up when none is free.
+  (`_own_transaction`); a dead calendar grant is recorded on
+  the connection the caller already has.
 - **The budget is per process.** The service runs one. A second replica, or a
   deploy that overlaps the old process with the new, doubles it for that long:
   idle connections (6 a process) fit twice, bursts do not.
