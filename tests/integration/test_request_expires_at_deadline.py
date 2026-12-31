@@ -22,6 +22,7 @@ from tests.integration.helpers.api_reminder_callback import (
     believing_client,
     fire,
 )
+from tests.integration.helpers.api_response_deadline import make_overdue
 from tests.integration.helpers.api_session_reminders import wire
 
 from app.domain.sessions import EXPIRY_GRACE, EXPIRY_KIND
@@ -51,14 +52,6 @@ async def row(engine: AsyncEngine, session_id: str) -> dict[str, Any]:
     return dict(found)
 
 
-async def past_deadline(engine: AsyncEngine, session_id: str) -> None:
-    async with engine.begin() as conn:
-        await conn.execute(
-            text("UPDATE sessions SET respond_by = now() - interval '1 minute' WHERE id = :i"),
-            {"i": session_id},
-        )
-
-
 async def test_booking_a_request_schedules_its_expiry_just_past_the_deadline(
     api_client: httpx.AsyncClient, db_engine: AsyncEngine
 ) -> None:
@@ -76,7 +69,7 @@ async def test_booking_a_request_schedules_its_expiry_just_past_the_deadline(
 async def test_the_expiry_callback_expires_a_lapsed_request(db_engine: AsyncEngine) -> None:
     async with believing_client(db_engine) as client:
         request = await a_pending_request(db_engine, client, "exp-fire")
-        await past_deadline(db_engine, request["id"])
+        await make_overdue(db_engine, request["id"])
 
         fired = await fire(client, request["id"], kind=EXPIRY_KIND)
 
@@ -99,7 +92,7 @@ async def test_an_early_or_late_callback_changes_nothing(db_engine: AsyncEngine)
             f"/api/v1/sessions/{answered['id']}/accept", headers=answered["mentor_headers"]
         )
         assert accepted.status_code == 200, accepted.text
-        await past_deadline(db_engine, answered["id"])
+        await make_overdue(db_engine, answered["id"])
 
         early = await fire(client, waiting["id"], kind=EXPIRY_KIND)
         late = await fire(client, answered["id"], kind=EXPIRY_KIND)
@@ -121,7 +114,7 @@ async def test_firing_twice_expires_once(db_engine: AsyncEngine) -> None:
     """QStash may deliver twice: one event, one refund, one email."""
     async with believing_client(db_engine) as client:
         request = await a_pending_request(db_engine, client, "exp-twice")
-        await past_deadline(db_engine, request["id"])
+        await make_overdue(db_engine, request["id"])
 
         await fire(client, request["id"], kind=EXPIRY_KIND)
         await fire(client, request["id"], kind=EXPIRY_KIND)
@@ -136,8 +129,8 @@ async def test_the_expiry_only_touches_its_own_request(db_engine: AsyncEngine) -
     async with believing_client(db_engine) as client:
         named = await a_pending_request(db_engine, client, "exp-named")
         other = await a_pending_request(db_engine, client, "exp-other")
-        await past_deadline(db_engine, named["id"])
-        await past_deadline(db_engine, other["id"])
+        await make_overdue(db_engine, named["id"])
+        await make_overdue(db_engine, other["id"])
 
         await fire(client, named["id"], kind=EXPIRY_KIND)
 

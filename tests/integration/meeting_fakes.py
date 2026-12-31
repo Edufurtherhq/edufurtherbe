@@ -48,9 +48,8 @@ class FakeCalendar:
     refuses: bool = False
     #: Set to make `create_event` fail the way Google can.
     refuses_create: bool = False
-    #: Makes `cancel_event` fail the way Google can: `True` for every event,
-    #: or the ids it refuses.
-    refuses_cancel: bool | frozenset[str] = False
+    #: Makes `cancel_event` fail the way Google can.
+    refuses_cancel: bool = False
     #: Makes `cancel_event` fail as a dead platform grant does.
     revoked: bool = False
     calls: list[dict[str, Any]] = field(default_factory=list)
@@ -90,9 +89,7 @@ class FakeCalendar:
         self.asked_to_cancel.append(external_id)
         if self.revoked:
             raise CalendarAccessRevokedError("invalid_grant")
-        if self.refuses_cancel is True or (
-            isinstance(self.refuses_cancel, frozenset) and external_id in self.refuses_cancel
-        ):
+        if self.refuses_cancel:
             raise VenueUnavailableError("google is down")
         self.cancelled.append(external_id)
 

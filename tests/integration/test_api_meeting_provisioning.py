@@ -689,30 +689,6 @@ async def test_accepting_creates_rather_than_removes(
     assert (await venue_of(db_engine, session["id"]))["external_calendar_event_id"] == "event-1"
 
 
-async def test_a_session_with_no_event_asks_nothing(
-    api_client: httpx.AsyncClient, db_engine: AsyncEngine
-) -> None:
-    """Most sessions today, since no calendar is configured. Calling the
-    provider with a null id would be a request that can only fail."""
-    calendar = FakeCalendar()
-    app = api_client._transport.app  # type: ignore[attr-defined]
-    app.state.meeting_rooms = FakeRooms()
-    app.state.calendar = calendar
-    setup = await a_mentor_on(db_engine, "rel-none", "daily")
-    session = await book(api_client, setup)
-    async with db_engine.begin() as conn:
-        await conn.execute(
-            text("UPDATE sessions SET external_calendar_event_id = NULL WHERE id = :i"),
-            {"i": session["id"]},
-        )
-
-    await api_client.post(
-        f"/api/v1/sessions/{session['id']}/cancel", headers=setup["mentee_headers"], json=A_REASON
-    )
-
-    assert calendar.cancelled == []
-
-
 async def test_a_provider_that_refuses_leaves_the_id_in_place(
     api_client: httpx.AsyncClient, db_engine: AsyncEngine
 ) -> None:

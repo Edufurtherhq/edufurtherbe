@@ -21,7 +21,7 @@ from uuid import uuid4
 import httpx
 import pytest
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncEngine
 from tests.integration.helpers.api_response_deadline import (
     a_request,
     make_overdue,
@@ -29,7 +29,6 @@ from tests.integration.helpers.api_response_deadline import (
 )
 from tests.integration.helpers.api_session_door import status_of
 
-from app.infra.db.session_writer import expire_requests
 from conftest import add_user, api_token, bearer, fund_by_auth
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio]
@@ -320,28 +319,3 @@ async def test_the_freed_slot_can_be_booked_by_somebody_else(
     )
 
     assert rebooked.status_code == 201, rebooked.text
-
-
-async def test_an_expired_request_leaves_no_calendar_event(
-    api_client: httpx.AsyncClient, db_engine: AsyncEngine
-) -> None:
-    """The sweep releases what it ends, like every other ending. No path gives a
-    pending request an event today, so the event is seeded: this pins the
-    sweep's release, which nothing tested before, for whichever path first
-    gives a pending request an invite."""
-    from tests.integration.meeting_fakes import FakeCalendar
-
-    request = await a_request(db_engine, api_client, "rb-event")
-    await make_overdue(db_engine, request["id"])
-    async with db_engine.begin() as conn:
-        await conn.execute(
-            text("UPDATE sessions SET external_calendar_event_id = 'evt-9' WHERE id = :i"),
-            {"i": request["id"]},
-        )
-    calendar = FakeCalendar()
-
-    async with async_sessionmaker(db_engine, expire_on_commit=False)() as session:
-        assert await expire_requests(session, now=dt.datetime.now(dt.UTC), calendar=calendar) == 1
-        await session.commit()
-
-    assert calendar.cancelled == ["evt-9"]

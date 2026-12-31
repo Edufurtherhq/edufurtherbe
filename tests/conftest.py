@@ -1519,11 +1519,13 @@ def outbound_calls_stay_off_the_loop(monkeypatch: pytest.MonkeyPatch) -> None:
     in `tests/off_the_loop.py`.
     """
     from starlette.datastructures import State
-    from tests.off_the_loop import ADAPTER_SEAMS, guarded
+    from tests.off_the_loop import ADAPTER_SEAMS, guarded, watched
 
     plain = State.__setattr__
 
     def guarding(self: State, key: str, value: Any) -> None:
+        if key == "session_factory":
+            value = watched(value)
         plain(self, key, guarded(key, value) if key in ADAPTER_SEAMS else value)
 
     monkeypatch.setattr(State, "__setattr__", guarding)

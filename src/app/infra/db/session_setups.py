@@ -1,8 +1,10 @@
-"""What a confirmed session is owed after it is saved: its room, its calendar
-invite and its reminders, queued as one outbox row (decision 401).
+"""What a session is owed from Daily, Google and QStash once its change is saved,
+queued as one outbox row (decisions 401, 402): a confirmed one its room, invite
+and reminders, a request its deadline's callbacks, an ended one the removal of
+its invite.
 
-The row commits with the confirmation, so a saved session is always set up and
-one that rolled back never is. It is tried as soon as the request has answered,
+The row commits with the change, so a saved one is always followed up and one
+that rolled back never is. It is tried as soon as the request has answered,
 and then hourly by the settlement until it is done or the session is over.
 """
 
@@ -14,15 +16,16 @@ from collections.abc import Sequence
 from typing import Protocol
 from uuid import UUID
 
-from sqlalchemy import func, or_, select, true, update
+from sqlalchemy import ColumnElement, and_, func, or_, select, true, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.notifications import Channel
 from app.infra.db.models.platform import OutboxEvent
+from app.infra.db.models.sessions import FREES_THE_HOUR, Session
 from app.infra.db.outbox import BATCH, ERROR_CHARS, insert_rows
 from app.infra.pacing import NO_DEADLINE, Deadline
 
-__all__ = ["SetUp", "drain_setups", "enqueue_setup", "unfinished_setups"]
+__all__ = ["SetUp", "drain_setups", "enqueue_setup", "unfinished_setup", "unfinished_setups"]
 
 logger = logging.getLogger(__name__)
 
@@ -42,8 +45,13 @@ TRIES_BEFORE_ERROR = 5
 SETUP_SECONDS = 90.0
 
 
+def unfinished_setup() -> ColumnElement[bool]:
+    """A queued setup still to be made, or tried again."""
+    return and_(OutboxEvent.destination == Channel.SESSION_SETUP, OutboxEvent.status == "pending")
+
+
 async def enqueue_setup(session: AsyncSession, session_id: UUID) -> None:
-    """Queue a confirmed session's setup. Does not commit.
+    """Queue what a session is owed now. Does not commit.
 
     **In place of one still unfinished**, so a session is tried once an hour
     however often it was queued. Replaced, not kept: a drain already working on
@@ -51,11 +59,7 @@ async def enqueue_setup(session: AsyncSession, session_id: UUID) -> None:
     """
     await session.execute(
         update(OutboxEvent)
-        .where(
-            OutboxEvent.entity_id == session_id,
-            OutboxEvent.destination == Channel.SESSION_SETUP,
-            OutboxEvent.status == "pending",
-        )
+        .where(OutboxEvent.entity_id == session_id, unfinished_setup())
         .values(status="skipped", error_detail="queued again")
     )
     await insert_rows(
@@ -74,7 +78,7 @@ async def enqueue_setup(session: AsyncSession, session_id: UUID) -> None:
 
 class SetUp(Protocol):
     """`session_writer.set_up_session` with its adapters: makes what one session
-    lacks, committing as it goes. ``False`` when it is no longer confirmed."""
+    is owed, committing as it goes. ``False`` when it is over."""
 
     async def __call__(
         self, session: AsyncSession, session_id: UUID, queued_at: dt.datetime, /
@@ -89,7 +93,7 @@ async def drain_setups(
     ids: Sequence[UUID] | None = None,
     deadline: Deadline = NO_DEADLINE,
 ) -> dict[str, int]:
-    """Set up the queued sessions, oldest first. Counts by outcome. Narrowed to
+    """Set up the queued sessions, the least tried first. Counts by outcome. Narrowed to
     ``entity_id`` or ``ids``, else the hourly sweep's: every one not tried
     within `RETRY_GAP`.
 
@@ -106,9 +110,9 @@ async def drain_setups(
     narrowed = entity_id is not None or ids is not None
     rows = await session.execute(
         select(OutboxEvent.id, OutboxEvent.entity_id, OutboxEvent.created_at, OutboxEvent.attempts)
+        .join(Session, Session.id == OutboxEvent.entity_id)
         .where(
-            OutboxEvent.status == "pending",
-            OutboxEvent.destination == Channel.SESSION_SETUP,
+            unfinished_setup(),
             OutboxEvent.entity_id == entity_id if entity_id is not None else true(),
             OutboxEvent.id.in_(ids) if ids is not None else true(),
             true()
@@ -118,7 +122,15 @@ async def drain_setups(
                 OutboxEvent.updated_at <= dt.datetime.now(dt.UTC) - RETRY_GAP,
             ),
         )
-        .order_by(OutboxEvent.created_at, OutboxEvent.id)
+        # The least tried first, so ones that keep failing never take every run.
+        # A move queues both its sessions at one instant: the new one first, since
+        # the old one's invite waits for the new one's.
+        .order_by(
+            OutboxEvent.attempts,
+            OutboxEvent.created_at,
+            Session.status.in_(FREES_THE_HOUR),
+            OutboxEvent.id,
+        )
         .limit(BATCH)
     )
     for row in rows.all():
@@ -127,7 +139,7 @@ async def drain_setups(
         extra = {"session_id": str(row.entity_id), "attempts": row.attempts + 1}
         try:
             done = await set_up(session, row.entity_id, row.created_at)
-            outcome, why = ("sent", None) if done else ("skipped", "ended or over")
+            outcome, why = ("sent", None) if done else ("skipped", "over")
         except Exception as exc:
             await session.rollback()
             outcome, why = "failed", str(exc)[:ERROR_CHARS]
@@ -160,8 +172,7 @@ async def unfinished_setups(
         select(OutboxEvent.entity_id, OutboxEvent.error_detail)
         .where(
             OutboxEvent.entity_id.in_(session_ids),
-            OutboxEvent.destination == Channel.SESSION_SETUP,
-            OutboxEvent.status == "pending",
+            unfinished_setup(),
         )
         .order_by(OutboxEvent.created_at, OutboxEvent.id)
     )

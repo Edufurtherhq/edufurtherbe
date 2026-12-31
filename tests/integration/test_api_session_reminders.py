@@ -29,8 +29,7 @@ from tests.integration.helpers.api_session_reminders import wire
 from tests.integration.scheduler_fakes import FakeScheduler
 
 from app.domain.notifications import SESSION_REMINDERS, Notification
-from app.infra.db.session_writer import remind_before_session
-from app.infra.db.session_writer.reminders import schedule_session_reminders
+from app.infra.db.session_writer import remind_before_session, schedule_callbacks, session_callbacks
 
 pytestmark = pytest.mark.db
 
@@ -57,6 +56,19 @@ def kinds_of(rows: list[dict[str, Any]]) -> list[str]:
 # --------------------------------------------------------------------------
 # Scheduling
 # --------------------------------------------------------------------------
+
+
+def schedule_session_reminders(
+    session_id: UUID,
+    starts_at: dt.datetime,
+    *,
+    scheduler: FakeScheduler,
+    callback_url: str,
+    now: dt.datetime,
+) -> int:
+    """What a setup does for a confirmed session."""
+    due = session_callbacks(starts_at, now=now)
+    return schedule_callbacks(session_id, due, scheduler=scheduler, callback_url=callback_url)
 
 
 def test_both_nudges_are_published_for_a_session_far_enough_out() -> None:
@@ -114,21 +126,6 @@ def test_a_scheduler_that_is_down_does_not_take_the_confirmation_with_it() -> No
         )
         == 0
     )
-
-
-def test_with_no_address_to_call_back_nothing_is_published() -> None:
-    scheduler = FakeScheduler()
-    assert (
-        schedule_session_reminders(
-            uuid4(),
-            dt.datetime(2026, 9, 10, 12, 0, tzinfo=dt.UTC),
-            scheduler=scheduler,
-            callback_url="",
-            now=dt.datetime(2026, 9, 1, tzinfo=dt.UTC),
-        )
-        == 0
-    )
-    assert scheduler.published == []
 
 
 # --------------------------------------------------------------------------

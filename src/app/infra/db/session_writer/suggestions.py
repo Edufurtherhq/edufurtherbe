@@ -14,8 +14,8 @@ Owner decisions of 2026-10-03 (settled decision 230), in the order they act:
 3. **One email, not two.** The mentee is told in a single message that the
    session is off *and* what was offered instead, rather than a decline followed
    seconds later by a suggestion.
-4. **A nudge thirty minutes before the hold lapses**, scheduled now and
-   re-checked when it fires, like every other reminder here: nothing is ever
+4. **A nudge thirty minutes before the hold lapses**, scheduled once this is
+   saved and re-checked when it fires, like every other reminder here: nothing is ever
    unscheduled, and a nudge for an offer already booked or lapsed does nothing.
 5. **Booking it is ordinary booking** — `POST /sessions` at the suggested time.
    The booking writer finds the offer under its lock, books it at the length
@@ -24,7 +24,6 @@ Owner decisions of 2026-10-03 (settled decision 230), in the order they act:
 
 from __future__ import annotations
 
-import asyncio
 import datetime as dt
 import logging
 from uuid import UUID
@@ -36,15 +35,13 @@ from app.core.errors import ValidationError
 from app.domain.availability import BookingWindow
 from app.domain.notifications import Notification, recipients
 from app.domain.suggestions import (
-    SUGGESTION_REMINDER_KIND,
     held_until,
-    suggestion_reminder_at,
 )
-from app.infra.clients.scheduler import SchedulerError, SchedulerPort
 from app.infra.db.holds import active_hold, lock_mentor_slots
 from app.infra.db.models.sessions import Session
 from app.infra.db.models.suggestions import SessionSuggestion
 from app.infra.db.outbox import enqueue
+from app.infra.db.session_setups import enqueue_setup
 from app.infra.db.slot_store import ReadAhead, offered_slot
 
 logger = logging.getLogger(__name__)
@@ -70,8 +67,6 @@ async def suggest_time(
     now: dt.datetime,
     window: BookingWindow,
     busy_elsewhere: ReadAhead | None = None,
-    scheduler: SchedulerPort | None = None,
-    callback_url: str | None = None,
 ) -> UUID:
     """Offer ``starts_at`` in place of a session the mentor just ended.
 
@@ -152,20 +147,9 @@ async def suggest_time(
         },
     )
 
-    # **Scheduled now, checked when it fires** (`remind_suggestion`). A failure
-    # to schedule does not fail the suggestion: the offer stands and its hold
-    # still lapses on time; the mentee is simply not nudged.
-    at = suggestion_reminder_at(until)
-    if scheduler is not None and callback_url and at > now:
-        try:
-            await asyncio.to_thread(
-                scheduler.schedule,
-                url=callback_url,
-                body={"session_id": str(session_id), "kind": SUGGESTION_REMINDER_KIND},
-                at=at,
-            )
-        except (SchedulerError, NotImplementedError) as exc:
-            logger.info("suggestion reminder for %s not scheduled: %s", session_id, exc)
+    # Its reminder is scheduled once this is saved, and checked when it fires
+    # (`remind_suggestion`).
+    await enqueue_setup(session, session_id)
     return UUID(str(suggestion_id))
 
 

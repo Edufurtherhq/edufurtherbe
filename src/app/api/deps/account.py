@@ -11,14 +11,13 @@ from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials
 
 from app.api.deps.core import CurrentUserDep, SessionDep, _configured, bearer
-from app.api.deps.sessions import RefundPolicyDep, _calendar
+from app.api.deps.sessions import RefundPolicyDep
 from app.api.schemas.user import AccountDeletionWrite
 from app.core.errors import NO_LINKED_ACCOUNT, NotFoundError
 from app.core.wiring import wired
 from app.infra.auth.admin import AdminApiError, SupabaseAdminClient, auth_admin_for
 from app.infra.db.account_deletion import delete_account
 from app.infra.db.member_sync import enqueue_member_sync
-from app.infra.db.session_writer import on_ended
 
 logger = logging.getLogger(__name__)
 
@@ -45,8 +44,8 @@ async def deleted_account(
     never with the token, and the answer is still `204`.
     """
     del payload  # validated by FastAPI: only `DELETE` reaches here
-    ended = await delete_account(session, user["id"], now=dt.datetime.now(dt.UTC), refunds=refunds)
-    if ended is None:
+    now = dt.datetime.now(dt.UTC)
+    if not await delete_account(session, user["id"], now=now, refunds=refunds):
         # A second request (a double click) waited on the first's lock and
         # found the account gone: the same answer as any later call.
         raise NotFoundError(NO_LINKED_ACCOUNT)
@@ -54,13 +53,6 @@ async def deleted_account(
     await enqueue_member_sync(session, (user["id"],), settings=_configured(request))
     await session.commit()
     logger.info("account %s deleted by its owner", user["id"])
-
-    # Each ended session's calendar event, now the deletion holds no locks. A
-    # failure is the release's own to log; the hourly retry tries again.
-    calendar = _calendar(request)
-    for session_id in ended:
-        await on_ended(session, session_id, calendar=calendar)
-        await session.commit()
 
     admin = _auth_admin(request)
     if admin is None or credentials is None:

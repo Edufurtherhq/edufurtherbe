@@ -86,7 +86,6 @@ from app.infra.db.session_writer import (
     mentor_to_move_with,
     move_to_meet,
     on_confirmed,
-    on_ended,
     patch_meet,
     plan_move_to_meet,
     record_arrival,
@@ -357,8 +356,6 @@ async def booked_session(
         user["id"],
         payload.model_dump(),
         now=now,
-        scheduler=_scheduler(request),
-        callback_url=_reminder_callback_url(request),
         busy_elsewhere=busy_elsewhere,
         require_answers=_configured(request).require_intake_answers,
         window=booking_window(_configured(request)),
@@ -452,8 +449,6 @@ async def moved_session(
             "entry_point": old["entry_point"],
         },
         now=now,
-        scheduler=_scheduler(request),
-        callback_url=_reminder_callback_url(request),
         busy_elsewhere=busy_elsewhere,
         require_answers=False,
         window=booking_window(_configured(request)),
@@ -461,7 +456,6 @@ async def moved_session(
         moved_from={"id": session_id, "mentor_id": old["mentor_id"], "status": old["status"]},
     )
     await on_confirmed(session, new_id, settings=_configured(request))
-    await on_ended(session, session_id, calendar=_calendar(request))
     row = await get_session_row(session, new_id, user["id"])
     if row is None:  # pragma: no cover - the row was just written in this transaction
         raise NotFoundError(NO_SUCH_SESSION)
@@ -569,8 +563,6 @@ def transitions(action: str) -> Callable[..., Awaitable[None]]:
                 now=now,
                 window=booking_window(_configured(request)),
                 busy_elsewhere=busy_elsewhere,
-                scheduler=_scheduler(request),
-                callback_url=_reminder_callback_url(request),
             )
         # The second confirmation point. Accepting is the moment a
         # confirmation-required session becomes real, and it is the only action
@@ -580,11 +572,6 @@ def transitions(action: str) -> Callable[..., Awaitable[None]]:
             # The second place a session becomes real: booking covers the
             # offering that confirms itself, this the one that waited.
             await on_confirmed(session, session_id, settings=_configured(request))
-        else:
-            # **Every other transition ends the session.** Decline, withdraw
-            # and cancel are the three; `accept` is the only one that creates
-            # rather than releases.
-            await on_ended(session, session_id, calendar=_calendar(request))
         await session.commit()
 
     # **Two signatures over one body**, because the annotation is the contract.
