@@ -13,7 +13,6 @@ from app.api.deps.core import (
     RefuseInPreviewDep,
     SessionDep,
     _configured,
-    _session_factory,
 )
 from app.api.schemas.conferencing import ConferencingWrite
 from app.core.errors import (
@@ -40,6 +39,7 @@ from app.infra.db.calendar_store import (
     free_busy_reader,
 )
 from app.infra.db.conferencing_store import own_default_option, set_default_option
+from app.infra.db.slot_store import FreeBusyReader
 
 # `get_session` is aliased: this module already has one, and it is the **database
 # session** dependency at line 142. Two callables with that name in one file is a
@@ -78,7 +78,9 @@ def _calendar_oauth(request: Request) -> tuple[str, str, str, str]:
     )
 
 
-def _free_busy(request: Request, *, budgeted: bool = False, fail_open: bool = True) -> Any:
+def _free_busy(
+    request: Request, *, budgeted: bool = False, fail_open: bool = True
+) -> FreeBusyReader:
     """The mentor's external calendar, or a reader that subtracts nothing.
 
     **Null unless all three settings are present**, which is the same shape
@@ -94,10 +96,6 @@ def _free_busy(request: Request, *, budgeted: bool = False, fail_open: bool = Tr
         "free_busy",
         lambda: free_busy_reader(
             _configured(request),
-            # **Its own session for the one write it makes.** A dead grant has to be
-            # recorded whether the surrounding read commits or the surrounding
-            # booking rolls back, and it must never commit either of them.
-            _session_factory(request),
             # **Only the anonymous slot read is budgeted** (decision 242). Booking
             # and suggesting a time are signed in, paid for and idempotent, and must
             # always see the mentor's calendar: an anonymous flood draining a shared

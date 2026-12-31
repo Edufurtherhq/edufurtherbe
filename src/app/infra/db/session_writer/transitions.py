@@ -330,6 +330,16 @@ async def _end(
     )
 
 
+async def mentor_to_move_with(
+    session: AsyncSession, session_id: UUID, mentee_id: UUID
+) -> UUID | None:
+    """The mentor of this mentee's own session; ``None`` to anybody else."""
+    mentor_id: UUID | None = await session.scalar(
+        select(Session.mentor_id).where(Session.id == session_id, Session.mentee_id == mentee_id)
+    )
+    return mentor_id
+
+
 async def end_for_move(
     session: AsyncSession,
     session_id: UUID,
@@ -360,9 +370,7 @@ async def end_for_move(
     mentor included, finds no session. Does not commit.
     """
     mine = Session.mentee_id == mentee_id
-    mentor_id = await session.scalar(
-        select(Session.mentor_id).where(Session.id == session_id, mine)
-    )
+    mentor_id = await mentor_to_move_with(session, session_id, mentee_id)
     if mentor_id is None:
         raise NotFoundError(NO_SUCH_SESSION)
     await session.execute(

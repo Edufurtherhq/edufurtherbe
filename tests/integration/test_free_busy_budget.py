@@ -50,7 +50,6 @@ def wire_budgeted(client: httpx.AsyncClient, google: FakeGoogle, budget: Sliding
         client_secret="gcs",  # noqa: S106
         key=KEY,
         reader=guarded("free/busy reader", google),
-        session_factory=app.state.session_factory,
         budget=budget,
     )
 

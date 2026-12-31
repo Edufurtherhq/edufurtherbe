@@ -8,6 +8,7 @@ import datetime as dt
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from typing import Any
 
 import httpx
 import pytest
@@ -18,6 +19,7 @@ from tests.integration.helpers.api_preview_swap import assert_read_only, live_pr
 from tests.integration.helpers.api_slots import make_mentor
 
 from app.core.config import Settings
+from app.domain.availability import UtcInterval
 from app.infra.clients.meetings import CalendarAccessRevokedError
 from app.infra.db.calendar_store import MentorFreeBusy
 from app.infra.db.engine import (
@@ -140,11 +142,34 @@ async def test_a_preview_needs_one_connection_not_two(
     assert_read_only(refused)
 
 
-async def test_a_dead_calendar_grant_never_fails_the_caller_on_a_full_pool(
-    migrated_database: str, caplog: pytest.LogCaptureFixture
+async def test_google_is_asked_outside_the_callers_transaction(migrated_database: str) -> None:
+    """Its connection goes back to the pool while Google answers."""
+    held: list[bool] = []
+    async with engine_on(migrated_database, ONE) as engine:
+        mentor, _ = await make_mentor(engine, "asked-outside")
+        await connect_calendar(engine, mentor)
+        async with create_session_factory(engine)() as session:
+
+            def ask(**_: Any) -> tuple[UtcInterval, ...]:
+                held.append(session.in_transaction())
+                return ()
+
+            reader = MentorFreeBusy(
+                client_id="cid",
+                client_secret="gcs",  # noqa: S106
+                key=KEY,
+                reader=ask,
+            )
+            now = dt.datetime.now(dt.UTC)
+            await reader.busy(session, mentor, now, now + dt.timedelta(hours=1))
+
+    assert held == [False]
+
+
+async def test_a_dead_calendar_grant_is_recorded_on_the_callers_own_connection(
+    migrated_database: str,
 ) -> None:
-    """The caller holds the only connection, so the note about the grant cannot
-    be written now. The next read finds it again."""
+    """A second one, while the caller held the first, is what a full pool refuses."""
     google = FakeGoogle(raises=CalendarAccessRevokedError("the grant was revoked"))
     async with engine_on(migrated_database, ONE) as engine:
         mentor, _ = await make_mentor(engine, "full-pool")
@@ -155,14 +180,14 @@ async def test_a_dead_calendar_grant_never_fails_the_caller_on_a_full_pool(
             client_secret="gcs",  # noqa: S106
             key=KEY,
             reader=google,
-            session_factory=factory,
         )
         async with factory() as session:
             now = dt.datetime.now(dt.UTC)
             busy = await reader.busy(session, mentor, now, now + dt.timedelta(hours=1))
-            # The caller's own work goes on, on the connection it had.
-            assert (await session.execute(text("SELECT 1"))).scalar() == 1
+            status = await session.scalar(
+                text("SELECT status FROM calendar_connections WHERE user_id = :u"), {"u": mentor}
+            )
 
     assert busy == ()
     assert len(google.calls) == 1
-    assert "no connection free to record a dead calendar grant" in caplog.text
+    assert status == "error"

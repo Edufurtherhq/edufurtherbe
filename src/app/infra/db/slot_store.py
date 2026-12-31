@@ -80,7 +80,14 @@ from app.infra.db.models.sessions import (
 from app.infra.db.models.user import User
 from app.infra.db.public_visibility import live_window, mentor_is_public, session_type_is_live
 
-__all__ = ["OFFERED_SPAN_DAYS", "FreeBusyReader", "list_slots", "offered_slot"]
+__all__ = [
+    "OFFERED_SPAN_DAYS",
+    "FreeBusyReader",
+    "ReadAhead",
+    "list_slots",
+    "offered_slot",
+    "read_ahead",
+]
 
 #: How far either side of a requested instant `offered_slot` asks the grid for.
 #:
@@ -94,6 +101,9 @@ OFFERED_SPAN_DAYS = 1
 class FreeBusyReader(Protocol):
     """What `list_slots` needs of a calendar: busy intervals, or nothing.
 
+    **It may end the caller's transaction**, as the real one does before it asks
+    Google, so only a caller that has written nothing may pass one that asks.
+
     Structural rather than inherited, following the room and calendar adapters
     beside it — the null implementation and the real one share no base class and
     do not need one.
@@ -102,6 +112,53 @@ class FreeBusyReader(Protocol):
     async def busy(
         self, session: AsyncSession, user_id: UUID, start: dt.datetime, end: dt.datetime
     ) -> tuple[UtcInterval, ...]: ...
+
+
+class ReadAhead:
+    """A `FreeBusyReader` that already has its answer (`read_ahead`)."""
+
+    def __init__(self, busy: tuple[UtcInterval, ...] = ()) -> None:
+        self.intervals = busy
+
+    async def busy(
+        self,
+        session: AsyncSession,  # noqa: ARG002 - the port's signature
+        user_id: UUID,  # noqa: ARG002
+        start: dt.datetime,
+        end: dt.datetime,
+    ) -> tuple[UtcInterval, ...]:
+        return within(self.intervals, start, end)
+
+
+async def read_ahead(
+    session: AsyncSession, reader: FreeBusyReader, user_id: UUID, starts_at: dt.datetime
+) -> ReadAhead:
+    """The mentor's calendar around ``starts_at``, asked **before** the
+    transaction that checks it with `offered_slot` (decision 402): that one
+    holds the mentor's hour, and must not hold it while Google answers."""
+    return ReadAhead(await reader.busy(session, user_id, *_busy_span(*_offered_days(starts_at))))
+
+
+def within(
+    intervals: tuple[UtcInterval, ...], start: dt.datetime, end: dt.datetime
+) -> tuple[UtcInterval, ...]:
+    """The intervals that touch ``start``..``end``."""
+    return tuple(i for i in intervals if i.start < end and i.end > start)
+
+
+def _offered_days(starts_at: dt.datetime) -> tuple[dt.date, dt.date]:
+    """The days `offered_slot` asks the grid for."""
+    day = local_date("UTC", starts_at)
+    return (
+        day - dt.timedelta(days=OFFERED_SPAN_DAYS),
+        day + dt.timedelta(days=OFFERED_SPAN_DAYS + 1),
+    )
+
+
+def _busy_span(start: dt.date, end: dt.date) -> tuple[dt.datetime, dt.datetime]:
+    """The instants a grid of these days asks what is busy over. Days are the
+    mentor's, so a day wide on each side; `bookable` discards the extra."""
+    return utc_midnight(start) - dt.timedelta(days=1), utc_midnight(end) + dt.timedelta(days=1)
 
 
 #: How far past a full window `next_after_window` looks. Weekly hours recur, so
@@ -127,7 +184,7 @@ class _OneRead:
             return await self.reader.busy(session, user_id, start, end)
         if self.read is None:
             self.read = await self.reader.busy(session, user_id, self.start, self.end)
-        return tuple(i for i in self.read if i.start < end and i.end > start)
+        return within(self.read, start, end)
 
 
 async def next_after_window(
@@ -444,12 +501,7 @@ async def list_slots(
         )
     ).mappings()
 
-    # The span the sessions query asks about is the whole requested range as
-    # instants. Days are the mentor's, but a session is an instant either way,
-    # and asking one day wide on each side would only add rows `bookable`
-    # discards.
-    span_start = utc_midnight(start) - dt.timedelta(days=1)
-    span_end = utc_midnight(end) + dt.timedelta(days=1)
+    span_start, span_end = _busy_span(start, end)
     busy = list((await session.execute(_busy(user_id, span_start, span_end))).mappings())
     # **Held times are busy too**, shaped like booked sessions and carrying
     # their offering's break — a hold is a session that has not been written yet.
@@ -553,13 +605,13 @@ async def offered_slot(
     test against the public grid, asked over a span in the mentor's days so the
     timezone question stays where it is already answered.
     """
-    day = local_date("UTC", starts_at)
+    start, end = _offered_days(starts_at)
     slots = await list_slots(
         session,
         user_id,
         session_type_id,
-        start=day - dt.timedelta(days=OFFERED_SPAN_DAYS),
-        end=day + dt.timedelta(days=OFFERED_SPAN_DAYS + 1),
+        start=start,
+        end=end,
         now=now,
         window=window,
         external_busy=external_busy,

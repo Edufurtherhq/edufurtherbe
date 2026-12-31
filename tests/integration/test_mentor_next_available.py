@@ -43,7 +43,7 @@ from tests.integration.helpers.mentor_next_available import (
 )
 
 from app.domain.availability import UtcInterval
-from app.infra.clients.meetings import VenueUnavailableError
+from app.infra.clients.meetings import CalendarAccessRevokedError, VenueUnavailableError
 from app.infra.db.calendar_store import MentorFreeBusy
 from app.infra.db.next_available_state import days_after, free_within, next_available_state
 from app.infra.db.next_available_store import JITTER
@@ -512,6 +512,33 @@ async def test_the_job_reader_raises_where_a_slot_read_fails_open(
         assert await reader(fail_open=True).busy(session, mentor, now, later) == ()
         with pytest.raises(VenueUnavailableError):
             await reader(fail_open=False).busy(session, mentor, now, later)
+
+
+@pytest.mark.parametrize(("dry_run", "status"), [(True, "active"), (False, "error")])
+async def test_a_dry_run_does_not_record_a_dead_calendar_grant(
+    db_engine: AsyncEngine, dry_run: bool, status: str
+) -> None:
+    mentor = await make_bookable_mentor(db_engine, "next-dead-grant")
+    await connect_calendar(db_engine, mentor)
+
+    def revoked(**_: Any) -> tuple[UtcInterval, ...]:
+        raise CalendarAccessRevokedError("the grant was revoked")
+
+    reader = MentorFreeBusy(
+        client_id="cid",
+        client_secret="gcs",  # noqa: S106
+        key=KEY,
+        reader=revoked,
+        records_failures=not dry_run,
+        fail_open=False,
+    )
+    await refresh(db_engine, calendar=reader, dry_run=dry_run)
+
+    async with db_engine.connect() as conn:
+        found = await conn.scalar(
+            text("SELECT status FROM calendar_connections WHERE user_id = :u"), {"u": mentor}
+        )
+    assert found == status
 
 
 @pytest.mark.asyncio

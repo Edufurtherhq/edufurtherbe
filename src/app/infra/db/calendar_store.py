@@ -34,7 +34,6 @@ from app.infra.clients.meetings import (
     free_busy,
 )
 from app.infra.clients.secrets import SealError, unseal
-from app.infra.db.engine import NoConnectionFree
 from app.infra.db.models.availability import CalendarConnection
 from app.infra.db.outbox import ERROR_CHARS, enqueue
 from app.infra.pacing import NO_DEADLINE, Deadline
@@ -264,8 +263,8 @@ async def record_success(session: AsyncSession, user_id: UUID, *, when: dt.datet
 
     **Written by the sweep and never by the read path.** A slot render never
     commits, so a stamp made there would be rolled back with the rest of the
-    request — and giving it its own transaction, the way a dead grant gets one,
-    would mean a write on every public slot render for every connected mentor.
+    request, and committing it would mean a write on every public slot render
+    for every connected mentor.
     The sweep already owns a transaction and already runs on a schedule.
 
     So ``last_synced_at`` answers *when this connection was last confirmed to
@@ -292,9 +291,9 @@ async def connections_due(
     The staleness filter is what keeps this from being a Google call per mentor
     an hour forever.
 
-    **Random, not longest-waiting first**, as `_unreleased` is and for its
-    reason: a probe that could not reach Google stamps nothing, so in a fixed
-    order the same grants would fill every run's limit.
+    **Random, not longest-waiting first**: a probe that could
+    not reach Google stamps nothing, so in a fixed order the same grants would
+    fill every run's limit.
     """
     return tuple(
         (
@@ -487,7 +486,7 @@ class MentorFreeBusy:
         client_secret: str,
         key: str,
         reader: Callable[..., tuple[UtcInterval, ...]] = free_busy,
-        session_factory: Callable[[], AsyncSession] | None = None,
+        records_failures: bool = True,
         fail_open: bool = True,
         budget: SlidingWindow | None = None,
     ) -> None:
@@ -495,7 +494,8 @@ class MentorFreeBusy:
         self._client_secret = client_secret
         self._key = key
         self._reader = reader
-        self._session_factory = session_factory
+        #: False for a dry run, which writes nothing.
+        self._records_failures = records_failures
         #: A slot read fails open: one request, answered from declared hours.
         #: The next-free-time job must not, because it would store that answer
         #: and show it to everyone for a whole cycle — so it raises instead.
@@ -507,39 +507,11 @@ class MentorFreeBusy:
         self._budget = budget
 
     async def _mark_dead(self, session: AsyncSession, user_id: UUID, reason: str) -> None:
-        """Record a dead grant **outside the caller's transaction**.
-
-        Not a refinement — without it the write does not survive. A slot render
-        never commits, and a booking that later raises rolls the whole unit back,
-        so a failure recorded on the caller's session is a failure nobody ever
-        sees. The mentor's connection would stay `active` and every public slot
-        request for them would keep paying a Google round trip that cannot
-        succeed, forever. Caught by a test asserting the second request makes no
-        call, which it did.
-
-        Equally it must **not** commit the caller's work: `book_session` shares
-        this session with a half-written booking, and committing there would
-        publish it.
-
-        Falls back to the caller's session when no factory was wired, which is
-        the unit-test path — the write is then only as durable as that
-        transaction, and no caller in production is in that position.
-        """
-        if self._session_factory is None:
+        """Record a dead grant, so later reads stop paying for a call that cannot
+        succeed. Commits: `busy` has already ended the caller's transaction."""
+        if self._records_failures:
             await record_failure(session, user_id, reason)
-            return
-        try:
-            async with self._session_factory() as own:
-                await record_failure(own, user_id, reason)
-                await own.commit()
-        except NoConnectionFree:
-            # The caller holds one connection and this wants a second. The check
-            # is advisory, so a full pool never fails the caller: the next read
-            # finds the grant dead again and records it then.
-            logger.warning(
-                "no connection free to record a dead calendar grant",
-                extra={"user_id": str(user_id)},
-            )
+            await session.commit()
 
     async def busy(
         self,
@@ -550,12 +522,16 @@ class MentorFreeBusy:
     ) -> tuple[UtcInterval, ...]:
         """What Google says, or ``()`` and a reason recorded somewhere.
 
+        **Ends the caller's transaction before Google is asked** (decision 402),
+        by rolling it back: only a caller that has written nothing may ask.
+
         **No connection means no call.** Checked first because it is the common
         case — 44 mentors, most of them unconnected — and because the
         alternative is an outbound request per slot render on an endpoint that
         takes no token.
         """
         sealed = await freebusy_token(session, user_id)
+        await session.rollback()
         if not sealed:
             return ()
 
@@ -619,8 +595,8 @@ class MentorFreeBusy:
 
 def free_busy_reader(
     settings: Settings,
-    session_factory: Callable[[], AsyncSession] | None,
     *,
+    records_failures: bool = True,
     fail_open: bool = True,
     budget: SlidingWindow | None = None,
 ) -> MentorFreeBusy | NullFreeBusy:
@@ -634,9 +610,6 @@ def free_busy_reader(
 
     One builder for the API's slot reads and the next-free-time job, so the two
     cannot disagree about when Google is consulted.
-
-    `session_factory` is for the one write the reader makes: a dead grant is
-    recorded in its own session, whether the surrounding work commits or not.
     """
     if not (
         settings.google_calendar_client_id
@@ -648,7 +621,7 @@ def free_busy_reader(
         client_id=settings.google_calendar_client_id,
         client_secret=settings.google_calendar_client_secret.get_secret_value(),
         key=settings.calendar_token_key.get_secret_value(),
-        session_factory=session_factory,
+        records_failures=records_failures,
         fail_open=fail_open,
         budget=budget,
     )

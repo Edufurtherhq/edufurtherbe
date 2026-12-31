@@ -82,6 +82,8 @@ from app.infra.db.session_writer import (
     end_for_move,
     follow_ups_for,
     make_way_in,
+    mentor_to_book_with,
+    mentor_to_move_with,
     move_to_meet,
     on_confirmed,
     on_ended,
@@ -91,6 +93,7 @@ from app.infra.db.session_writer import (
     suggest_time,
     transition,
 )
+from app.infra.db.slot_store import ReadAhead, read_ahead
 
 # --------------------------------------------------------------------------
 # Sessions
@@ -330,6 +333,12 @@ async def booked_session(
     # key books once onboarding is finished. Booking only: reading, cancelling
     # and joining a session never pass here.
     await require_finished_onboarding(session, user["id"])
+    busy_elsewhere = await _busy_ahead(
+        request,
+        session,
+        await mentor_to_book_with(session, payload.session_type_id),
+        payload.starts_at,
+    )
     reservation = await claim_idempotency_key(
         session,
         key=idempotency_key,
@@ -350,7 +359,7 @@ async def booked_session(
         now=now,
         scheduler=_scheduler(request),
         callback_url=_reminder_callback_url(request),
-        external_busy=_free_busy(request),
+        busy_elsewhere=busy_elsewhere,
         require_answers=_configured(request).require_intake_answers,
         window=booking_window(_configured(request)),
         response_window=response_window(_configured(request)),
@@ -380,6 +389,16 @@ async def booked_session(
 BookedSessionDep = Annotated[tuple[dict[str, Any], int, bool], Depends(booked_session)]
 
 
+async def _busy_ahead(
+    request: Request, session: AsyncSession, mentor_id: UUID | None, starts_at: dt.datetime
+) -> ReadAhead | None:
+    """The mentor's own calendar around this time, asked before the request
+    writes anything (decision 402): asking ends the transaction."""
+    if mentor_id is None:  # Refused below as every unknown one is.
+        return None
+    return await read_ahead(session, _free_busy(request), mentor_id, starts_at)
+
+
 async def moved_session(
     session_id: UUID,
     payload: SessionMoveWrite,
@@ -395,6 +414,8 @@ async def moved_session(
     booking is. The session moved is part of the fingerprint, so one key cannot
     replay a move of another session.
     """
+    mentor_id = await mentor_to_move_with(session, session_id, user["id"])
+    busy_elsewhere = await _busy_ahead(request, session, mentor_id, payload.starts_at)
     reservation = await claim_idempotency_key(
         session,
         key=idempotency_key,
@@ -433,7 +454,7 @@ async def moved_session(
         now=now,
         scheduler=_scheduler(request),
         callback_url=_reminder_callback_url(request),
-        external_busy=_free_busy(request),
+        busy_elsewhere=busy_elsewhere,
         require_answers=False,
         window=booking_window(_configured(request)),
         response_window=response_window(_configured(request)),
@@ -516,6 +537,12 @@ def transitions(action: str) -> Callable[..., Awaitable[None]]:
         now = dt.datetime.now(dt.UTC)
         body = payload.model_dump() if payload else {}
         suggested = body.pop("suggested_starts_at", None)
+        # Only the session's mentor may offer another time, so it is theirs.
+        busy_elsewhere = (
+            None
+            if suggested is None
+            else await _busy_ahead(request, session, user["id"], suggested)
+        )
         await transition(
             session,
             session_id,
@@ -541,7 +568,7 @@ def transitions(action: str) -> Callable[..., Awaitable[None]]:
                 reason_text=body.get("reason_text"),
                 now=now,
                 window=booking_window(_configured(request)),
-                external_busy=_free_busy(request),
+                busy_elsewhere=busy_elsewhere,
                 scheduler=_scheduler(request),
                 callback_url=_reminder_callback_url(request),
             )

@@ -95,7 +95,7 @@ from app.infra.db.outbox import enqueue, enqueue_session_analytics
 from app.infra.db.predicates import LIVE
 from app.infra.db.public_visibility import mentor_is_public, session_type_is_live
 from app.infra.db.session_writer.transitions import queue_session_confirmed
-from app.infra.db.slot_store import offered_slot
+from app.infra.db.slot_store import ReadAhead, offered_slot
 
 logger = logging.getLogger(__name__)
 
@@ -190,6 +190,14 @@ async def _offering(
     return dict(row) if row else None
 
 
+async def mentor_to_book_with(session: AsyncSession, session_type_id: UUID) -> UUID | None:
+    """The mentor of an offering anybody may book; ``None`` for any other."""
+    mentor_id = await _whose(session, session_type_id)
+    if mentor_id is None or await _offering(session, session_type_id, mentor_id) is None:
+        return None
+    return mentor_id
+
+
 async def _checked_answers(
     session: AsyncSession,
     mentee_id: UUID,
@@ -244,7 +252,7 @@ async def book_session(
     now: dt.datetime,
     scheduler: SchedulerPort | None = None,
     callback_url: str | None = None,
-    external_busy: Any = None,
+    busy_elsewhere: ReadAhead | None = None,
     require_answers: bool,
     window: BookingWindow,
     response_window: dt.timedelta,
@@ -262,13 +270,9 @@ async def book_session(
     idempotency reservation and this row are one unit — see the module
     docstring.
 
-    ``external_busy`` is handed straight to :func:`list_slots` and is why the
-    mentor's own calendar is checked **inside the booking transaction** rather
-    than only when the grid was rendered. Google free/busy is eventually
-    consistent, so a slot list built seconds ago can miss a conflict; asking
-    again here is the last look before the write. It costs one request on a path
-    that already makes several, and it needs no second code path because
-    legality was already asked of `list_slots` rather than re-derived.
+    ``busy_elsewhere`` is the mentor's own calendar, read just before this
+    transaction (`slot_store.read_ahead`): the grid the mentee saw may be
+    minutes old, and Google is never asked while a booking is open.
 
     ``moved_from`` is the session a move just ended in this transaction
     (decision 300): its ``id``, ``mentor_id`` and ``status`` before the move. The new session
@@ -331,7 +335,7 @@ async def book_session(
         starts_at,
         now=now,
         window=window,
-        external_busy=external_busy,
+        external_busy=busy_elsewhere,
         # The time offered to *this* mentee at this offering is open to them;
         # every other hold is busy.
         holds_for=mentee_id,
