@@ -1501,6 +1501,14 @@ def door(api_client: httpx.AsyncClient) -> Any:
     return rooms
 
 
+@pytest.fixture
+def vendors(api_client: httpx.AsyncClient) -> Any:
+    """Daily, Google and QStash stood in for, wired and recording (`Vendors`)."""
+    from tests.integration.helpers.session_setups import Vendors
+
+    return Vendors().wire(api_client)
+
+
 @pytest.fixture(autouse=True)
 def outbound_calls_stay_off_the_loop(monkeypatch: pytest.MonkeyPatch) -> None:
     """**Every adapter a test wires onto `app.state` refuses the event loop** (#370).
