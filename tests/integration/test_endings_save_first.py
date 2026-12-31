@@ -236,6 +236,25 @@ async def test_a_moved_sessions_invite_goes_once_the_new_one_exists(
     assert vendors.calendar.cancelled == [old]
 
 
+async def test_a_moved_sessions_invite_goes_when_the_new_one_gets_none(
+    api_client: httpx.AsyncClient, db_engine: AsyncEngine, vendors: Vendors
+) -> None:
+    """The new session's setup is finished without an event, so none is coming."""
+    booking = await a_booking(api_client, db_engine, "es-move-none")
+    old = await event_of(db_engine, booking["id"])
+
+    class MakesNone(FakeCalendar):
+        def create_event(self, **_: Any) -> None:  # type: ignore[override]
+            return None
+
+    vendors.calendar = MakesNone()
+    vendors.wire(api_client)
+    moved = await move(api_client, booking, booking["starts"][2])
+
+    assert await setup_row(db_engine, moved.json()["id"]) == ("sent", 1, None)
+    assert vendors.calendar.cancelled == [old]
+
+
 async def test_a_move_changes_the_invites_over_at_once(
     api_client: httpx.AsyncClient, db_engine: AsyncEngine, vendors: Vendors
 ) -> None:

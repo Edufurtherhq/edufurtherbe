@@ -16,7 +16,7 @@ from collections.abc import Sequence
 from typing import Protocol
 from uuid import UUID
 
-from sqlalchemy import func, or_, select, true, update
+from sqlalchemy import ColumnElement, and_, func, or_, select, true, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.notifications import Channel
@@ -25,7 +25,7 @@ from app.infra.db.models.sessions import FREES_THE_HOUR, Session
 from app.infra.db.outbox import BATCH, ERROR_CHARS, insert_rows
 from app.infra.pacing import NO_DEADLINE, Deadline
 
-__all__ = ["SetUp", "drain_setups", "enqueue_setup", "unfinished_setups"]
+__all__ = ["SetUp", "drain_setups", "enqueue_setup", "unfinished_setup", "unfinished_setups"]
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +45,11 @@ TRIES_BEFORE_ERROR = 5
 SETUP_SECONDS = 90.0
 
 
+def unfinished_setup() -> ColumnElement[bool]:
+    """A queued setup still to be made, or tried again."""
+    return and_(OutboxEvent.destination == Channel.SESSION_SETUP, OutboxEvent.status == "pending")
+
+
 async def enqueue_setup(session: AsyncSession, session_id: UUID) -> None:
     """Queue what a session is owed now. Does not commit.
 
@@ -54,11 +59,7 @@ async def enqueue_setup(session: AsyncSession, session_id: UUID) -> None:
     """
     await session.execute(
         update(OutboxEvent)
-        .where(
-            OutboxEvent.entity_id == session_id,
-            OutboxEvent.destination == Channel.SESSION_SETUP,
-            OutboxEvent.status == "pending",
-        )
+        .where(OutboxEvent.entity_id == session_id, unfinished_setup())
         .values(status="skipped", error_detail="queued again")
     )
     await insert_rows(
@@ -111,8 +112,7 @@ async def drain_setups(
         select(OutboxEvent.id, OutboxEvent.entity_id, OutboxEvent.created_at, OutboxEvent.attempts)
         .join(Session, Session.id == OutboxEvent.entity_id)
         .where(
-            OutboxEvent.status == "pending",
-            OutboxEvent.destination == Channel.SESSION_SETUP,
+            unfinished_setup(),
             OutboxEvent.entity_id == entity_id if entity_id is not None else true(),
             OutboxEvent.id.in_(ids) if ids is not None else true(),
             true()
@@ -172,8 +172,7 @@ async def unfinished_setups(
         select(OutboxEvent.entity_id, OutboxEvent.error_detail)
         .where(
             OutboxEvent.entity_id.in_(session_ids),
-            OutboxEvent.destination == Channel.SESSION_SETUP,
-            OutboxEvent.status == "pending",
+            unfinished_setup(),
         )
         .order_by(OutboxEvent.created_at, OutboxEvent.id)
     )

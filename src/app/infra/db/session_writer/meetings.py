@@ -39,13 +39,14 @@ from app.infra.clients.meetings import (
     event_id,
     room_name,
 )
+from app.infra.db.models.platform import OutboxEvent
 from app.infra.db.models.sessions import (
     FREES_THE_HOUR,
     Session,
 )
 from app.infra.db.models.user import User
 from app.infra.db.predicates import LIVE
-from app.infra.db.session_setups import enqueue_setup
+from app.infra.db.session_setups import enqueue_setup, unfinished_setup
 from app.infra.db.session_type_store import resolve_venue
 
 logger = logging.getLogger(__name__)
@@ -391,8 +392,8 @@ async def release_meeting(
     removed. With no calendar configured nothing can be removed, so a stored id
     is kept.
 
-    **A moved session's goes only once the new one exists**, so neither party is
-    left with no invite at all while Google is down.
+    **A moved session's waits while the new one's is still to be made**, so
+    neither party is left with no invite at all while Google is down.
 
     Not for `completed` or `no_show`: that event is a true record.
     """
@@ -407,6 +408,8 @@ async def release_meeting(
                     moved_to.rescheduled_from_session_id == session_id,
                     moved_to.status == SessionStatus.CONFIRMED,
                     moved_to.external_calendar_event_id.is_(None),
+                    OutboxEvent.entity_id == moved_to.id,
+                    unfinished_setup(),
                 )
                 .label("replacement_waits"),
             ).where(Session.id == session_id)
